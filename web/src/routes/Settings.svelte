@@ -1,9 +1,13 @@
 <script lang="ts">
   // Admin settings land in a later milestone. For now: the updater, what the
   // server sees for this request, and signing everyone out.
+  import { request } from '../lib/api';
   import { send } from '../lib/session.svelte';
 
+  type MCP = { enabled: boolean; rate_per_min: number; concurrency_per_ip: number };
   let status = $state('');
+  let mcp = $state<MCP | null>(null);
+  let saving = $state(false);
   let whoami = $state('');
   let notice = $state('');
 
@@ -15,6 +19,9 @@
   }
 
   $effect(() => {
+    request<{ mcp: MCP }>('/api/admin/settings', { cache: 'no-store' })
+      .then((s) => (mcp = s.mcp))
+      .catch(() => {});
     get('/api/admin/status').then((s) => (status = s));
     get('/api/admin/whoami').then((s) => (whoami = s));
   });
@@ -26,6 +33,21 @@
       status = await get('/api/admin/status');
     } catch (err) {
       notice = err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  async function saveMCP(event: SubmitEvent) {
+    event.preventDefault();
+    if (!mcp) return;
+    saving = true;
+    try {
+      const s = await send<{ mcp: MCP }>('PUT', '/api/admin/settings', { mcp });
+      mcp = s.mcp;
+      notice = 'MCP settings saved.';
+    } catch (err) {
+      notice = err instanceof Error ? err.message : String(err);
+    } finally {
+      saving = false;
     }
   }
 
@@ -48,6 +70,18 @@
   <h2>Updates</h2>
   <button onclick={update}>Update now</button>
   <pre>{status || 'Loading…'}</pre>
+  <h2>MCP</h2>
+  <p class="muted">
+    The <code>/mcp</code> endpoint lets AI tools search and read your library, anonymously and read-only. See docs/mcp.md.
+  </p>
+  {#if mcp}
+    <form class="mcp" onsubmit={saveMCP}>
+      <label><input type="checkbox" bind:checked={mcp.enabled} /> Enabled</label>
+      <label>Requests per minute, per IP <input type="number" min="1" max="100000" bind:value={mcp.rate_per_min} /></label>
+      <label>Requests at once, per IP <input type="number" min="1" max="1000" bind:value={mcp.concurrency_per_ip} /></label>
+      <button type="submit" disabled={saving}>Save</button>
+    </form>
+  {/if}
   <h2>Your request</h2>
   <pre>{whoami || 'Loading…'}</pre>
   <h2>Sessions</h2>
@@ -60,6 +94,17 @@
     max-width: 46rem;
     margin: 2rem auto 4rem;
     padding: 0 1.25rem;
+  }
+
+  .mcp {
+    display: grid;
+    gap: 0.6rem;
+    justify-items: start;
+  }
+
+  .mcp input[type='number'] {
+    width: 7rem;
+    margin-left: 0.5rem;
   }
 
   pre {

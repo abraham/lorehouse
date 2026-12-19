@@ -29,6 +29,8 @@ type Config struct {
 	KiwixPort    int
 	KiwixThreads int
 	SearchLimit  int
+	// MCPMaxInflight caps in-flight MCP requests from all clients together.
+	MCPMaxInflight int
 
 	SearchRate  int // per IP per minute: full-text search and random
 	SuggestRate int // per IP per minute: typeahead
@@ -74,19 +76,20 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 
 	c := Config{
-		ListenAddr:   get("LISTEN_ADDR", ":8080"),
-		MetricsAddr:  get("METRICS_ADDR", ":9090"),
-		DataDir:      get("DATA_DIR", "/data"),
-		ConfigFile:   get("CONFIG_FILE", ""),
-		LogLevel:     strings.ToLower(get("LOG_LEVEL", "info")),
-		KiwixServe:   get("KIWIX_SERVE", "kiwix-serve"),
-		KiwixManage:  get("KIWIX_MANAGE", "kiwix-manage"),
-		KiwixPort:    num("KIWIX_PORT", 8081, 1, 65535),
-		KiwixThreads: num("KIWIX_THREADS", 8, 1, 256),
-		SearchLimit:  num("SEARCH_LIMIT", 4, 1, 100),
-		SearchRate:   num("SEARCH_RATE", 30, 1, 100000),
-		SuggestRate:  num("SUGGEST_RATE", 300, 1, 100000),
-		AuthRate:     num("AUTH_RATE", 30, 1, 100000),
+		ListenAddr:     get("LISTEN_ADDR", ":8080"),
+		MetricsAddr:    get("METRICS_ADDR", ":9090"),
+		DataDir:        get("DATA_DIR", "/data"),
+		ConfigFile:     get("CONFIG_FILE", ""),
+		LogLevel:       strings.ToLower(get("LOG_LEVEL", "info")),
+		KiwixServe:     get("KIWIX_SERVE", "kiwix-serve"),
+		KiwixManage:    get("KIWIX_MANAGE", "kiwix-manage"),
+		KiwixPort:      num("KIWIX_PORT", 8081, 1, 65535),
+		KiwixThreads:   num("KIWIX_THREADS", 8, 1, 256),
+		SearchLimit:    num("SEARCH_LIMIT", 4, 1, 100),
+		MCPMaxInflight: num("MCP_MAX_INFLIGHT", 32, 1, 10_000),
+		SearchRate:     num("SEARCH_RATE", 30, 1, 100000),
+		SuggestRate:    num("SUGGEST_RATE", 300, 1, 100000),
+		AuthRate:       num("AUTH_RATE", 30, 1, 100000),
 
 		// Kept exactly as given: discovery requires the issuer to match byte for
 		// byte, and some providers (Authentik) use a trailing slash.

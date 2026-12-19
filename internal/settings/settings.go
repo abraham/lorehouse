@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -113,6 +114,15 @@ func (s Settings) Validate() error {
 	}
 	if _, err := ParseQuietHours(s.QuietHours); err != nil {
 		errs = append(errs, err)
+	}
+	if s.MCP.RatePerMin < 1 || s.MCP.RatePerMin > 100_000 {
+		errs = append(errs, fmt.Errorf("mcp.rate_per_min: must be 1 to 100000, got %d", s.MCP.RatePerMin))
+	}
+	if s.MCP.ConcurrencyPerIP < 1 || s.MCP.ConcurrencyPerIP > 1000 {
+		errs = append(errs, fmt.Errorf("mcp.concurrency_per_ip: must be 1 to 1000, got %d", s.MCP.ConcurrencyPerIP))
+	}
+	if s.Users.HistoryRetentionDays < 0 || s.Users.InactiveUserDays < 0 {
+		errs = append(errs, errors.New("users: retention days must not be negative (0 keeps forever)"))
 	}
 	seen := map[Pack]bool{}
 	for i, p := range s.Packs {
@@ -223,14 +233,24 @@ func Load(ctx context.Context, db *store.Store, seedPath string, log *slog.Logge
 	return st, nil
 }
 
+// Get returns a copy of the current settings, so callers can change it
+// (or decode JSON into it) without touching the live settings.
 func (st *Store) Get() Settings {
 	st.mu.RLock()
 	defer st.mu.RUnlock()
-	return st.cur
+	return st.cur.clone()
+}
+
+// clone copies s deeply; Packs is its only reference field.
+func (s Settings) clone() Settings {
+	s.Packs = slices.Clone(s.Packs)
+	return s
 }
 
 // Update validates, saves and applies new settings, then notifies listeners.
+// It keeps its own copy, so the caller's later changes don't leak in.
 func (st *Store) Update(ctx context.Context, s Settings) error {
+	s = s.clone()
 	if err := s.Validate(); err != nil {
 		return err
 	}
@@ -242,7 +262,7 @@ func (st *Store) Update(ctx context.Context, s Settings) error {
 	ls := append([]func(Settings){}, st.listeners...)
 	st.mu.Unlock()
 	for _, f := range ls {
-		f(s)
+		f(s.clone())
 	}
 	return nil
 }

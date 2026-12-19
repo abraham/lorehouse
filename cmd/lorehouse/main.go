@@ -21,6 +21,7 @@ import (
 	"github.com/abraham/lorehouse/internal/config"
 	"github.com/abraham/lorehouse/internal/content"
 	"github.com/abraham/lorehouse/internal/kiwix"
+	"github.com/abraham/lorehouse/internal/mcp"
 	"github.com/abraham/lorehouse/internal/me"
 	"github.com/abraham/lorehouse/internal/metrics"
 	"github.com/abraham/lorehouse/internal/notify"
@@ -228,6 +229,16 @@ func serve() error {
 		Content:    api.Handler(),
 		OpenSearch: api.OpenSearch,
 		Me:         userData,
+		Settings:   runtime,
+		MCP: mcp.New(mcp.Config{
+			Content:     api,
+			PublicURL:   cfg.PublicURL,
+			Settings:    func() settings.MCP { return runtime.Get().MCP },
+			MaxInflight: cfg.MCPMaxInflight,
+			Version:     version,
+			Log:         log.With("component", "mcp"),
+			Metrics:     m,
+		}),
 	})
 	srv := &http.Server{
 		Addr:              cfg.ListenAddr,

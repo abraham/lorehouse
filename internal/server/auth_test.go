@@ -24,6 +24,7 @@ import (
 	"github.com/abraham/lorehouse/internal/kiwix"
 	"github.com/abraham/lorehouse/internal/me"
 	"github.com/abraham/lorehouse/internal/metrics"
+	"github.com/abraham/lorehouse/internal/settings"
 	"github.com/abraham/lorehouse/internal/store"
 	"github.com/abraham/lorehouse/internal/updater"
 )
@@ -70,13 +71,14 @@ func (f *fakeUpdater) Status() updater.Status {
 }
 
 type env struct {
-	upd   *fakeUpdater
-	t     *testing.T
-	h     http.Handler
-	idp   *authtest.Provider
-	db    *store.Store
-	clock *clock
-	kiwix int
+	settings *settings.Store
+	upd      *fakeUpdater
+	t        *testing.T
+	h        http.Handler
+	idp      *authtest.Provider
+	db       *store.Store
+	clock    *clock
+	kiwix    int
 }
 
 type envOpt func(*authtest.Provider)
@@ -122,9 +124,13 @@ func newEnv(t *testing.T, opts ...envOpt) *env {
 		time.Sleep(10 * time.Millisecond)
 	}
 	cat := testLibrary(t)
+	e.settings, err = settings.Load(t.Context(), e.db, filepath.Join(t.TempDir(), "none.yaml"), log)
+	if err != nil {
+		t.Fatal(err)
+	}
 	e.h = New(Options{
 		Config: cfg, Log: log, Metrics: metrics.New(), Auth: a, Store: e.db, Ready: func() bool { return true }, Updater: e.upd,
-		UI: testUI(),
+		UI: testUI(), Settings: e.settings,
 		Me: me.New(me.Config{Store: e.db, Catalog: func() *kiwix.Catalog { return cat.catalog }, Indexes: cat, Log: log, Now: e.clock.Now}),
 		Kiwix: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			e.kiwix++
@@ -785,6 +791,8 @@ func TestRouteSplit(t *testing.T) {
 		{"GET", "/api/admin/nope", [4]want{w(401), w(403), w(404), w(401)}},
 		{"GET", "/api/admin/status", [4]want{w(401), w(403), w(200), w(401)}},
 		{"GET", "/api/admin/update", [4]want{w(401), w(403), w(405), w(401)}},
+		{"GET", "/api/admin/settings", [4]want{w(401), w(403), w(200), w(401)}},
+		{"POST", "/api/admin/settings", [4]want{w(401), w(403), w(405), w(401)}},
 		{"GET", "/api/v1/books", [4]want{w(404), w(404), w(404), w(404)}},
 		{"GET", "/auth/login", [4]want{redirect(e.idp.Issuer()), redirect(e.idp.Issuer()), redirect(e.idp.Issuer()), redirect(e.idp.Issuer())}},
 		{"POST", "/auth/login", [4]want{w(405), w(405), w(405), w(405)}},
@@ -855,5 +863,55 @@ func TestAdminUpdateEndpoints(t *testing.T) {
 	st := r.json(t)
 	if r.Code != 200 || st["updater"].(map[string]any)["running"] != true || len(st["runs"].([]any)) != 1 || st["disk_free_bytes"] == nil {
 		t.Errorf("status = %d %v", r.Code, st)
+	}
+}
+
+func TestAdminSettings(t *testing.T) {
+	e := newEnv(t)
+	adm, usr := e.browser(), e.browser()
+	signedIn(t, adm.login(e.admin(t), ""), "/")
+	signedIn(t, usr.login(e.user(t), ""), "/")
+
+	cur := adm.do("GET", "/api/admin/settings").json(t)
+	if cur["keep"] != 2.0 || cur["mcp"].(map[string]any)["enabled"] != true {
+		t.Fatalf("settings = %v", cur)
+	}
+	// A partial document changes only what it names.
+	r := adm.send("PUT", "/api/admin/settings", `{"mcp":{"enabled":false,"rate_per_min":30,"concurrency_per_ip":2}}`)
+	if r.Code != 200 || r.json(t)["keep"] != 2.0 {
+		t.Fatalf("put = %d %s", r.Code, r.Body)
+	}
+	if m := e.settings.Get().MCP; m.Enabled || m.RatePerMin != 30 {
+		t.Errorf("applied = %+v", m)
+	}
+	log, _ := e.db.AuditLog(t.Context(), 1)
+	if len(log) != 1 || log[0].Action != "settings.update" || !strings.Contains(log[0].Detail, `"changed":["mcp"]`) {
+		t.Errorf("audit = %+v", log)
+	}
+	// The reviewer's probe: a rejected update must not leak into the live packs,
+	// which encoding/json would otherwise decode into in place.
+	packs := `{"packs":[{"name":"wikipedia_en_all","flavour":"maxi"},{"name":"wiktionary_en_all","flavour":"nopic"}]}`
+	if r := adm.send("PUT", "/api/admin/settings", packs); r.Code != 200 {
+		t.Fatalf("set packs = %d %s", r.Code, r.Body)
+	}
+	if r := adm.send("PUT", "/api/admin/settings", `{"packs":[{"name":"evil pack"}],"keep":0}`); r.Code != http.StatusBadRequest {
+		t.Errorf("invalid packs = %d", r.Code)
+	}
+	if p := e.settings.Get().Packs; len(p) != 2 || p[0].Name != "wikipedia_en_all" || p[0].Flavour != "maxi" {
+		t.Errorf("live packs after a rejected update = %v", p)
+	}
+	for _, bad := range []string{`{"keep":0}`, `{"mcp":{"enabled":true,"rate_per_min":0,"concurrency_per_ip":1}}`, `{"colour":1}`, `nope`} {
+		if r := adm.send("PUT", "/api/admin/settings", bad); r.Code != http.StatusBadRequest {
+			t.Errorf("%s = %d", bad, r.Code)
+		}
+	}
+	if e.settings.Get().Keep != 2 {
+		t.Error("a rejected update was applied")
+	}
+	if r := usr.send("PUT", "/api/admin/settings", `{"keep":5}`); r.Code != http.StatusForbidden {
+		t.Errorf("user = %d", r.Code)
+	}
+	if r := adm.do("PUT", "/api/admin/settings", "Origin", publicURL, "Body", `{"keep":5}`); r.Code != http.StatusForbidden {
+		t.Errorf("no CSRF token = %d", r.Code)
 	}
 }

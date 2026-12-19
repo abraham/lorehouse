@@ -39,9 +39,9 @@ func New(perMinute, burst, maxIPs int) *Limiter {
 	}
 }
 
-// bucketKey groups IPv6 clients by /64, the block one subscriber typically
+// Key groups IPv6 clients by /64, the block one subscriber typically
 // controls, so rotating addresses within it doesn't escape the limit.
-func bucketKey(ip netip.Addr) netip.Addr {
+func Key(ip netip.Addr) netip.Addr {
 	ip = ip.Unmap()
 	if ip.Is6() {
 		return netip.PrefixFrom(ip, 64).Masked().Addr()
@@ -51,7 +51,7 @@ func bucketKey(ip netip.Addr) netip.Addr {
 
 // Allow reports whether ip may proceed now and, if not, how long to wait.
 func (l *Limiter) Allow(ip netip.Addr) (bool, time.Duration) {
-	ip = bucketKey(ip)
+	ip = Key(ip)
 	l.mu.Lock()
 	el, ok := l.m[ip]
 	if ok {

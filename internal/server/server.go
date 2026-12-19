@@ -16,6 +16,7 @@ import (
 	"github.com/abraham/lorehouse/internal/metrics"
 	"github.com/abraham/lorehouse/internal/ratelimit"
 	"github.com/abraham/lorehouse/internal/realip"
+	"github.com/abraham/lorehouse/internal/settings"
 	"github.com/abraham/lorehouse/internal/store"
 	"github.com/abraham/lorehouse/internal/updater"
 )
@@ -35,6 +36,10 @@ type Options struct {
 	OpenSearch http.HandlerFunc
 	// Me serves signed-in users' data under /api/me/; nil answers 404.
 	Me MeAPI
+	// MCP serves /mcp, with its own limits; nil answers 404.
+	MCP http.Handler
+	// Settings are the runtime settings edited under /api/admin/settings.
+	Settings *settings.Store
 }
 
 // MeAPI is the user data API; DeleteMe serves DELETE /api/me.
@@ -63,6 +68,7 @@ const (
 	groupAPIAdmin    = "api_admin"
 	groupAPIContent  = "api_v1"
 	groupAPI         = "api"
+	groupMCP         = "mcp"
 	groupApp         = "app"
 )
 
@@ -93,6 +99,8 @@ func group(p string) string {
 		return groupAPIAdmin
 	case strings.HasPrefix(p, "/api/v1/"):
 		return groupAPIContent
+	case p == "/mcp":
+		return groupMCP
 	case p == "/api" || strings.HasPrefix(p, "/api/"):
 		return groupAPI
 	}
@@ -148,11 +156,14 @@ func New(o Options) http.Handler {
 	if o.Content != nil {
 		mux.Handle("/api/v1/", o.Content)
 	}
+	if o.MCP != nil {
+		mux.Handle("/mcp", o.MCP)
+	}
 	if o.OpenSearch != nil {
 		mux.Handle("/opensearch.xml", methods{http.MethodGet: o.OpenSearch})
 	}
 
-	a, acc := o.Auth, &account{store: o.Store, cfg: o.Config, log: o.Log, updater: o.Updater}
+	a, acc := o.Auth, &account{store: o.Store, cfg: o.Config, log: o.Log, updater: o.Updater, settings: o.Settings}
 	mux.Handle("/auth/login", methods{http.MethodGet: a.Login})
 	mux.Handle("/auth/callback", methods{http.MethodGet: a.Callback})
 	mux.Handle("/auth/logout", methods{http.MethodPost: a.Logout})
@@ -171,6 +182,7 @@ func New(o Options) http.Handler {
 	mux.Handle("/api/admin/sessions/revoke-all", a.RequireAdmin(methods{http.MethodPost: acc.revokeAll}, true))
 	mux.Handle("/api/admin/update", a.RequireAdmin(methods{http.MethodPost: acc.runUpdate}, true))
 	mux.Handle("/api/admin/status", a.RequireAdmin(methods{http.MethodGet: acc.status}, true))
+	mux.Handle("/api/admin/settings", a.RequireAdmin(methods{http.MethodGet: acc.getSettings, http.MethodPut: acc.putSettings}, true))
 	mux.Handle("/api/admin/", a.RequireAdmin(notFound, true))
 
 	app := newSPA(o.UI)

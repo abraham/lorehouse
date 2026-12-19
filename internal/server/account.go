@@ -3,14 +3,17 @@
 package server
 
 import (
+	"encoding/json"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/abraham/lorehouse/internal/auth"
 	"github.com/abraham/lorehouse/internal/config"
 	"github.com/abraham/lorehouse/internal/realip"
+	"github.com/abraham/lorehouse/internal/settings"
 	"github.com/abraham/lorehouse/internal/store"
 	"github.com/abraham/lorehouse/internal/updater"
 )
@@ -19,10 +22,11 @@ import (
 // (with the CSRF token the SPA sends on writes), session revocation, and the
 // admin whoami debug view.
 type account struct {
-	store   *store.Store
-	cfg     config.Config
-	log     *slog.Logger
-	updater Updater
+	store    *store.Store
+	cfg      config.Config
+	log      *slog.Logger
+	updater  Updater
+	settings *settings.Store
 }
 
 func unix(t time.Time) int64 { return t.Unix() }
@@ -137,4 +141,58 @@ func (a *account) status(w http.ResponseWriter, r *http.Request) {
 		out["disk_free_bytes"] = free
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// getSettings is GET /api/admin/settings: the runtime settings document.
+func (a *account) getSettings(w http.ResponseWriter, _ *http.Request) {
+	if a.settings == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "settings_unavailable"})
+		return
+	}
+	writeJSON(w, http.StatusOK, a.settings.Get())
+}
+
+// putSettings is PUT /api/admin/settings: replace the runtime settings. The
+// audit entry lists the sections that changed, not their values (webhook
+// URLs can hold tokens).
+func (a *account) putSettings(w http.ResponseWriter, r *http.Request) {
+	if a.settings == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "settings_unavailable"})
+		return
+	}
+	old := a.settings.Get()
+	next := old
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&next); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: " + err.Error()})
+		return
+	}
+	if err := a.settings.Update(r.Context(), next); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	id := auth.FromContext(r.Context())
+	if err := a.store.Audit(r.Context(), id.User.ID, "settings.update", realip.FromContext(r.Context()).String(),
+		map[string][]string{"changed": changedSections(old, next)}, time.Now()); err != nil {
+		a.log.Error("audit", "err", err)
+	}
+	writeJSON(w, http.StatusOK, next)
+}
+
+// changedSections names the top-level settings keys whose values differ.
+func changedSections(old, next settings.Settings) []string {
+	var a, b map[string]json.RawMessage
+	ob, _ := json.Marshal(old)
+	nb, _ := json.Marshal(next)
+	_ = json.Unmarshal(ob, &a)
+	_ = json.Unmarshal(nb, &b)
+	out := []string{}
+	for k, v := range b {
+		if string(a[k]) != string(v) {
+			out = append(out, k)
+		}
+	}
+	slices.Sort(out)
+	return out
 }

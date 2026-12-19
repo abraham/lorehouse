@@ -37,6 +37,9 @@ type Metrics struct {
 	indexBuilds   *prometheus.CounterVec
 	indexSeconds  prometheus.Histogram
 	indexesLoaded prometheus.Gauge
+
+	mcpCalls    *prometheus.CounterVec
+	mcpRejected *prometheus.CounterVec
 }
 
 func New() *Metrics {
@@ -89,6 +92,13 @@ func New() *Metrics {
 	})
 	m.indexesLoaded = gauge("lorehouse_title_indexes_loaded", "Books with an open title index.")
 	m.reg.MustRegister(m.indexProgress, m.indexBuilds, m.indexSeconds, m.indexesLoaded)
+	m.mcpCalls = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "lorehouse_mcp_tool_calls_total", Help: "MCP tool calls by tool and result.",
+	}, []string{"tool", "result"})
+	m.mcpRejected = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "lorehouse_mcp_rejected_total", Help: "MCP requests refused, by reason: disabled, origin, rate or concurrency.",
+	}, []string{"reason"})
+	m.reg.MustRegister(m.mcpCalls, m.mcpRejected)
 	m.reg.MustRegister(m.requests, m.duration, m.rateLimited, m.kiwixUp, m.kiwixRestarts,
 		collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	return m
@@ -155,3 +165,13 @@ func (m *Metrics) IndexBuilt(ok bool, took time.Duration) {
 }
 
 func (m *Metrics) IndexesLoaded(n int) { m.indexesLoaded.Set(float64(n)) }
+
+func (m *Metrics) MCPToolCall(tool string, ok bool) {
+	result := "ok"
+	if !ok {
+		result = "error"
+	}
+	m.mcpCalls.WithLabelValues(tool, result).Inc()
+}
+
+func (m *Metrics) MCPRejected(reason string) { m.mcpRejected.WithLabelValues(reason).Inc() }

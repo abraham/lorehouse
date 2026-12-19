@@ -80,6 +80,21 @@ test('an admin opens Settings', async ({ page }) => {
   await page.getByRole('link', { name: 'Settings' }).click();
   await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
   await expect(page.locator('pre').first()).toContainText('runs');
+
+  // The MCP switch takes effect at once.
+  const mcp = (origin?: string) =>
+    page.request.post('/mcp', {
+      headers: { Accept: 'application/json, text/event-stream', ...(origin ? { Origin: origin } : {}) },
+      data: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'list_books', arguments: {} } },
+    });
+  expect((await mcp()).status()).toBe(200);
+  await page.getByLabel('Enabled').uncheck();
+  await page.getByRole('button', { name: 'Save' }).click();
+  await expect(page.getByText('MCP settings saved.')).toBeVisible();
+  expect((await mcp()).status()).toBe(404);
+  await page.getByLabel('Enabled').check();
+  await page.getByRole('button', { name: 'Save' }).click();
+  await expect.poll(async () => (await mcp()).status()).toBe(200);
 });
 
 // Holds matching requests back, so a response arrives after the page moved on.

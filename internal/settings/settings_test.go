@@ -112,3 +112,33 @@ func TestStoreSeedsOnceAndUpdates(t *testing.T) {
 		t.Error("update not persisted")
 	}
 }
+
+// Callers get and hand over copies: changing one never touches the stored settings.
+func TestStoreCopiesSettings(t *testing.T) {
+	st := newStore(t)
+	s := st.Get()
+	s.Packs = append(s.Packs[:0], Pack{Name: "a", Flavour: "maxi"})
+	if err := st.Update(t.Context(), s); err != nil {
+		t.Fatal(err)
+	}
+	got := st.Get()
+	got.Packs[0].Name = "changed by a reader"
+	s.Packs[0].Name = "changed by the writer"
+	if p := st.Get().Packs; len(p) != 1 || p[0].Name != "a" {
+		t.Errorf("stored packs = %v", p)
+	}
+}
+
+func newStore(t *testing.T) *Store {
+	t.Helper()
+	db, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	st, err := Load(t.Context(), db, filepath.Join(t.TempDir(), "none.yaml"), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st
+}

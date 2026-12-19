@@ -144,6 +144,9 @@ On macOS with Colima, only the home directory is shared with the VM, so run both
 - `internal/me`: the signed-in user's API under `/api/me` (bookmarks, reading list, history, preferences, delete my
   data), a per-user rate limit, and the hourly purge of old history and inactive users. Every query is scoped by the
   session's user.
+- `internal/mcp`: the `/mcp` server (official Go SDK, stateless, JSON responses): seven read-only tools and a
+  `lorehouse://` resource template over `internal/content`, with the Origin check, the on/off switch, per-IP rate and
+  concurrency limits and a global in-flight cap, all read from the runtime settings on each request.
 - `internal/ui`: the embedded SPA (or a placeholder without `-tags embedui`).
 - `web/`: the Vite + TypeScript + Svelte app, with no router or UI library:
   - `src/lib/`: the API client and types (hand-written from `internal/content/openapi.json`, as `openapi-typescript`

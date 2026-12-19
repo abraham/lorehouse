@@ -65,6 +65,7 @@ func newFixture(t *testing.T, env map[string]string) *fixture {
 			_, _ = io.WriteString(w, "content api")
 		}),
 		OpenSearch: func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "<OpenSearchDescription") },
+		MCP:        http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "mcp server") }),
 	})
 	return f
 }
@@ -121,6 +122,8 @@ func TestRoutes(t *testing.T) {
 		{"GET", "/api/v2/books", 404, `"not found"`, false},
 		{"GET", "/opensearch.xml", 200, "<OpenSearchDescription", false},
 		{"POST", "/opensearch.xml", 405, "", false},
+		{"POST", "/mcp", 200, "mcp server", false},
+		{"POST", "/mcp/x", 405, "", false}, // only /mcp itself; the SPA answers the rest
 		{"GET", "/kiwix/catalog/v2/root.xml", 200, "kiwix", true},
 		{"POST", "/kiwix/search", 200, "kiwix", true}, // the proxy itself rejects non-GET
 		{"GET", "/kiwix", 404, "", false},

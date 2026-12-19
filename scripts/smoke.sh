@@ -97,6 +97,25 @@ expect 404 /api/v1/article/wikipedia_en_knots_maxi/No_such_article
 expect 200 /api/v1/random '' '"path":'
 expect 200 '/api/v1/search?q=bowline' '' '"total":'
 expect 404 /api/v1/nothing
+# MCP: stateless JSON-RPC over POST, no session, no foreign origins.
+rpc() {
+  curl -s -D - -X POST "$base/mcp" -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+    "${@:2}" --data "$1"
+}
+init='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"smoke","version":"1"}}}'
+out=$(rpc "$init")
+printf '%s' "$out" | grep -q '"serverInfo":{"name":"lorehouse"' || fail "/mcp initialize: $out"
+printf '%s' "$out" | grep -qi '^mcp-session-id' && fail "/mcp issued a session id"
+pass "200 /mcp initialize"
+out=$(rpc '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_summary","arguments":{"book":"wikipedia_en_knots_maxi","path":"Bowline"}}}')
+printf '%s' "$out" | grep -q 'The bowline' || fail "/mcp get_summary: $out"
+pass "200 /mcp get_summary"
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$base/mcp" -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' -H 'Origin: https://evil.example' --data "$init")
+[ "$code" = 403 ] || fail "/mcp answered $code to a foreign Origin"
+pass "403 /mcp foreign Origin"
+[ "$(curl -s -o /dev/null -w '%{http_code}' "$base/mcp")" = 405 ] || fail "GET /mcp is not 405"
+pass "405 GET /mcp"
 expect 200 /opensearch.xml 'content-type: application/opensearchdescription\+xml' 'suggest\?format=opensearch'
 expect 200 /kiwix/catalog/v2/entries 'sandbox allow-scripts allow-popups' "$zim"
 expect 200 /kiwix/content/wikipedia_en_knots_maxi/Bowline 'cache-control: public, max-age=60' 'Bowline'

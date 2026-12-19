@@ -77,6 +77,8 @@ the HTTP, rate-limit, kiwix-serve and Go runtime metrics:
 | `lorehouse_title_indexes_loaded`              | Books with a title index open.                                                                           |
 | `lorehouse_title_index_build_progress_ratio`  | Fraction of the current title index build done; 0 when idle.                                             |
 | `lorehouse_title_index_builds_total{result}`  | Title index builds, `ok` or `failed`.                                                                    |
+| `lorehouse_mcp_tool_calls_total{tool,result}` | MCP tool calls; see [MCP](mcp.md).                                                                       |
+| `lorehouse_mcp_rejected_total{reason}`        | MCP requests refused: `disabled`, `origin`, `rate` or `concurrency`.                                     |
 
 Useful alerts: `lorehouse_update_last_run_success == 0`, `time() - lorehouse_update_last_run_timestamp_seconds > 2 *
 86400`, and `lorehouse_disk_free_bytes` below your `min_free_gb`. The last-run metrics only appear after the first run
