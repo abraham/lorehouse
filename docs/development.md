@@ -120,6 +120,14 @@ alias resolution, cache headers), metrics, the Docker health status and `/licens
   checkpoints, mirror failover, a bandwidth cap and quiet hours, registers the new version, reloads kiwix-serve and
   prunes old versions. A file lock keeps runs exclusive.
 - `internal/notify`: ntfy, webhook and Healthchecks.io notifications.
+- `internal/zim`: a minimal reader of ZIM directories (header, MIME types, paths, titles, redirects); it never
+  decompresses content. `internal/zim/zimtest` writes small ZIMs for tests.
+- `internal/titleindex`: the title index. One file per ZIM holds a vellum FST over normalized titles and redirects,
+  their postings, and the best entries for every 1–3 letter prefix; an external sort bounds memory while building.
+  Queries try exact prefixes, then a Levenshtein prefix automaton (1 typo from 4 letters, 2 from 8), and read titles
+  back from the ZIM. `Manager` opens indexes as the library changes and builds missing ones.
+- `internal/content`: the `/api/v1` content API (books, suggest, search, article, random), article cleaning
+  (MediaWiki and generic pages; bluemonday, html-to-markdown), its cache, the OpenAPI spec and `/opensearch.xml`.
 - `internal/realip`, `internal/ratelimit`, `internal/metrics`: trusted-proxy client IPs, per-IP token buckets, and
   Prometheus collectors on a separate listener.
 - `internal/ui`: the embedded SPA (or a placeholder without `-tags embedui`).

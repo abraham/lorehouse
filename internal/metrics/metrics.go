@@ -32,6 +32,11 @@ type Metrics struct {
 	lastRunOK      prometheus.Gauge
 	lastRunOnce    sync.Once
 	booksInstalled prometheus.Gauge
+
+	indexProgress prometheus.Gauge
+	indexBuilds   *prometheus.CounterVec
+	indexSeconds  prometheus.Histogram
+	indexesLoaded prometheus.Gauge
 }
 
 func New() *Metrics {
@@ -74,6 +79,16 @@ func New() *Metrics {
 	m.booksInstalled = gauge("lorehouse_books_installed", "ZIM files in the library.")
 	// The last-run gauges are registered by the first RunFinished: a 0 before any run would read as a failure.
 	m.reg.MustRegister(m.downloadBytes, m.downloadSpeed, m.downloadETA, m.downloadRatio, m.diskFree, m.booksInstalled)
+	m.indexProgress = gauge("lorehouse_title_index_build_progress_ratio", "Fraction of the current title index build done; 0 when idle.")
+	m.indexBuilds = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "lorehouse_title_index_builds_total", Help: "Title index builds by result.",
+	}, []string{"result"})
+	m.indexSeconds = prometheus.NewHistogram(prometheus.HistogramOpts{
+		Name: "lorehouse_title_index_build_seconds", Help: "Time to build one title index.",
+		Buckets: []float64{1, 5, 15, 30, 60, 120, 300, 600, 1800},
+	})
+	m.indexesLoaded = gauge("lorehouse_title_indexes_loaded", "Books with an open title index.")
+	m.reg.MustRegister(m.indexProgress, m.indexBuilds, m.indexSeconds, m.indexesLoaded)
 	m.reg.MustRegister(m.requests, m.duration, m.rateLimited, m.kiwixUp, m.kiwixRestarts,
 		collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	return m
@@ -127,3 +142,16 @@ func (m *Metrics) RunFinished(ok bool, at time.Time) {
 }
 
 func (m *Metrics) BooksInstalled(n int) { m.booksInstalled.Set(float64(n)) }
+
+func (m *Metrics) IndexBuildProgress(ratio float64) { m.indexProgress.Set(ratio) }
+
+func (m *Metrics) IndexBuilt(ok bool, took time.Duration) {
+	if ok {
+		m.indexBuilds.WithLabelValues("ok").Inc()
+		m.indexSeconds.Observe(took.Seconds())
+	} else {
+		m.indexBuilds.WithLabelValues("failed").Inc()
+	}
+}
+
+func (m *Metrics) IndexesLoaded(n int) { m.indexesLoaded.Set(float64(n)) }

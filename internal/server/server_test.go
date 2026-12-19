@@ -61,6 +61,10 @@ func newFixture(t *testing.T, env map[string]string) *fixture {
 		Kiwix:   kiwix,
 		Ready:   func() bool { return f.ready },
 		UI:      ui,
+		Content: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, "content api")
+		}),
+		OpenSearch: func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "<OpenSearchDescription") },
 	})
 	return f
 }
@@ -113,7 +117,10 @@ func TestRoutes(t *testing.T) {
 		{"GET", "/healthz", 200, `"ok"`, false},
 		{"GET", "/readyz", 200, `"ready"`, false},
 		{"POST", "/healthz", 405, "", false},
-		{"GET", "/api/v1/books", 404, `"not found"`, false},
+		{"GET", "/api/v1/books", 200, "content api", false},
+		{"GET", "/api/v2/books", 404, `"not found"`, false},
+		{"GET", "/opensearch.xml", 200, "<OpenSearchDescription", false},
+		{"POST", "/opensearch.xml", 405, "", false},
 		{"GET", "/kiwix/catalog/v2/root.xml", 200, "kiwix", true},
 		{"POST", "/kiwix/search", 200, "kiwix", true}, // the proxy itself rejects non-GET
 		{"GET", "/kiwix", 404, "", false},
@@ -201,14 +208,15 @@ func TestRateLimitPerClientIP(t *testing.T) {
 			t.Fatalf("request %d = %d", i, rec.Code)
 		}
 	}
-	rec := f.do("GET", "/kiwix/random?content=x", viaProxy("198.51.100.1")...)
+	// The API's search and random share the bucket with kiwix-serve's.
+	rec := f.do("GET", "/api/v1/random", viaProxy("198.51.100.1")...)
 	if rec.Code != 429 || rec.Header().Get("Retry-After") == "" {
 		t.Fatalf("6th request = %d Retry-After=%q, want 429", rec.Code, rec.Header().Get("Retry-After"))
 	}
 	if rec := f.do("GET", "/kiwix/search?pattern=x", viaProxy("198.51.100.2")...); rec.Code != 200 {
 		t.Errorf("another client behind the proxy = %d, want 200", rec.Code)
 	}
-	if rec := f.do("GET", "/kiwix/suggest?term=x", viaProxy("198.51.100.1")...); rec.Code != 200 {
+	if rec := f.do("GET", "/api/v1/suggest?q=x", viaProxy("198.51.100.1")...); rec.Code != 200 {
 		t.Errorf("suggest has its own bucket, got %d", rec.Code)
 	}
 

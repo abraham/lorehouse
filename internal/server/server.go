@@ -30,6 +30,9 @@ type Options struct {
 	Auth    *auth.Auth   // sign-in, sessions and guards; may have sign-in disabled
 	Store   *store.Store // nil only when sign-in is disabled
 	Updater Updater      // nil hides the update endpoints' data
+	// Content serves /api/v1/ and OpenSearch /opensearch.xml; nil answers 404.
+	Content    http.Handler
+	OpenSearch http.HandlerFunc
 }
 
 // Updater is the part of the updater the admin API uses.
@@ -40,28 +43,30 @@ type Updater interface {
 
 // Route groups label metrics, logs, rate limits and write deadlines.
 const (
-	groupHealth       = "health"
-	groupKiwixSearch  = "kiwix_search"
-	groupKiwixSuggest = "kiwix_suggest"
-	groupKiwixRaw     = "kiwix_raw"
-	groupKiwix        = "kiwix"
-	groupAssets       = "assets"
-	groupAuth         = "auth"
-	groupBackchannel  = "auth_backchannel"
-	groupAPIMe        = "api_me"
-	groupAPIAdmin     = "api_admin"
-	groupAPI          = "api"
-	groupApp          = "app"
+	groupHealth      = "health"
+	groupSearch      = "search"  // full-text search and random, through the API or kiwix
+	groupSuggest     = "suggest" // title suggestions, through the API or kiwix
+	groupKiwixRaw    = "kiwix_raw"
+	groupKiwix       = "kiwix"
+	groupAssets      = "assets"
+	groupAuth        = "auth"
+	groupBackchannel = "auth_backchannel"
+	groupAPIMe       = "api_me"
+	groupAPIAdmin    = "api_admin"
+	groupAPIContent  = "api_v1"
+	groupAPI         = "api"
+	groupApp         = "app"
 )
 
 func group(p string) string {
 	switch {
 	case p == "/healthz" || p == "/readyz":
 		return groupHealth
-	case strings.HasPrefix(p, "/kiwix/search"), strings.HasPrefix(p, "/kiwix/random"):
-		return groupKiwixSearch
-	case strings.HasPrefix(p, "/kiwix/suggest"):
-		return groupKiwixSuggest
+	case strings.HasPrefix(p, "/kiwix/search"), strings.HasPrefix(p, "/kiwix/random"),
+		p == "/api/v1/search", p == "/api/v1/random":
+		return groupSearch
+	case strings.HasPrefix(p, "/kiwix/suggest"), p == "/api/v1/suggest":
+		return groupSuggest
 	case strings.HasPrefix(p, "/kiwix/raw/"):
 		return groupKiwixRaw
 	case p == "/kiwix" || strings.HasPrefix(p, "/kiwix/"):
@@ -78,6 +83,8 @@ func group(p string) string {
 		return groupAPIMe
 	case p == "/api/admin" || strings.HasPrefix(p, "/api/admin/"):
 		return groupAPIAdmin
+	case strings.HasPrefix(p, "/api/v1/"):
+		return groupAPIContent
 	case p == "/api" || strings.HasPrefix(p, "/api/"):
 		return groupAPI
 	}
@@ -130,6 +137,12 @@ func New(o Options) http.Handler {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
 	})
 	mux.Handle("/api/", notFound)
+	if o.Content != nil {
+		mux.Handle("/api/v1/", o.Content)
+	}
+	if o.OpenSearch != nil {
+		mux.Handle("/opensearch.xml", methods{http.MethodGet: o.OpenSearch})
+	}
 
 	a, acc := o.Auth, &account{store: o.Store, cfg: o.Config, log: o.Log, updater: o.Updater}
 	mux.Handle("/auth/login", methods{http.MethodGet: a.Login})
@@ -157,9 +170,9 @@ func New(o Options) http.Handler {
 
 	cfg := o.Config
 	limits := map[string]*ratelimit.Limiter{
-		groupKiwixSearch:  ratelimit.New(cfg.SearchRate, burst(cfg.SearchRate), 100_000),
-		groupKiwixSuggest: ratelimit.New(cfg.SuggestRate, burst(cfg.SuggestRate), 100_000),
-		groupAuth:         ratelimit.New(cfg.AuthRate, burst(cfg.AuthRate), 100_000),
+		groupSearch:  ratelimit.New(cfg.SearchRate, burst(cfg.SearchRate), 100_000),
+		groupSuggest: ratelimit.New(cfg.SuggestRate, burst(cfg.SuggestRate), 100_000),
+		groupAuth:    ratelimit.New(cfg.AuthRate, burst(cfg.AuthRate), 100_000),
 	}
 	var h http.Handler = mux
 	h = limitMiddleware(h, limits, o.Metrics)

@@ -19,12 +19,14 @@ import (
 
 	"github.com/abraham/lorehouse/internal/auth"
 	"github.com/abraham/lorehouse/internal/config"
+	"github.com/abraham/lorehouse/internal/content"
 	"github.com/abraham/lorehouse/internal/kiwix"
 	"github.com/abraham/lorehouse/internal/metrics"
 	"github.com/abraham/lorehouse/internal/notify"
 	"github.com/abraham/lorehouse/internal/server"
 	"github.com/abraham/lorehouse/internal/settings"
 	"github.com/abraham/lorehouse/internal/store"
+	"github.com/abraham/lorehouse/internal/titleindex"
 	"github.com/abraham/lorehouse/internal/ui"
 	"github.com/abraham/lorehouse/internal/updater"
 )
@@ -132,6 +134,9 @@ func serve() error {
 
 	m := metrics.New()
 	m.BooksInstalled(len(lib.Books))
+	titles := &titleindex.Manager{Dir: cfg.IndexDir(), ZimDir: cfg.ZimDir(), Log: log.With("component", "titleindex"), Metrics: m}
+	titles.Sync(lib)
+	defer titles.Close()
 	if free, err := updater.FreeBytes(cfg.DataDir); err == nil {
 		m.DiskFree(free)
 	}
@@ -173,7 +178,9 @@ func serve() error {
 		IndexDir:    cfg.IndexDir(),
 		OnLibraryChange: func(lib *kiwix.Library) {
 			catalog.Store(kiwix.NewCatalog(lib))
+			titles.Sync(lib)
 		},
+		Index: titles.Build,
 	})
 	upd.Start(ctx)
 	if n := len(runtime.Get().Packs); n == 0 {
@@ -181,6 +188,19 @@ func serve() error {
 	} else {
 		log.Info("updater scheduled", "packs", n, "schedule", runtime.Get().Schedule, "next_run", upd.Status().NextRun)
 	}
+
+	// Build missing title indexes in the background; suggestions fall back
+	// to kiwix-serve until each is ready.
+	go titles.Reconcile(ctx)
+	api := content.New(content.Config{
+		PublicURL:   cfg.PublicURL,
+		KiwixAddr:   sup.Addr(),
+		Ready:       sup.Ready,
+		Catalog:     catalog.Load,
+		Indexes:     titles,
+		SearchLimit: cfg.SearchLimit,
+		Log:         log.With("component", "content"),
+	})
 
 	handler := server.New(server.Options{
 		Config:  cfg,
@@ -192,6 +212,9 @@ func serve() error {
 		Auth:    authn,
 		Store:   db,
 		Updater: upd,
+
+		Content:    api.Handler(),
+		OpenSearch: api.OpenSearch,
 	})
 	srv := &http.Server{
 		Addr:              cfg.ListenAddr,

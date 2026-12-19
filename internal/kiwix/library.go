@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -24,6 +25,14 @@ type Book struct {
 	Flavour  string `xml:"flavour,attr"`
 	Language string `xml:"language,attr"`
 	Date     string `xml:"date,attr"`
+
+	Description  string `xml:"description,attr"`
+	Creator      string `xml:"creator,attr"`
+	Publisher    string `xml:"publisher,attr"`
+	Tags         string `xml:"tags,attr"`
+	ArticleCount int64  `xml:"articleCount,attr"`
+	MediaCount   int64  `xml:"mediaCount,attr"`
+	SizeKB       int64  `xml:"size,attr"` // kiwix-manage writes the file size in KiB
 }
 
 // URLName is the book name kiwix-serve uses in URLs: the file name without
@@ -98,6 +107,7 @@ func EnsureLibrary(path string) error {
 type Catalog struct {
 	dated   map[string]Book   // URL name -> book
 	aliases map[string]string // undated alias -> newest dated URL name
+	books   []Book            // sorted by URL name
 }
 
 func NewCatalog(lib *Library) *Catalog {
@@ -106,6 +116,8 @@ func NewCatalog(lib *Library) *Catalog {
 	if lib == nil {
 		return c
 	}
+	c.books = slices.Clone(lib.Books)
+	slices.SortFunc(c.books, func(a, b Book) int { return strings.Compare(a.URLName(), b.URLName()) })
 	for _, b := range lib.Books {
 		n := b.URLName()
 		c.dated[n] = b
@@ -136,6 +148,53 @@ func (c *Catalog) Resolve(name string) (urlName string, isAlias, ok bool) {
 		return n, true, true
 	}
 	return "", false, false
+}
+
+// Book returns the book with a URL name, dated or not (no alias resolution).
+func (c *Catalog) Book(urlName string) (Book, bool) {
+	if c == nil {
+		return Book{}, false
+	}
+	b, ok := c.dated[urlName]
+	return b, ok
+}
+
+// Books returns every book, sorted by URL name.
+func (c *Catalog) Books() []Book {
+	if c == nil {
+		return nil
+	}
+	return c.books
+}
+
+// Alias returns the undated alias that resolves to a book, or "" when the
+// book isn't the newest of its name or has no date.
+func (c *Catalog) Alias(urlName string) string {
+	if alias, _, ok := SplitDated(urlName); ok && c != nil && c.aliases[alias] == urlName {
+		return alias
+	}
+	return ""
+}
+
+// Current returns the newest version of every pack plus books without a
+// date, each under the name clients should use: the alias when there is one.
+func (c *Catalog) Current() []NamedBook {
+	var out []NamedBook
+	for _, b := range c.Books() {
+		n := b.URLName()
+		if alias := c.Alias(n); alias != "" {
+			out = append(out, NamedBook{Name: alias, Book: b})
+		} else if _, _, dated := SplitDated(n); !dated {
+			out = append(out, NamedBook{Name: n, Book: b})
+		}
+	}
+	return out
+}
+
+// NamedBook is a book and the name a client used for it.
+type NamedBook struct {
+	Name string
+	Book Book
 }
 
 func (c *Catalog) Len() int {

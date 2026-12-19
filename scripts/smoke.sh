@@ -83,7 +83,21 @@ expect 200 "$asset" 'cache-control: public, max-age=31536000, immutable'
   fail "$asset is not served brotli-compressed"
 pass "brotli $asset"
 expect 404 /random
-expect 404 /api/v1/books
+# Content API. The title index builds in the background after startup.
+for i in $(seq 1 30); do
+  curl -fs "$base/api/v1/books" | grep -q '"title_index":true' && break
+  [ "$i" = 30 ] && fail "title index not built after 30s"
+  sleep 1
+done
+expect 200 /api/v1/books 'access-control-allow-origin: \*' "\"book\":\"$zim\""
+expect 200 '/api/v1/suggest?q=bowlnie' '' '"title":"Bowline"'
+expect 200 "/api/v1/article/$zim/Bowline" 'cache-control: public, max-age=31536000, immutable' '"toc":\['
+expect 200 '/api/v1/article/wikipedia_en_knots_maxi/Bowline?format=markdown' 'content-type: text/markdown' '^# Bowline'
+expect 404 /api/v1/article/wikipedia_en_knots_maxi/No_such_article
+expect 200 /api/v1/random '' '"path":'
+expect 200 '/api/v1/search?q=bowline' '' '"total":'
+expect 404 /api/v1/nothing
+expect 200 /opensearch.xml 'content-type: application/opensearchdescription\+xml' 'suggest\?format=opensearch'
 expect 200 /kiwix/catalog/v2/entries 'sandbox allow-scripts allow-popups' "$zim"
 expect 200 /kiwix/content/wikipedia_en_knots_maxi/Bowline 'cache-control: public, max-age=60' 'Bowline'
 expect 200 "/kiwix/raw/$zim/content/Bowline" 'cache-control: public, max-age=31536000, immutable'

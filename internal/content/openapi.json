@@ -1,0 +1,617 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Lorehouse content API",
+    "version": "1",
+    "description": "Public, read-only access to the installed Kiwix packs. Wherever a book is named, either a dated name (wikipedia_en_all_maxi_2026-08) or its undated alias (wikipedia_en_all_maxi, the newest version) works. Responses for dated books never change. CORS is open to every origin, without credentials.",
+    "license": {
+      "name": "MIT",
+      "identifier": "MIT"
+    }
+  },
+  "servers": [
+    {
+      "url": "/api/v1"
+    }
+  ],
+  "paths": {
+    "/books": {
+      "get": {
+        "operationId": "listBooks",
+        "summary": "Installed books, every version, newest first within each pack",
+        "responses": {
+          "200": {
+            "description": "Books",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["books"],
+                  "properties": {
+                    "books": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Book"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/suggest": {
+      "get": {
+        "operationId": "suggest",
+        "summary": "Titles starting with q, tolerating typos in longer queries",
+        "description": "Exact prefix matches come first, then (from 4 characters, when there aren't enough) matches within one edit, or two from 8 characters. Each article appears once, even when several redirects match. Books whose title index isn't built yet fall back to kiwix-serve's suggestions. Rate limited with SUGGEST_RATE. If that fallback fails for a book, the book is skipped; 503 or 502 only when no book could answer.",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Books"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 20,
+              "default": 10
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "description": "opensearch returns the OpenSearch suggestions format (application/x-suggestions+json) for browser address bars.",
+            "schema": {
+              "type": "string",
+              "enum": ["json", "opensearch"],
+              "default": "json"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Suggestions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["query", "results"],
+                  "properties": {
+                    "query": {
+                      "type": "string"
+                    },
+                    "results": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Suggestion"
+                      }
+                    }
+                  }
+                }
+              },
+              "application/x-suggestions+json": {
+                "schema": {
+                  "type": "array",
+                  "description": "[query, titles, descriptions, urls]"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "502": {
+            "$ref": "#/components/responses/BadGateway"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/search": {
+      "get": {
+        "operationId": "search",
+        "summary": "Full-text search",
+        "description": "kiwix-serve searches several books only when they share a language, and at most SEARCH_LIMIT of them. Without book, the newest version of every pack in lang is searched; the request fails with 400 when those books span several languages (send lang or book) or are more than SEARCH_LIMIT (send book). Rate limited with SEARCH_RATE.",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Books"
+          },
+          {
+            "name": "lang",
+            "in": "query",
+            "description": "ISO 639-3 code, such as eng.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "start",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            }
+          },
+          {
+            "name": "count",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50,
+              "default": 20
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of results",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchResults"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "502": {
+            "$ref": "#/components/responses/BadGateway"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/article/{book}/{path}": {
+      "get": {
+        "operationId": "getArticle",
+        "summary": "A cleaned article",
+        "description": "Redirects are followed (see redirected_from). Links point at /wiki/{book}/{path} and images at /kiwix/raw/. The HTML is sanitized. Responses carry an ETag and, for dated books, Cache-Control: immutable. Paths with . or .. segments are rejected with 400. If-None-Match is answered without fetching the article.",
+        "parameters": [
+          {
+            "name": "book",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "path",
+            "in": "path",
+            "required": true,
+            "description": "The article's path in the ZIM, which may contain slashes.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": ["json", "markdown", "html"],
+              "default": "json"
+            }
+          },
+          {
+            "name": "section",
+            "in": "query",
+            "description": "A heading id from toc: only that section.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The article",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Article"
+                }
+              },
+              "text/markdown": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified (If-None-Match)"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "502": {
+            "$ref": "#/components/responses/BadGateway"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/random": {
+      "get": {
+        "operationId": "random",
+        "summary": "A random article",
+        "description": "Without book, a current book is picked in proportion to its article count. Rate limited with SEARCH_RATE.",
+        "parameters": [
+          {
+            "name": "book",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "An article",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArticleRef"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "502": {
+            "$ref": "#/components/responses/BadGateway"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "parameters": {
+      "Books": {
+        "name": "book",
+        "in": "query",
+        "description": "Repeat to use several books. Default: the newest version of every pack.",
+        "schema": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "style": "form",
+        "explode": true
+      }
+    },
+    "responses": {
+      "Error": {
+        "description": "An error",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": ["error"],
+              "properties": {
+                "error": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "BadGateway": {
+        "description": "kiwix-serve failed; try again",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": ["error"],
+              "properties": {
+                "error": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "Book": {
+        "type": "object",
+        "required": [
+          "id",
+          "book",
+          "alias",
+          "name",
+          "title",
+          "language",
+          "date",
+          "article_count",
+          "media_count",
+          "size_bytes",
+          "latest",
+          "title_index"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "UUID"
+          },
+          "book": {
+            "type": "string",
+            "description": "Dated name, e.g. wikipedia_en_all_maxi_2026-08"
+          },
+          "alias": {
+            "type": "string",
+            "description": "Undated name, empty unless this is the newest version"
+          },
+          "name": {
+            "type": "string",
+            "description": "ZIM Name metadata, shared by every version"
+          },
+          "title": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "language": {
+            "type": "string"
+          },
+          "flavour": {
+            "type": "string"
+          },
+          "date": {
+            "type": "string",
+            "format": "date"
+          },
+          "creator": {
+            "type": "string"
+          },
+          "publisher": {
+            "type": "string"
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "article_count": {
+            "type": "integer"
+          },
+          "media_count": {
+            "type": "integer"
+          },
+          "size_bytes": {
+            "type": "integer"
+          },
+          "latest": {
+            "type": "boolean"
+          },
+          "title_index": {
+            "type": "boolean",
+            "description": "Typo-tolerant suggestions are ready"
+          }
+        }
+      },
+      "Suggestion": {
+        "type": "object",
+        "required": ["book", "title", "path", "url"],
+        "properties": {
+          "book": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "redirect_from": {
+            "type": "string",
+            "description": "The redirect title that matched"
+          },
+          "url": {
+            "type": "string",
+            "description": "Reader URL"
+          }
+        }
+      },
+      "SearchResults": {
+        "type": "object",
+        "required": ["query", "total", "start", "count", "results"],
+        "properties": {
+          "query": {
+            "type": "string"
+          },
+          "total": {
+            "type": "integer"
+          },
+          "start": {
+            "type": "integer"
+          },
+          "count": {
+            "type": "integer"
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["book", "title", "path", "snippet", "word_count", "url"],
+              "properties": {
+                "book": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string"
+                },
+                "snippet": {
+                  "type": "string",
+                  "description": "HTML: text with <b> around matched words, and nothing else. Render it as HTML, or strip the tags."
+                },
+                "word_count": {
+                  "type": "integer"
+                },
+                "url": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "Article": {
+        "type": "object",
+        "required": ["book", "version", "path", "url", "title", "lead", "toc", "html"],
+        "properties": {
+          "book": {
+            "type": "string",
+            "description": "As requested"
+          },
+          "version": {
+            "type": "string",
+            "description": "The dated book it resolved to"
+          },
+          "path": {
+            "type": "string"
+          },
+          "redirected_from": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "lead": {
+            "type": "string",
+            "description": "Plain text of the introduction"
+          },
+          "toc": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["id", "title", "level"],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "level": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "section": {
+            "type": "string"
+          },
+          "html": {
+            "type": "string",
+            "description": "Sanitized HTML of the article or section"
+          },
+          "source_url": {
+            "type": "string"
+          },
+          "license": {
+            "type": "object",
+            "required": ["name"],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              }
+            }
+          },
+          "attribution": {
+            "type": "string"
+          }
+        }
+      },
+      "ArticleRef": {
+        "type": "object",
+        "required": ["book", "title", "path", "url"],
+        "properties": {
+          "book": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

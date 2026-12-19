@@ -8,7 +8,7 @@ Everything lives in `/data` (the `lorehouse-data` volume):
 | -------------- | -------------------------------------------------------------------- |
 | `zim/`         | Installed ZIM files. You can also drop files here by hand.           |
 | `incoming/`    | Downloads in progress (`.part` plus a `.part.state` checkpoint).     |
-| `index/`       | Search indexes, one set per ZIM file.                                |
+| `index/`       | Title indexes for search-as-you-type, one `.titles` file per ZIM.    |
 | `library.xml`  | The kiwix-serve library. Rebuilt from `zim/` at every start.         |
 | `lorehouse.db` | Settings, accounts, sessions, bookmarks, history and the update log. |
 | `config.yaml`  | Optional. Seeds the settings on the first start only.                |
@@ -36,6 +36,14 @@ the status, the current download and the last ten runs are at `GET /api/admin/st
 `bandwidth_limit_mbps` caps the download speed, and downloads pause during `quiet_hours`. After a run, partial
 downloads untouched for seven days are deleted, except the one for a pack's newest version, which resumes whenever
 there's space.
+
+## Title indexes
+
+Each ZIM gets a title index in `index/` for typo-tolerant search-as-you-type. The updater builds it after verifying a
+download and before the new version goes live; at startup, Lorehouse builds any that are missing or from an older
+Lorehouse in the background and deletes those of removed books. Until a book's index is ready, its suggestions come
+from kiwix-serve without typo tolerance. Building English Wikipedia's index takes about a minute and a few hundred MB
+of memory; the file is a few hundred MB. Indexes can always be rebuilt, so backups can skip them.
 
 ## Storage
 
@@ -66,6 +74,9 @@ the HTTP, rate-limit, kiwix-serve and Go runtime metrics:
 | `lorehouse_disk_free_bytes`                   | Free space in `/data`.                                                                                   |
 | `lorehouse_books_installed`                   | ZIM files in the library.                                                                                |
 | `lorehouse_kiwix_up`                          | 1 while kiwix-serve is healthy.                                                                          |
+| `lorehouse_title_indexes_loaded`              | Books with a title index open.                                                                           |
+| `lorehouse_title_index_build_progress_ratio`  | Fraction of the current title index build done; 0 when idle.                                             |
+| `lorehouse_title_index_builds_total{result}`  | Title index builds, `ok` or `failed`.                                                                    |
 
 Useful alerts: `lorehouse_update_last_run_success == 0`, `time() - lorehouse_update_last_run_timestamp_seconds > 2 *
 86400`, and `lorehouse_disk_free_bytes` below your `min_free_gb`. The last-run metrics only appear after the first run

@@ -1,0 +1,386 @@
+// SPDX-License-Identifier: MIT
+
+package content
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/abraham/lorehouse/internal/kiwix"
+	"github.com/abraham/lorehouse/internal/titleindex"
+	"github.com/abraham/lorehouse/internal/zim/zimtest"
+)
+
+const (
+	knotsOld = "knots_en_maxi_2026-07"
+	knotsNew = "knots_en_maxi_2026-10"
+	noeuds   = "noeuds_fr_maxi_2026-10"
+)
+
+type env struct {
+	t       *testing.T
+	svc     *Service
+	h       http.Handler
+	raws    atomic.Int32
+	ready   atomic.Bool
+	indexes map[string]*titleindex.Index
+}
+
+func (e *env) Get(name string) *titleindex.Index { return e.indexes[name] }
+
+func newEnv(t *testing.T) *env {
+	t.Helper()
+	e := &env{t: t, indexes: map[string]*titleindex.Index{}}
+	e.ready.Store(true)
+	article, err := os.ReadFile("testdata/article.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	kiwixSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := r.URL.Path
+		switch {
+		case strings.HasPrefix(p, "/kiwix/raw/"):
+			e.raws.Add(1)
+			rest := strings.TrimPrefix(p, "/kiwix/raw/")
+			dated, path, _ := strings.Cut(rest, "/content/")
+			switch path {
+			case "Test_knot":
+				w.Header().Set("Content-Type", "text/html")
+				_, _ = w.Write(article)
+			case "Test_hitch": // a redirect entry
+				http.Redirect(w, r, "/kiwix/content/"+dated+"/Test_knot", http.StatusFound)
+			case "_assets_/abc/Test_knot.jpg":
+				w.Header().Set("Content-Type", "image/jpeg")
+			default:
+				http.NotFound(w, r)
+			}
+		case p == "/kiwix/search":
+			q := r.URL.Query()
+			_, _ = fmt.Fprintf(w, `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/"><channel>
+<opensearch:totalResults>1234</opensearch:totalResults>
+<item><title>Test knot</title><link>/kiwix/content/%s/Test_knot</link>
+<description>...the &lt;b&gt;test&lt;/b&gt; knot &lt;img src=x onerror=alert(1)&gt;&lt;a href="https://evil.example"&gt;here&lt;/a&gt;...</description><wordCount>1,541</wordCount></item>
+</channel></rss>`, q["books.name"][0])
+		case p == "/kiwix/suggest":
+			_, _ = io.WriteString(w, `[{"value":"Caulker&apos;s knot","label":"x","kind":"path","path":"Caulker&apos;s_knot"},
+				{"value":"knot ","label":"containing","kind":"pattern"}]`)
+		case p == "/kiwix/random":
+			http.Redirect(w, r, "/kiwix/content/"+r.URL.Query().Get("content")+"/Test_knot", http.StatusFound)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(kiwixSrv.Close)
+
+	dir := t.TempDir()
+	zp := filepath.Join(dir, knotsNew+".zim")
+	zimtest.Write(t, zp, []zimtest.Entry{
+		{Path: "Test_knot", Title: "Test knot"},
+		{Path: "Test_hitch", Title: "Test hitch", Redirect: "Test_knot"},
+		{Path: "Bowline", Title: "Bowline"},
+	}, zimtest.Options{UUID: [16]byte{9}})
+	ip := filepath.Join(dir, knotsNew+".titles")
+	if _, err := titleindex.Build(t.Context(), zp, ip, titleindex.BuildOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	x, err := titleindex.Open(ip, zp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = x.Close() })
+	e.indexes[knotsNew] = x
+
+	lib := &kiwix.Library{Books: []kiwix.Book{
+		{ID: "1", Path: "/data/zim/" + knotsOld + ".zim", Name: "knots_en", Title: "Knots", Language: "eng", Flavour: "maxi", Date: "2026-07-01", ArticleCount: 10, SizeKB: 2},
+		{ID: "2", Path: "/data/zim/" + knotsNew + ".zim", Name: "knots_en", Title: "Knots", Language: "eng", Flavour: "maxi", Date: "2026-10-01",
+			ArticleCount: 12, SizeKB: 3, Tags: "wikipedia;_category:wikipedia;_pictures:yes"},
+		{ID: "3", Path: "/data/zim/" + noeuds + ".zim", Name: "noeuds_fr", Title: "Nœuds", Language: "fra", Flavour: "maxi", Date: "2026-10-02", ArticleCount: 5},
+	}}
+	cat := kiwix.NewCatalog(lib)
+	u, _ := url.Parse(kiwixSrv.URL)
+	public, _ := url.Parse("https://lore.example")
+	e.svc = New(Config{
+		PublicURL: public, KiwixAddr: u.Host, Ready: e.ready.Load,
+		Catalog: func() *kiwix.Catalog { return cat }, Indexes: e, SearchLimit: 4,
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	e.h = e.svc.Handler()
+	return e
+}
+
+func (e *env) do(method, target string, hdr ...string) *httptest.ResponseRecorder {
+	e.t.Helper()
+	req := httptest.NewRequest(method, target, nil)
+	for i := 0; i+1 < len(hdr); i += 2 {
+		req.Header.Set(hdr[i], hdr[i+1])
+	}
+	w := httptest.NewRecorder()
+	e.h.ServeHTTP(w, req)
+	return w
+}
+
+func (e *env) json(target string, want int, v any) *httptest.ResponseRecorder {
+	e.t.Helper()
+	w := e.do(http.MethodGet, target)
+	if w.Code != want {
+		e.t.Fatalf("GET %s = %d %s, want %d", target, w.Code, w.Body, want)
+	}
+	if v != nil {
+		if err := json.Unmarshal(w.Body.Bytes(), v); err != nil {
+			e.t.Fatalf("GET %s: %v: %s", target, err, w.Body)
+		}
+	}
+	return w
+}
+
+func TestBooks(t *testing.T) {
+	e := newEnv(t)
+	var res struct{ Books []BookInfo }
+	w := e.json("/api/v1/books", 200, &res)
+	if w.Header().Get("Access-Control-Allow-Origin") != "*" {
+		t.Error("no CORS header")
+	}
+	var got []string
+	for _, b := range res.Books {
+		got = append(got, fmt.Sprintf("%s alias=%q latest=%v index=%v", b.Book, b.Alias, b.Latest, b.TitleIndex))
+	}
+	want := []string{
+		`knots_en_maxi_2026-10 alias="knots_en_maxi" latest=true index=true`,
+		`knots_en_maxi_2026-07 alias="" latest=false index=false`,
+		`noeuds_fr_maxi_2026-10 alias="noeuds_fr_maxi" latest=true index=false`,
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("books:\n%s", strings.Join(got, "\n"))
+	}
+	if b := res.Books[0]; b.SizeBytes != 3072 || len(b.Tags) != 1 || b.Tags[0] != "wikipedia" {
+		t.Errorf("first book = %+v", b)
+	}
+}
+
+func TestSuggest(t *testing.T) {
+	e := newEnv(t)
+	var res struct{ Results []Suggestion }
+	e.json("/api/v1/suggest?q=test+hi&book=knots_en_maxi", 200, &res)
+	if len(res.Results) != 1 || res.Results[0].Title != "Test knot" || res.Results[0].RedirectFrom != "Test hitch" ||
+		res.Results[0].URL != "/wiki/knots_en_maxi/Test_knot" {
+		t.Errorf("indexed suggest = %+v", res.Results)
+	}
+	// noeuds has no index: kiwix-serve's suggestions, unescaped, without its "containing" entry.
+	e.json("/api/v1/suggest?q=cau&book="+noeuds, 200, &res)
+	if len(res.Results) != 1 || res.Results[0].Title != "Caulker's knot" || res.Results[0].Path != "Caulker's_knot" {
+		t.Errorf("fallback suggest = %+v", res.Results)
+	}
+	// Default: every current book.
+	e.json("/api/v1/suggest?q=bowl", 200, &res)
+	if len(res.Results) == 0 || res.Results[0].Book != "knots_en_maxi" {
+		t.Errorf("default books = %+v", res.Results)
+	}
+
+	w := e.do(http.MethodGet, "/api/v1/suggest?format=opensearch&q=bowl&book=knots_en_maxi")
+	if w.Header().Get("Content-Type") != "application/x-suggestions+json" ||
+		strings.TrimSpace(w.Body.String()) != `["bowl",["Bowline"],[""],["https://lore.example/wiki/knots_en_maxi/Bowline"]]` {
+		t.Errorf("opensearch = %s %s", w.Header().Get("Content-Type"), w.Body)
+	}
+	e.json("/api/v1/suggest?q=", 400, nil)
+	e.json("/api/v1/suggest?q=x&book=nope", 404, nil)
+	e.json("/api/v1/suggest?q=x&limit=many", 400, nil)
+}
+
+func TestSearch(t *testing.T) {
+	e := newEnv(t)
+	var res SearchResults
+	e.json("/api/v1/search?q=test&lang=eng", 200, &res)
+	if res.Total != 1234 || len(res.Results) != 1 {
+		t.Fatalf("search = %+v", res)
+	}
+	if h := res.Results[0]; h.Book != "knots_en_maxi" || h.Path != "Test_knot" || h.WordCount != 1541 || h.URL != "/wiki/knots_en_maxi/Test_knot" {
+		t.Errorf("hit = %+v", h)
+	}
+	// Snippets keep kiwix-serve's <b> highlights and nothing else.
+	if got := res.Results[0].Snippet; got != "...the <b>test</b> knot here..." {
+		t.Errorf("snippet = %q", got)
+	}
+	var er struct{ Error string }
+	e.json("/api/v1/search?q=test", 400, &er) // eng and fra books
+	if !strings.Contains(er.Error, "eng, fra") {
+		t.Errorf("language error = %q", er.Error)
+	}
+	e.json("/api/v1/search?q=test&book="+knotsOld, 200, &res)
+	if res.Results[0].Book != knotsOld {
+		t.Errorf("dated search book = %q", res.Results[0].Book)
+	}
+	e.svc.cfg.SearchLimit = 1
+	e.json("/api/v1/search?q=test&book=knots_en_maxi&book="+knotsOld, 400, nil)
+}
+
+func TestArticle(t *testing.T) {
+	e := newEnv(t)
+	var a struct {
+		ArticleResult
+		HTML string `json:"html"`
+	}
+	w := e.json("/api/v1/article/knots_en_maxi/Test_hitch", 200, &a)
+	if a.Title != "Test knot" || a.Path != "Test_knot" || a.RedirectedFrom != "Test_hitch" || a.Version != knotsNew {
+		t.Errorf("article = %+v", a.ArticleResult)
+	}
+	if a.Lead != "The test knot is a made-up knot used in tests. It is tied with a rope's end.\n\nIt has a web page and a loop." {
+		t.Errorf("lead = %q", a.Lead)
+	}
+	if fmt.Sprint(a.TOC) != "[{Tying Tying 2} {Variants Variants 3} {See_also See also 2}]" {
+		t.Errorf("toc = %v", a.TOC)
+	}
+	if a.SourceURL != "https://en.wikipedia.org/wiki/?title=Test_knot&oldid=1" || a.License == nil ||
+		a.License.Name != "Creative Commons Attribution-Share Alike 4.0" || !strings.HasPrefix(a.Attribution, "This page is issued from Wikipedia.") {
+		t.Errorf("source %q license %+v attribution %q", a.SourceURL, a.License, a.Attribution)
+	}
+	for _, want := range []string{
+		`href="/wiki/knots_en_maxi/Loop_knot"`,
+		`href="/wiki/knots_en_maxi/Rope%27s_end"`,
+		`href="/wiki/knots_en_maxi/Knot#Loops"`,
+		`src="/kiwix/raw/knots_en_maxi_2026-10/content/_assets_/abc/Test_knot.jpg"`,
+		`href="https://example.org/knots"`,
+		`rel="nofollow noreferrer"`,
+		`<h2 id="Tying">`,
+	} {
+		if !strings.Contains(a.HTML, want) {
+			t.Errorf("html lacks %s", want)
+		}
+	}
+	for _, bad := range []string{"<script", "evil", "<style", "onerror", "srcset", "javascript:", "navbox", "site menu", "Categories", "For other uses", "zim-footer"} {
+		if strings.Contains(a.HTML, bad) {
+			t.Errorf("html contains %q", bad)
+		}
+	}
+	if cc := w.Header().Get("Cache-Control"); cc != "public, max-age=60" {
+		t.Errorf("alias Cache-Control = %q", cc)
+	}
+
+	// Dated: immutable, ETag, and served from the cache.
+	before := e.raws.Load()
+	w = e.do(http.MethodGet, "/api/v1/article/"+knotsNew+"/Test_knot")
+	if w.Code != 200 || w.Header().Get("Cache-Control") != "public, max-age=31536000, immutable" {
+		t.Fatalf("dated = %d %q", w.Code, w.Header().Get("Cache-Control"))
+	}
+	tag := w.Header().Get("ETag")
+	if w := e.do(http.MethodGet, "/api/v1/article/"+knotsNew+"/Test_knot", "If-None-Match", `"x", W/`+tag); w.Code != http.StatusNotModified {
+		t.Errorf("If-None-Match = %d", w.Code)
+	}
+	if n := e.raws.Load() - before; n != 1 {
+		t.Errorf("kiwix-serve fetched %d times for two requests", n)
+	}
+
+	w = e.do(http.MethodGet, "/api/v1/article/"+knotsNew+"/Test_knot?format=markdown&section=Tying")
+	md := w.Body.String()
+	if w.Header().Get("Content-Type") != "text/markdown; charset=utf-8" || !strings.HasPrefix(md, "# Test knot\n\n## Tying") ||
+		!strings.Contains(md, "### Variants") || strings.Contains(md, "See also") ||
+		!strings.Contains(md, "Source: <https://en.wikipedia.org/wiki/?title=Test_knot&oldid=1>") {
+		t.Errorf("markdown section:\n%s", md)
+	}
+	md = e.do(http.MethodGet, "/api/v1/article/knots_en_maxi/Test_knot?format=markdown").Body.String()
+	if !strings.Contains(md, "(https://lore.example/wiki/knots_en_maxi/Loop_knot") || strings.Contains(md, "Test_knot.jpg") || strings.Contains(md, "[1]") {
+		t.Errorf("markdown:\n%s", md)
+	}
+	w = e.do(http.MethodGet, "/api/v1/article/knots_en_maxi/Test_knot?format=html&section=See_also")
+	if w.Header().Get("Content-Type") != "text/html; charset=utf-8" || !strings.HasPrefix(w.Body.String(), `<section id="mwBA">`) {
+		t.Errorf("html section = %s", w.Body)
+	}
+
+	e.json("/api/v1/article/knots_en_maxi/Test_knot?section=Nope", 404, nil)
+	e.json("/api/v1/article/knots_en_maxi/Missing", 404, nil)
+	e.json("/api/v1/article/knots_en_maxi/_assets_/abc/Test_knot.jpg", 404, nil)
+	e.json("/api/v1/article/nope/Test_knot", 404, nil)
+	e.json("/api/v1/article/knots_en_maxi/Test_knot?format=pdf", 400, nil)
+
+	before = e.raws.Load()
+	// Literal dot segments are cleaned (and redirected) by the router; encoded ones reach the handler.
+	for _, p := range []string{"%2e%2e/%2e%2e/catalog", "a/%2E/b", "x/%2e%2e"} {
+		e.json("/api/v1/article/knots_en_maxi/"+p, 400, nil)
+	}
+	if _, err := e.svc.Article(t.Context(), "knots_en_maxi", "../../catalog/v2/entries"); err == nil {
+		t.Error("Article accepted a .. path")
+	}
+	if n := e.raws.Load() - before; n != 0 {
+		t.Errorf("dot-segment paths reached kiwix-serve %d times", n)
+	}
+}
+
+func TestRevalidationSkipsTheFetch(t *testing.T) {
+	e := newEnv(t)
+	tag := etag("knots_en_maxi", knotsNew, "Test_hitch", "markdown", "")
+	w := e.do(http.MethodGet, "/api/v1/article/knots_en_maxi/Test_hitch?format=markdown", "If-None-Match", tag)
+	if w.Code != http.StatusNotModified || w.Header().Get("Cache-Control") != "public, max-age=60" {
+		t.Errorf("revalidation = %d %q", w.Code, w.Header().Get("Cache-Control"))
+	}
+	if n := e.raws.Load(); n != 0 {
+		t.Errorf("a 304 fetched the article %d times", n)
+	}
+	if w := e.do(http.MethodGet, "/api/v1/article/knots_en_maxi/Missing", "If-None-Match", `"other"`); w.Code != 404 || w.Header().Get("ETag") != "" {
+		t.Errorf("missing article = %d, ETag %q", w.Code, w.Header().Get("ETag"))
+	}
+}
+
+func TestRandom(t *testing.T) {
+	e := newEnv(t)
+	var r RandomResult
+	e.json("/api/v1/random?book=knots_en_maxi", 200, &r)
+	if r.Title != "Test knot" || r.Path != "Test_knot" || r.URL != "/wiki/knots_en_maxi/Test_knot" {
+		t.Errorf("random = %+v", r)
+	}
+	e.json("/api/v1/random?book="+noeuds, 200, &r)
+	if r.Title != "Test knot" { // no index: the title comes from the path
+		t.Errorf("random without index = %+v", r)
+	}
+}
+
+func TestNotReady(t *testing.T) {
+	e := newEnv(t)
+	e.ready.Store(false)
+	w := e.json("/api/v1/article/knots_en_maxi/Test_knot", 503, nil)
+	if w.Header().Get("Retry-After") == "" {
+		t.Error("no Retry-After")
+	}
+	e.json("/api/v1/suggest?q=bowl&book=knots_en_maxi", 200, nil) // the title index needs no kiwix-serve
+	// noeuds has no index and kiwix-serve is down: it's skipped, not fatal.
+	var res struct{ Results []Suggestion }
+	e.json("/api/v1/suggest?q=bowl", 200, &res)
+	if len(res.Results) != 1 || res.Results[0].Title != "Bowline" {
+		t.Errorf("suggest across books = %+v", res.Results)
+	}
+	e.json("/api/v1/suggest?q=bowl&book="+noeuds, 503, nil) // no book could answer
+}
+
+func TestCORSAndMisc(t *testing.T) {
+	e := newEnv(t)
+	w := e.do(http.MethodOptions, "/api/v1/article/knots_en_maxi/Test_knot")
+	if w.Code != http.StatusNoContent || w.Header().Get("Access-Control-Allow-Headers") != "If-None-Match" {
+		t.Errorf("preflight = %d %v", w.Code, w.Header())
+	}
+	if w := e.do(http.MethodPost, "/api/v1/books"); w.Code != http.StatusMethodNotAllowed {
+		t.Errorf("POST = %d", w.Code)
+	}
+	e.json("/api/v1/nothing", 404, nil)
+	var spec map[string]any
+	e.json("/api/v1/openapi.json", 200, &spec)
+	if spec["openapi"] != "3.1.0" {
+		t.Errorf("openapi = %v", spec["openapi"])
+	}
+
+	rec := httptest.NewRecorder()
+	e.svc.OpenSearch(rec, httptest.NewRequest(http.MethodGet, "/opensearch.xml", nil))
+	body := rec.Body.String()
+	if !strings.Contains(body, `template="https://lore.example/search?q={searchTerms}"`) ||
+		!strings.Contains(body, `template="https://lore.example/api/v1/suggest?format=opensearch&amp;q={searchTerms}"`) {
+		t.Errorf("opensearch.xml:\n%s", body)
+	}
+}

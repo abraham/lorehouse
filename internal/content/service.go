@@ -1,0 +1,513 @@
+// SPDX-License-Identifier: MIT
+
+// Package content is Lorehouse's public, read-only content API: books, title
+// suggestions, full-text search, cleaned articles and random pages. The HTTP
+// handlers, the UI and the MCP server all go through Service.
+package content
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"log/slog"
+	"math/rand/v2"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/abraham/lorehouse/internal/kiwix"
+	"github.com/abraham/lorehouse/internal/titleindex"
+)
+
+// Indexes finds a book's open title index.
+type Indexes interface {
+	Get(urlName string) *titleindex.Index
+}
+
+type Config struct {
+	PublicURL   *url.URL
+	KiwixAddr   string // kiwix-serve's loopback host:port
+	Ready       func() bool
+	Catalog     func() *kiwix.Catalog
+	Indexes     Indexes
+	SearchLimit int // the most books one full-text search may cover (kiwix-serve -s)
+	CacheBytes  int // processed-article cache; default 64 MiB
+	Log         *slog.Logger
+	Client      *http.Client // nil: a client that doesn't follow redirects
+}
+
+type Service struct {
+	cfg   Config
+	kiwix *kiwixClient
+	cache *lru
+}
+
+func New(cfg Config) *Service {
+	if cfg.CacheBytes == 0 {
+		cfg.CacheBytes = 64 << 20
+	}
+	if cfg.SearchLimit == 0 {
+		cfg.SearchLimit = 4
+	}
+	client := cfg.Client
+	if client == nil {
+		client = &http.Client{
+			Timeout:       30 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		}
+	}
+	return &Service{
+		cfg:   cfg,
+		kiwix: &kiwixClient{base: "http://" + cfg.KiwixAddr + "/kiwix", client: client},
+		cache: newLRU(cfg.CacheBytes),
+	}
+}
+
+// Error is a client error with its HTTP status.
+type Error struct {
+	Status int
+	Msg    string
+}
+
+func (e *Error) Error() string { return e.Msg }
+
+func clientErr(status int, format string, args ...any) error {
+	return &Error{Status: status, Msg: fmt.Sprintf(format, args...)}
+}
+
+var errUnavailable = &Error{Status: http.StatusServiceUnavailable, Msg: "the content server is starting; try again in a few seconds"}
+
+// resolved is a book as a client named it, and the version it resolved to.
+type resolved struct {
+	name  string // what the client asked for: an alias or a dated name
+	dated string
+	book  kiwix.Book
+}
+
+func (s *Service) resolve(name string) (resolved, error) {
+	cat := s.cfg.Catalog()
+	dated, _, ok := cat.Resolve(name)
+	if !ok {
+		return resolved{}, clientErr(http.StatusNotFound, "unknown book %q", name)
+	}
+	b, _ := cat.Book(dated)
+	return resolved{name: name, dated: dated, book: b}, nil
+}
+
+// books resolves the named books, or every current book when names is empty.
+func (s *Service) books(names []string) ([]resolved, error) {
+	var out []resolved
+	if len(names) == 0 {
+		for _, nb := range s.cfg.Catalog().Current() {
+			out = append(out, resolved{name: nb.Name, dated: nb.Book.URLName(), book: nb.Book})
+		}
+		return out, nil
+	}
+	for _, n := range names {
+		r, err := s.resolve(n)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, nil
+}
+
+// BookInfo describes one installed ZIM.
+type BookInfo struct {
+	ID           string   `json:"id"`
+	Book         string   `json:"book"`  // dated URL name, e.g. wikipedia_en_all_maxi_2026-08
+	Alias        string   `json:"alias"` // undated name; empty if this isn't the newest version
+	Name         string   `json:"name"`  // ZIM Name metadata, shared by every version
+	Title        string   `json:"title"`
+	Description  string   `json:"description,omitempty"`
+	Language     string   `json:"language"`
+	Flavour      string   `json:"flavour,omitempty"`
+	Date         string   `json:"date"`
+	Creator      string   `json:"creator,omitempty"`
+	Publisher    string   `json:"publisher,omitempty"`
+	Tags         []string `json:"tags,omitempty"`
+	ArticleCount int64    `json:"article_count"`
+	MediaCount   int64    `json:"media_count"`
+	SizeBytes    int64    `json:"size_bytes"`
+	Latest       bool     `json:"latest"`
+	TitleIndex   bool     `json:"title_index"` // typo-tolerant suggestions are ready
+}
+
+// Books lists every installed version, newest first within each pack.
+func (s *Service) Books() []BookInfo {
+	cat := s.cfg.Catalog()
+	var out []BookInfo
+	for _, b := range cat.Books() {
+		n := b.URLName()
+		alias := cat.Alias(n)
+		_, _, dated := kiwix.SplitDated(n)
+		info := BookInfo{
+			ID: b.ID, Book: n, Alias: alias, Name: b.Name, Title: b.Title, Description: b.Description,
+			Language: b.Language, Flavour: b.Flavour, Date: b.Date, Creator: b.Creator, Publisher: b.Publisher,
+			ArticleCount: b.ArticleCount, MediaCount: b.MediaCount, SizeBytes: b.SizeKB * 1024,
+			Latest: alias != "" || !dated, TitleIndex: s.cfg.Indexes != nil && s.cfg.Indexes.Get(n) != nil,
+		}
+		for _, t := range strings.Split(b.Tags, ";") {
+			if t != "" && !strings.HasPrefix(t, "_") {
+				info.Tags = append(info.Tags, t)
+			}
+		}
+		out = append(out, info)
+	}
+	slices.SortStableFunc(out, func(a, b BookInfo) int {
+		ka, kb := packKey(a.Book), packKey(b.Book)
+		if c := strings.Compare(ka, kb); c != 0 {
+			return c
+		}
+		return strings.Compare(b.Book, a.Book)
+	})
+	return out
+}
+
+func packKey(n string) string {
+	if alias, _, ok := kiwix.SplitDated(n); ok {
+		return alias
+	}
+	return n
+}
+
+// Suggestion is a title match in one book.
+type Suggestion struct {
+	Book         string `json:"book"`
+	Title        string `json:"title"`
+	Path         string `json:"path"`
+	RedirectFrom string `json:"redirect_from,omitempty"`
+	URL          string `json:"url"`
+	rank         uint32
+	fuzzy        bool
+}
+
+const maxSuggest = 20
+
+// Suggest returns titles starting with q (allowing typos for longer queries)
+// across books, or every current book. Books without a title index use
+// kiwix-serve's own suggestions.
+func (s *Service) Suggest(ctx context.Context, q string, books []string, limit int) ([]Suggestion, error) {
+	limit = min(max(limit, 1), maxSuggest)
+	if strings.TrimSpace(q) == "" {
+		return nil, clientErr(http.StatusBadRequest, "q is required")
+	}
+	rs, err := s.books(books)
+	if err != nil {
+		return nil, err
+	}
+	var all []Suggestion
+	var failed error
+	answered := 0
+	for _, r := range rs {
+		if x := s.index(r.dated); x != nil {
+			got, err := x.Suggest(q, limit)
+			if err == nil {
+				for _, g := range got {
+					all = append(all, Suggestion{Book: r.name, Title: g.Title, Path: g.Path, RedirectFrom: g.RedirectFrom,
+						URL: WikiURL(r.name, g.Path), rank: g.Rank, fuzzy: g.Fuzzy})
+				}
+				answered++
+				continue
+			}
+			if !errors.Is(err, titleindex.ErrClosed) {
+				return nil, err
+			}
+		}
+		// A book without an index falls back to kiwix-serve. If that fails,
+		// skip the book rather than lose the other books' suggestions.
+		if !s.cfg.Ready() {
+			failed = errUnavailable
+			continue
+		}
+		got, err := s.kiwix.suggest(ctx, r.dated, q, limit)
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			s.cfg.Log.Warn("kiwix-serve suggestions failed; skipping the book", "book", r.dated, "err", err)
+			failed = err
+			continue
+		}
+		answered++
+		for _, g := range got {
+			all = append(all, Suggestion{Book: r.name, Title: g.Value, Path: g.Path, URL: WikiURL(r.name, g.Path)})
+		}
+	}
+	if answered == 0 && failed != nil {
+		return nil, failed
+	}
+	// Across books: exact prefix matches before typo matches, then by rank.
+	slices.SortStableFunc(all, func(a, b Suggestion) int {
+		if a.fuzzy != b.fuzzy {
+			if b.fuzzy {
+				return -1
+			}
+			return 1
+		}
+		return int(b.rank) - int(a.rank)
+	})
+	return all[:min(len(all), limit)], nil
+}
+
+func (s *Service) index(dated string) *titleindex.Index {
+	if s.cfg.Indexes == nil {
+		return nil
+	}
+	return s.cfg.Indexes.Get(dated)
+}
+
+// SearchResults is one page of full-text search results.
+type SearchResults struct {
+	Query   string      `json:"query"`
+	Total   int64       `json:"total"`
+	Start   int         `json:"start"`
+	Count   int         `json:"count"`
+	Results []SearchHit `json:"results"`
+}
+
+type SearchHit struct {
+	Book      string `json:"book"`
+	Title     string `json:"title"`
+	Path      string `json:"path"`
+	Snippet   string `json:"snippet"`
+	WordCount int64  `json:"word_count"`
+	URL       string `json:"url"`
+}
+
+const maxSearchCount = 50
+
+// Search runs a full-text search. kiwix-serve searches several books only
+// when they share a language, so without books it picks the current books
+// in lang, which is then required if they differ.
+func (s *Service) Search(ctx context.Context, q string, books []string, lang string, start, count int) (SearchResults, error) {
+	if strings.TrimSpace(q) == "" {
+		return SearchResults{}, clientErr(http.StatusBadRequest, "q is required")
+	}
+	count = min(max(count, 1), maxSearchCount)
+	start = max(start, 0)
+	rs, err := s.books(books)
+	if err != nil {
+		return SearchResults{}, err
+	}
+	if lang != "" {
+		rs = slices.DeleteFunc(rs, func(r resolved) bool { return r.book.Language != lang })
+	}
+	if len(rs) == 0 {
+		return SearchResults{}, clientErr(http.StatusNotFound, "no books to search")
+	}
+	langs := map[string]bool{}
+	for _, r := range rs {
+		langs[r.book.Language] = true
+	}
+	if len(langs) > 1 {
+		var ls []string
+		for l := range langs {
+			ls = append(ls, l)
+		}
+		slices.Sort(ls)
+		return SearchResults{}, clientErr(http.StatusBadRequest, "these books are in different languages (%s); pick one with lang or book", strings.Join(ls, ", "))
+	}
+	if len(rs) > s.cfg.SearchLimit {
+		return SearchResults{}, clientErr(http.StatusBadRequest, "one search can cover at most %d books; pick some with book", s.cfg.SearchLimit)
+	}
+	if !s.cfg.Ready() {
+		return SearchResults{}, errUnavailable
+	}
+	names := map[string]string{} // dated -> the name the client used
+	var dated []string
+	for _, r := range rs {
+		names[r.dated] = r.name
+		dated = append(dated, r.dated)
+	}
+	res, err := s.kiwix.search(ctx, q, dated, start, count)
+	if ue := (upstreamError{}); errors.As(err, &ue) {
+		return SearchResults{}, clientErr(http.StatusBadRequest, "search failed; the book may have no full-text index")
+	}
+	if err != nil {
+		return SearchResults{}, err
+	}
+	out := SearchResults{Query: q, Total: res.Total, Start: start, Count: len(res.Items), Results: []SearchHit{}}
+	for _, it := range res.Items {
+		name := names[it.Dated]
+		if name == "" {
+			name = it.Dated
+		}
+		out.Results = append(out.Results, SearchHit{Book: name, Title: it.Title, Path: it.Path, Snippet: it.Snippet,
+			WordCount: it.WordCount, URL: WikiURL(name, it.Path)})
+	}
+	return out, nil
+}
+
+// ArticleResult is a cleaned article and where it came from.
+type ArticleResult struct {
+	Book           string `json:"book"`
+	Version        string `json:"version"`
+	Path           string `json:"path"`
+	RedirectedFrom string `json:"redirected_from,omitempty"`
+	URL            string `json:"url"`
+	*Article
+}
+
+type cached struct {
+	article        *Article
+	path           string
+	redirectedFrom string
+}
+
+// Article fetches, cleans and caches an article. Redirects are followed.
+func (s *Service) Article(ctx context.Context, book, path string) (ArticleResult, error) {
+	r, err := s.articleTarget(book, path)
+	if err != nil {
+		return ArticleResult{}, err
+	}
+	key := r.name + "\x00" + r.dated + "\x00" + path
+	c, ok := s.cache.get(key)
+	if !ok {
+		if !s.cfg.Ready() {
+			return ArticleResult{}, errUnavailable
+		}
+		raw, final, err := s.kiwix.raw(ctx, r.dated, path)
+		switch {
+		case errors.Is(err, errNotFound):
+			return ArticleResult{}, clientErr(http.StatusNotFound, "no article %q in %s", path, r.name)
+		case errors.Is(err, errNotHTML):
+			return ArticleResult{}, clientErr(http.StatusNotFound, "%q in %s is not an article", path, r.name)
+		case err != nil:
+			return ArticleResult{}, err
+		}
+		a, err := process(raw, links{book: r.name, dated: r.dated, path: final})
+		if errors.Is(err, errNotHTML) {
+			return ArticleResult{}, clientErr(http.StatusNotFound, "%q in %s is not an article", path, r.name)
+		}
+		if err != nil {
+			return ArticleResult{}, err
+		}
+		c = &cached{article: a, path: final}
+		if final != path {
+			c.redirectedFrom = path
+		}
+		s.cache.add(key, c, a.size()+len(key))
+	}
+	return ArticleResult{Book: r.name, Version: r.dated, Path: c.path, RedirectedFrom: c.redirectedFrom,
+		URL: WikiURL(r.name, c.path), Article: c.article}, nil
+}
+
+// articleTarget resolves an article's book and checks its path. "." and ".."
+// segments are rejected: they would step outside the book on kiwix-serve.
+func (s *Service) articleTarget(book, path string) (resolved, error) {
+	r, err := s.resolve(book)
+	if err != nil {
+		return resolved{}, err
+	}
+	if path == "" {
+		return resolved{}, clientErr(http.StatusBadRequest, "path is required")
+	}
+	for seg := range strings.SplitSeq(path, "/") {
+		if seg == "." || seg == ".." {
+			return resolved{}, clientErr(http.StatusBadRequest, "invalid article path")
+		}
+	}
+	return r, nil
+}
+
+// Section returns the HTML of one section of an article.
+func (a ArticleResult) Section(id string) (string, bool) { return section(a.HTML, id) }
+
+// Markdown converts the article, or one section of it, to Markdown with
+// absolute links, ending with its source and license.
+func (s *Service) Markdown(a ArticleResult, sectionID string) (string, error) {
+	body := a.HTML
+	if sectionID != "" {
+		var ok bool
+		if body, ok = a.Section(sectionID); !ok {
+			return "", clientErr(http.StatusNotFound, "no section %q", sectionID)
+		}
+	}
+	md, err := markdown(body, strings.TrimSuffix(s.cfg.PublicURL.String(), "/"))
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	b.WriteString("# " + a.Title + "\n\n" + md + "\n")
+	if a.SourceURL != "" || a.License != nil {
+		b.WriteString("\n---\n\n")
+		if a.SourceURL != "" {
+			b.WriteString("Source: <" + a.SourceURL + ">\n")
+		}
+		if a.License != nil {
+			b.WriteString("License: " + a.License.Name)
+			if a.License.URL != "" {
+				b.WriteString(" <" + a.License.URL + ">")
+			}
+			b.WriteString("\n")
+		}
+	}
+	return b.String(), nil
+}
+
+// RandomResult is a random article.
+type RandomResult struct {
+	Book  string `json:"book"`
+	Title string `json:"title"`
+	Path  string `json:"path"`
+	URL   string `json:"url"`
+}
+
+// Random picks a random article from a book, or from a current book chosen
+// in proportion to its article count.
+func (s *Service) Random(ctx context.Context, book string) (RandomResult, error) {
+	var names []string
+	if book != "" {
+		names = []string{book}
+	}
+	rs, err := s.books(names)
+	if err != nil {
+		return RandomResult{}, err
+	}
+	if len(rs) == 0 {
+		return RandomResult{}, clientErr(http.StatusNotFound, "no books installed")
+	}
+	r := rs[0]
+	if len(rs) > 1 {
+		var total int64
+		for _, x := range rs {
+			total += max(x.book.ArticleCount, 1)
+		}
+		n := rand.Int64N(total)
+		for _, x := range rs {
+			if n -= max(x.book.ArticleCount, 1); n < 0 {
+				r = x
+				break
+			}
+		}
+	}
+	if !s.cfg.Ready() {
+		return RandomResult{}, errUnavailable
+	}
+	p, err := s.kiwix.random(ctx, r.dated)
+	if err != nil {
+		return RandomResult{}, err
+	}
+	title := strings.ReplaceAll(p, "_", " ")
+	if x := s.index(r.dated); x != nil {
+		if t, ok := x.Title(p); ok {
+			title = t
+		}
+	}
+	return RandomResult{Book: r.name, Title: title, Path: p, URL: WikiURL(r.name, p)}, nil
+}
+
+// etag identifies one rendering of a cached article.
+func etag(parts ...string) string {
+	h := sha256.Sum256([]byte(strings.Join(append(parts, renderVersion), "\x00")))
+	return `"` + hex.EncodeToString(h[:12]) + `"`
+}
+
+// renderVersion changes whenever article processing changes its output.
+const renderVersion = "1"
