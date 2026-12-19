@@ -1,0 +1,121 @@
+#!/usr/bin/env bash
+# Smoke-tests a built Lorehouse image with a tiny ZIM: startup, health,
+# SPA, kiwix proxy allowlist and alias resolution, metrics, and /licenses.
+# Usage: scripts/smoke.sh IMAGE   (ZIM_DIR caches the downloaded ZIM)
+set -euo pipefail
+
+image=${1:?usage: scripts/smoke.sh IMAGE}
+zim=wikipedia_en_knots_maxi_2026-10
+zim_dir=${ZIM_DIR:-$PWD/.cache/zim}
+port=${SMOKE_PORT:-18080}
+metrics_port=${SMOKE_METRICS_PORT:-19090}
+name=lorehouse-smoke-$$
+base=http://127.0.0.1:$port
+
+mkdir -p "$zim_dir"
+if [ ! -f "$zim_dir/$zim.zim" ]; then
+  curl -fsSL --retry 3 -o "$zim_dir/$zim.zim.part" "https://download.kiwix.org/zim/wikipedia/$zim.zim"
+  mv "$zim_dir/$zim.zim.part" "$zim_dir/$zim.zim"
+fi
+
+# A host directory the container's uid 65532 can write to.
+data=$(mktemp -d "${TMPDIR:-/tmp}/lorehouse-smoke.XXXXXX")
+mkdir -p "$data/zim"
+cp "$zim_dir/$zim.zim" "$data/zim/"
+chmod -R a+rwX "$data"
+
+cleanup() {
+  status=$?
+  if [ $status -ne 0 ]; then
+    echo "--- container logs"
+    docker logs "$name" 2>&1 | tail -50 || true
+  fi
+  docker rm -f "$name" >/dev/null 2>&1 || true
+  rm -rf "$data"
+  exit $status
+}
+trap cleanup EXIT
+
+docker run -d --name "$name" \
+  -p "127.0.0.1:$port:8080" -p "127.0.0.1:$metrics_port:9090" \
+  -e PUBLIC_URL="http://localhost:$port" -e TRUSTED_PROXIES=127.0.0.1/32 \
+  -v "$data:/data" \
+  --health-interval=2s --health-start-period=60s \
+  "$image" >/dev/null
+
+fail() {
+  echo "FAIL: $*" >&2
+  exit 1
+}
+pass() { echo "ok   $*"; }
+
+# expect STATUS PATH [HEADER_REGEX] [BODY_REGEX]
+expect() {
+  local want=$1 path=$2 header=${3:-} body=${4:-} out headers code
+  out=$(mktemp)
+  headers=$(curl -s -D - -o "$out" "$base$path")
+  code=$(printf '%s' "$headers" | awk 'NR==1 { print $2 }')
+  [ "$code" = "$want" ] || fail "$path: status $code, want $want"
+  if [ -n "$header" ] && ! printf '%s' "$headers" | grep -qiE "$header"; then
+    fail "$path: no header matching /$header/ in:"$'\n'"$headers"
+  fi
+  if [ -n "$body" ] && ! grep -qE "$body" "$out"; then
+    fail "$path: body does not match /$body/"
+  fi
+  rm -f "$out"
+  pass "$want $path"
+}
+
+for i in $(seq 1 60); do
+  if curl -fs "$base/readyz" >/dev/null 2>&1; then break; fi
+  [ "$i" = 60 ] && fail "not ready after 60s"
+  sleep 1
+done
+pass "ready"
+
+expect 200 /healthz '' '"ok"'
+expect 200 / "content-security-policy: default-src 'self'" '<div id="app">'
+expect 200 /wiki/wikipedia_en_knots_maxi/Bowline 'cache-control: no-cache'
+asset=$(curl -fs "$base/" | grep -oE '/assets/[^"]+\.js' | head -1)
+[ -n "$asset" ] || fail "no JS asset referenced by index.html"
+expect 200 "$asset" 'cache-control: public, max-age=31536000, immutable'
+[ "$(curl -s -H 'Accept-Encoding: br' -o /dev/null -w '%header{content-encoding}' "$base$asset")" = br ] ||
+  fail "$asset is not served brotli-compressed"
+pass "brotli $asset"
+expect 404 /random
+expect 404 /api/v1/books
+expect 200 /kiwix/catalog/v2/entries 'sandbox allow-scripts allow-popups' "$zim"
+expect 200 /kiwix/content/wikipedia_en_knots_maxi/Bowline 'cache-control: public, max-age=60' 'Bowline'
+expect 200 "/kiwix/raw/$zim/content/Bowline" 'cache-control: public, max-age=31536000, immutable'
+expect 200 '/kiwix/search?books.name=wikipedia_en_knots_maxi&pattern=bowline&format=xml' '' '<rss'
+expect 200 '/kiwix/suggest?content=wikipedia_en_knots_maxi&term=bowl' '' 'Bowline'
+expect 302 '/kiwix/random?content=wikipedia_en_knots_maxi'
+expect 404 /kiwix/
+expect 404 /kiwix/viewer
+if curl -s -D - -o /dev/null "$base/kiwix/content/$zim/Bowline" | grep -qi 'allow-same-origin'; then
+  fail "proxied content allows same-origin"
+fi
+pass "no allow-same-origin"
+
+curl -fs "http://127.0.0.1:$metrics_port/metrics" | grep -q '^lorehouse_kiwix_up 1' || fail "metrics: lorehouse_kiwix_up is not 1"
+pass "metrics"
+
+for i in $(seq 1 30); do
+  health=$(docker inspect -f '{{.State.Health.Status}}' "$name")
+  [ "$health" = healthy ] && break
+  [ "$i" = 30 ] && fail "container health is $health"
+  sleep 1
+done
+pass "docker health: healthy"
+
+notices=$(mktemp -d)
+docker cp -q "$name:/licenses" "$notices/licenses"
+for f in LICENSE THIRD_PARTY_NOTICES kiwix-tools/COPYING kiwix-tools/SOURCE.md; do
+  [ -s "$notices/licenses/$f" ] || fail "/licenses/$f missing or empty"
+done
+grep -q 'prometheus/client_golang' "$notices/licenses/THIRD_PARTY_NOTICES" || fail "THIRD_PARTY_NOTICES lacks Go modules"
+grep -q 'svelte@' "$notices/licenses/THIRD_PARTY_NOTICES" || fail "THIRD_PARTY_NOTICES lacks npm packages"
+rm -rf "$notices"
+pass "/licenses"
+
+echo "smoke test passed: $image"

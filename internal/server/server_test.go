@@ -1,0 +1,238 @@
+// SPDX-License-Identifier: MIT
+
+package server
+
+import (
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"testing/fstest"
+
+	"github.com/abraham/lorehouse/internal/config"
+	"github.com/abraham/lorehouse/internal/metrics"
+)
+
+type fixture struct {
+	h          http.Handler
+	kiwixHits  int
+	ready      bool
+	kiwixPanic bool
+}
+
+func newFixture(t *testing.T, env map[string]string) *fixture {
+	t.Helper()
+	base := map[string]string{"PUBLIC_URL": "https://lorehouse.example.com", "TRUSTED_PROXIES": "172.18.0.0/16"}
+	for k, v := range env {
+		base[k] = v
+	}
+	cfg, err := config.Load(func(k string) string { return base[k] })
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &fixture{}
+	ui := fstest.MapFS{
+		"index.html":            {Data: []byte("<!doctype html><title>Lorehouse</title>")},
+		"assets/app-1a2b.js":    {Data: []byte("console.log(1)")},
+		"assets/app-1a2b.js.br": {Data: []byte("brotli")},
+		"assets/app-1a2b.js.gz": {Data: []byte("gzip")},
+		"favicon.ico":           {Data: []byte("ico")},
+	}
+	kiwix := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if f.kiwixPanic {
+			panic("boom")
+		}
+		f.kiwixHits++
+		_, _ = io.WriteString(w, "kiwix")
+	})
+	f.h = New(Options{
+		Config:  cfg,
+		Log:     slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Metrics: metrics.New(),
+		Kiwix:   kiwix,
+		Ready:   func() bool { return f.ready },
+		UI:      ui,
+	})
+	return f
+}
+
+func (f *fixture) do(method, target string, hdr ...string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, target, nil)
+	req.RemoteAddr = "203.0.113.10:4000"
+	for i := 0; i+1 < len(hdr); i += 2 {
+		if hdr[i] == "RemoteAddr" {
+			req.RemoteAddr = hdr[i+1]
+			continue
+		}
+		req.Header.Set(hdr[i], hdr[i+1])
+	}
+	rec := httptest.NewRecorder()
+	f.h.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestRoutes(t *testing.T) {
+	f := newFixture(t, nil)
+	f.ready = true
+	for _, tc := range []struct {
+		method, target string
+		code           int
+		body           string // substring
+		kiwix          bool
+	}{
+		{"GET", "/", 200, "<title>Lorehouse", false},
+		{"HEAD", "/", 200, "", false},
+		{"GET", "/search?q=knots", 200, "<title>Lorehouse", false},
+		{"GET", "/wiki/wikipedia_en_all_maxi/Bowline", 200, "<title>Lorehouse", false},
+		{"GET", "/me", 200, "<title>Lorehouse", false},
+		{"GET", "/me/bookmarks", 200, "<title>Lorehouse", false},
+		{"GET", "/settings", 200, "<title>Lorehouse", false},
+		{"GET", "/settings/packs", 200, "<title>Lorehouse", false},
+		{"GET", "/settingsx", 404, "", false},
+		{"GET", "/random", 404, "", false},
+		{"GET", "/index.html", 404, "", false},
+		{"GET", "/nope/deeper", 404, "", false},
+		{"GET", "/favicon.ico", 200, "ico", false},
+		{"GET", "/assets/app-1a2b.js", 200, "console.log", false},
+		{"GET", "/assets/missing.js", 404, "", false},
+		{"GET", "/assets/app-1a2b.js.br", 404, "", false},
+		{"GET", "/assets/../index.html", 307, "", false}, // ServeMux redirects to the cleaned path
+		{"POST", "/", 405, "", false},
+		{"GET", "/healthz", 200, `"ok"`, false},
+		{"GET", "/readyz", 200, `"ready"`, false},
+		{"POST", "/healthz", 405, "", false},
+		{"GET", "/api/v1/books", 404, `"not found"`, false},
+		{"GET", "/kiwix/catalog/v2/root.xml", 200, "kiwix", true},
+		{"POST", "/kiwix/search", 200, "kiwix", true}, // the proxy itself rejects non-GET
+		{"GET", "/kiwix", 404, "", false},
+	} {
+		before := f.kiwixHits
+		rec := f.do(tc.method, tc.target)
+		if rec.Code != tc.code {
+			t.Errorf("%s %s = %d, want %d", tc.method, tc.target, rec.Code, tc.code)
+		}
+		if tc.body != "" && !strings.Contains(rec.Body.String(), tc.body) {
+			t.Errorf("%s %s body %q lacks %q", tc.method, tc.target, rec.Body.String(), tc.body)
+		}
+		if hit := f.kiwixHits > before; hit != tc.kiwix {
+			t.Errorf("%s %s reached kiwix = %v, want %v", tc.method, tc.target, hit, tc.kiwix)
+		}
+	}
+}
+
+func TestReadyz(t *testing.T) {
+	f := newFixture(t, nil)
+	if rec := f.do("GET", "/readyz"); rec.Code != 503 {
+		t.Errorf("readyz before kiwix is up = %d, want 503", rec.Code)
+	}
+}
+
+func TestStaticCaching(t *testing.T) {
+	f := newFixture(t, nil)
+	rec := f.do("GET", "/")
+	if cc := rec.Header().Get("Cache-Control"); cc != "no-cache" {
+		t.Errorf("index Cache-Control = %q", cc)
+	}
+	if csp := rec.Header().Get("Content-Security-Policy"); csp != spaCSP {
+		t.Errorf("index CSP = %q", csp)
+	}
+	etag := rec.Header().Get("ETag")
+	if rec := f.do("GET", "/", "If-None-Match", etag); rec.Code != http.StatusNotModified {
+		t.Errorf("revalidation = %d, want 304", rec.Code)
+	}
+
+	rec = f.do("GET", "/assets/app-1a2b.js", "Accept-Encoding", "gzip, deflate, br")
+	if rec.Header().Get("Content-Encoding") != "br" || rec.Body.String() != "brotli" {
+		t.Errorf("br: encoding %q body %q", rec.Header().Get("Content-Encoding"), rec.Body.String())
+	}
+	if !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/javascript") {
+		t.Errorf("Content-Type = %q", rec.Header().Get("Content-Type"))
+	}
+	if rec.Header().Get("Cache-Control") != "public, max-age=31536000, immutable" || rec.Header().Get("Vary") != "Accept-Encoding" {
+		t.Errorf("asset headers: %v", rec.Header())
+	}
+	rec = f.do("GET", "/assets/app-1a2b.js", "Accept-Encoding", "br;q=0, gzip")
+	if rec.Header().Get("Content-Encoding") != "gzip" {
+		t.Errorf("br;q=0 should fall back to gzip, got %q", rec.Header().Get("Content-Encoding"))
+	}
+	rec = f.do("GET", "/assets/app-1a2b.js")
+	if rec.Header().Get("Content-Encoding") != "" || rec.Body.String() != "console.log(1)" {
+		t.Errorf("identity: %q %q", rec.Header().Get("Content-Encoding"), rec.Body.String())
+	}
+}
+
+func TestSecurityHeaders(t *testing.T) {
+	f := newFixture(t, nil)
+	for _, target := range []string{"/", "/healthz", "/nope/x", "/api/x"} {
+		rec := f.do("GET", target)
+		h := rec.Header()
+		if h.Get("X-Content-Type-Options") != "nosniff" || h.Get("Referrer-Policy") == "" || h.Get("Strict-Transport-Security") == "" {
+			t.Errorf("%s missing security headers: %v", target, h)
+		}
+		if h.Get("Content-Security-Policy") == "" {
+			t.Errorf("%s has no CSP", target)
+		}
+	}
+	local := newFixture(t, map[string]string{"PUBLIC_URL": "http://localhost:5173"})
+	if local.do("GET", "/").Header().Get("Strict-Transport-Security") != "" {
+		t.Error("HSTS must not be sent for an http PUBLIC_URL")
+	}
+}
+
+func TestRateLimitPerClientIP(t *testing.T) {
+	f := newFixture(t, map[string]string{"SEARCH_RATE": "6"}) // burst 5
+	viaProxy := func(client string) []string {
+		return []string{"RemoteAddr", "172.18.0.2:5000", "X-Forwarded-For", client}
+	}
+	for i := range 5 {
+		if rec := f.do("GET", "/kiwix/search?pattern=x", viaProxy("198.51.100.1")...); rec.Code != 200 {
+			t.Fatalf("request %d = %d", i, rec.Code)
+		}
+	}
+	rec := f.do("GET", "/kiwix/random?content=x", viaProxy("198.51.100.1")...)
+	if rec.Code != 429 || rec.Header().Get("Retry-After") == "" {
+		t.Fatalf("6th request = %d Retry-After=%q, want 429", rec.Code, rec.Header().Get("Retry-After"))
+	}
+	if rec := f.do("GET", "/kiwix/search?pattern=x", viaProxy("198.51.100.2")...); rec.Code != 200 {
+		t.Errorf("another client behind the proxy = %d, want 200", rec.Code)
+	}
+	if rec := f.do("GET", "/kiwix/suggest?term=x", viaProxy("198.51.100.1")...); rec.Code != 200 {
+		t.Errorf("suggest has its own bucket, got %d", rec.Code)
+	}
+
+	// An untrusted peer can't escape its bucket by spoofing X-Forwarded-For.
+	for i := range 5 {
+		f.do("GET", "/kiwix/search", "X-Forwarded-For", "10.9.9."+string(rune('0'+i)))
+	}
+	if rec := f.do("GET", "/kiwix/search", "X-Forwarded-For", "10.9.9.9"); rec.Code != 429 {
+		t.Errorf("spoofed X-Forwarded-For from an untrusted peer = %d, want 429", rec.Code)
+	}
+}
+
+func TestRecover(t *testing.T) {
+	f := newFixture(t, nil)
+	f.kiwixPanic = true
+	if rec := f.do("GET", "/kiwix/catalog/v2/root.xml"); rec.Code != 500 {
+		t.Errorf("panic = %d, want 500", rec.Code)
+	}
+}
+
+func TestAccepts(t *testing.T) {
+	for _, tc := range []struct {
+		header, token string
+		want          bool
+	}{
+		{"gzip, br", "br", true},
+		{"br;q=0", "br", false},
+		{"br;q=0.5", "br", true},
+		{"BR", "br", true},
+		{"gzip", "br", false},
+		{"", "gzip", false},
+	} {
+		if got := accepts(tc.header, tc.token); got != tc.want {
+			t.Errorf("accepts(%q, %q) = %v", tc.header, tc.token, got)
+		}
+	}
+}

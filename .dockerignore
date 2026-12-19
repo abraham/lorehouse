@@ -1,0 +1,15 @@
+*
+!go.mod
+!go.sum
+!cmd/
+!internal/
+!web/
+!LICENSE
+!licenses/
+web/node_modules/
+web/dist/
+web/dist-licenses/
+web/dist-licenses.csv
+internal/ui/dist/
+**/*_test.go
+**/testdata/

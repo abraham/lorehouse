@@ -1,0 +1,41 @@
+# Production: one container behind the homelab's reverse proxy, which owns TLS.
+# Copy .env.example to .env and fill it in. No ports are published by default;
+# the proxy reaches Lorehouse over PROXY_NETWORK on port 8080.
+name: lorehouse
+
+services:
+  lorehouse:
+    image: ghcr.io/abraham/lorehouse:${LOREHOUSE_TAG:-latest}
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      # A named volume works as is. For a bind mount (ZFS dataset, NAS path),
+      # first run `sudo chown -R 65532:65532 /srv/lorehouse` on the host, or set
+      # `user: "<uid>:<gid>"` here to the directory's owner.
+      - lorehouse-data:/data
+    networks:
+      proxy: {}
+      # Prometheus metrics: the listener binds to METRICS_ADDR on every network
+      # the container joins, so never leave it on the default :9090 while the
+      # container is on the proxy network. To scrape, create an internal
+      # network with a fixed subnet once:
+      #   docker network create --internal --subnet 172.31.0.0/24 monitoring
+      # then uncomment it here and below, attach Prometheus to it, and set
+      # METRICS_ADDR=172.31.0.10:9090 in .env so metrics answer only there.
+      # monitoring:
+      #   ipv4_address: 172.31.0.10
+    # If the proxy runs on another host, publish the port instead and firewall
+    # it to the proxy's IP:
+    # ports:
+    #   - ${BIND_ADDR}:8080:8080
+    stop_grace_period: 30s
+
+volumes:
+  lorehouse-data:
+
+networks:
+  proxy:
+    external: true
+    name: ${PROXY_NETWORK:?set PROXY_NETWORK in .env}
+  # monitoring:
+  #   external: true

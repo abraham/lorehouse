@@ -1,0 +1,142 @@
+// SPDX-License-Identifier: MIT
+
+// Package config loads Lorehouse's bootstrap configuration from the environment.
+package config
+
+import (
+	"errors"
+	"fmt"
+	"net/netip"
+	"net/url"
+	"path/filepath"
+	"strconv"
+	"strings"
+)
+
+type Config struct {
+	PublicURL      *url.URL
+	ListenAddr     string
+	MetricsAddr    string // empty disables the metrics listener
+	TrustedProxies []netip.Prefix
+	DataDir        string
+	LogLevel       string
+
+	KiwixServe   string
+	KiwixManage  string
+	KiwixPort    int
+	KiwixThreads int
+	SearchLimit  int
+
+	SearchRate  int // per IP per minute: full-text search and random
+	SuggestRate int // per IP per minute: typeahead
+}
+
+func (c Config) ZimDir() string      { return filepath.Join(c.DataDir, "zim") }
+func (c Config) IndexDir() string    { return filepath.Join(c.DataDir, "index") }
+func (c Config) IncomingDir() string { return filepath.Join(c.DataDir, "incoming") }
+func (c Config) LibraryPath() string { return filepath.Join(c.DataDir, "library.xml") }
+
+// Load reads the configuration through getenv (os.Getenv in production) and
+// reports every invalid or missing value at once.
+func Load(getenv func(string) string) (Config, error) {
+	var errs []error
+	get := func(name, def string) string {
+		if v := strings.TrimSpace(getenv(name)); v != "" {
+			return v
+		}
+		return def
+	}
+	num := func(name string, def, lo, hi int) int {
+		raw := get(name, strconv.Itoa(def))
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < lo || n > hi {
+			errs = append(errs, fmt.Errorf("%s: must be an integer from %d to %d, got %q", name, lo, hi, raw))
+			return def
+		}
+		return n
+	}
+
+	c := Config{
+		ListenAddr:   get("LISTEN_ADDR", ":8080"),
+		MetricsAddr:  get("METRICS_ADDR", ":9090"),
+		DataDir:      get("DATA_DIR", "/data"),
+		LogLevel:     strings.ToLower(get("LOG_LEVEL", "info")),
+		KiwixServe:   get("KIWIX_SERVE", "kiwix-serve"),
+		KiwixManage:  get("KIWIX_MANAGE", "kiwix-manage"),
+		KiwixPort:    num("KIWIX_PORT", 8081, 1, 65535),
+		KiwixThreads: num("KIWIX_THREADS", 8, 1, 256),
+		SearchLimit:  num("SEARCH_LIMIT", 4, 1, 100),
+		SearchRate:   num("SEARCH_RATE", 30, 1, 100000),
+		SuggestRate:  num("SUGGEST_RATE", 300, 1, 100000),
+	}
+	if c.MetricsAddr == "off" {
+		c.MetricsAddr = ""
+	}
+	switch c.LogLevel {
+	case "debug", "info", "warn", "error":
+	default:
+		errs = append(errs, fmt.Errorf("LOG_LEVEL: must be debug, info, warn or error, got %q", c.LogLevel))
+	}
+
+	if u, err := parsePublicURL(getenv("PUBLIC_URL")); err != nil {
+		errs = append(errs, fmt.Errorf("PUBLIC_URL: %w", err))
+	} else {
+		c.PublicURL = u
+	}
+
+	if p, err := parsePrefixes(getenv("TRUSTED_PROXIES")); err != nil {
+		errs = append(errs, fmt.Errorf("TRUSTED_PROXIES: %w", err))
+	} else {
+		c.TrustedProxies = p
+	}
+
+	if !filepath.IsAbs(c.DataDir) {
+		errs = append(errs, fmt.Errorf("DATA_DIR: must be an absolute path, got %q", c.DataDir))
+	}
+	return c, errors.Join(errs...)
+}
+
+// parsePublicURL requires https, except for http on loopback hosts during local development.
+func parsePublicURL(raw string) (*url.URL, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil, errors.New("required (the external URL served by the homelab proxy)")
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return nil, err
+	}
+	if u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
+		return nil, fmt.Errorf("must be a scheme and host only, like https://lorehouse.example.com, got %q", raw)
+	}
+	switch u.Scheme {
+	case "https":
+	case "http":
+		if h := u.Hostname(); h != "localhost" && h != "127.0.0.1" && h != "::1" {
+			return nil, fmt.Errorf("must be https (http is only allowed for localhost), got %q", raw)
+		}
+	default:
+		return nil, fmt.Errorf("must be https, got %q", raw)
+	}
+	u.Path = ""
+	return u, nil
+}
+
+func parsePrefixes(raw string) ([]netip.Prefix, error) {
+	var out []netip.Prefix
+	for f := range strings.FieldsFuncSeq(raw, func(r rune) bool { return r == ',' || r == ' ' }) {
+		p, err := netip.ParsePrefix(f)
+		if err != nil {
+			a, aerr := netip.ParseAddr(f)
+			if aerr != nil {
+				return nil, fmt.Errorf("invalid CIDR or IP %q", f)
+			}
+			p = netip.PrefixFrom(a, a.BitLen())
+		}
+		out = append(out, p.Masked())
+	}
+	if len(out) == 0 {
+		return nil, errors.New("required (CIDRs of the homelab reverse proxy, e.g. 172.18.0.0/16)")
+	}
+	return out, nil
+}

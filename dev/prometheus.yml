@@ -1,0 +1,7 @@
+global:
+  scrape_interval: 15s
+
+scrape_configs:
+  - job_name: lorehouse
+    static_configs:
+      - targets: ['lorehouse:9090']

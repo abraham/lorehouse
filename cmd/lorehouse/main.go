@@ -1,0 +1,214 @@
+// SPDX-License-Identifier: MIT
+
+// Command lorehouse is an offline reader for Kiwix ZIM packs such as Wikipedia.
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"sync/atomic"
+	"syscall"
+	"time"
+
+	"github.com/abraham/lorehouse/internal/config"
+	"github.com/abraham/lorehouse/internal/kiwix"
+	"github.com/abraham/lorehouse/internal/metrics"
+	"github.com/abraham/lorehouse/internal/server"
+	"github.com/abraham/lorehouse/internal/ui"
+)
+
+// version is set at build time with -ldflags "-X main.version=...".
+var version = "dev"
+
+const usage = `usage: lorehouse <command>
+
+commands:
+  serve        run the server (configured by environment variables)
+  healthcheck  exit 0 if the local server answers /healthz (for container HEALTHCHECK)
+  version      print the version
+`
+
+func main() {
+	if len(os.Args) != 2 {
+		fmt.Fprint(os.Stderr, usage)
+		os.Exit(2)
+	}
+	var err error
+	switch os.Args[1] {
+	case "serve":
+		err = serve()
+	case "healthcheck":
+		err = healthcheck()
+	case "version":
+		fmt.Println(version)
+	default:
+		fmt.Fprint(os.Stderr, usage)
+		os.Exit(2)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "lorehouse:", err)
+		os.Exit(1)
+	}
+}
+
+func newLogger(level string) *slog.Logger {
+	var l slog.Level
+	_ = l.UnmarshalText([]byte(level))
+	return slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: l}))
+}
+
+func serve() error {
+	cfg, err := config.Load(os.Getenv)
+	if err != nil {
+		return fmt.Errorf("invalid configuration:\n%w", err)
+	}
+	log := newLogger(cfg.LogLevel)
+	log.Info("starting", "version", version, "public_url", cfg.PublicURL.String(), "ui_embedded", ui.Embedded)
+
+	if err := checkDataDirs(cfg); err != nil {
+		return err
+	}
+	if err := kiwix.EnsureLibrary(cfg.LibraryPath()); err != nil {
+		return fmt.Errorf("create %s: %w", cfg.LibraryPath(), err)
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	mgr := &kiwix.Manager{Bin: cfg.KiwixManage, Library: cfg.LibraryPath()}
+	added, removed, err := mgr.Reconcile(ctx, cfg.ZimDir())
+	if err != nil {
+		log.Error("library reconcile had errors", "err", err)
+	}
+	if len(added)+len(removed) > 0 {
+		log.Info("library reconciled", "added", added, "removed", removed)
+	}
+	lib, err := mgr.Read()
+	if err != nil {
+		return fmt.Errorf("read %s: %w", cfg.LibraryPath(), err)
+	}
+	var catalog atomic.Pointer[kiwix.Catalog]
+	catalog.Store(kiwix.NewCatalog(lib))
+	log.Info("library loaded", "books", catalog.Load().Len())
+
+	m := metrics.New()
+	sup := &kiwix.Supervisor{
+		Bin:         cfg.KiwixServe,
+		Library:     cfg.LibraryPath(),
+		Port:        cfg.KiwixPort,
+		Threads:     cfg.KiwixThreads,
+		SearchLimit: cfg.SearchLimit,
+		Log:         log.With("component", "supervisor"),
+		OnState:     m.KiwixUp,
+		OnRestart:   m.KiwixRestarted,
+	}
+	supCtx, stopSup := context.WithCancel(context.Background())
+	supDone := make(chan struct{})
+	go func() {
+		defer close(supDone)
+		_ = sup.Run(supCtx)
+	}()
+
+	handler := server.New(server.Options{
+		Config:  cfg,
+		Log:     log,
+		Metrics: m,
+		Kiwix:   kiwix.NewProxy(sup.Addr(), sup.Ready, catalog.Load, log.With("component", "proxy")),
+		Ready:   sup.Ready,
+		UI:      ui.FS(),
+	})
+	srv := &http.Server{
+		Addr:              cfg.ListenAddr,
+		Handler:           handler,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
+	}
+	errc := make(chan error, 2)
+	go func() { errc <- srv.ListenAndServe() }()
+	log.Info("listening", "addr", cfg.ListenAddr)
+
+	var msrv *http.Server
+	if cfg.MetricsAddr != "" {
+		mux := http.NewServeMux()
+		mux.Handle("GET /metrics", m.Handler())
+		msrv = &http.Server{Addr: cfg.MetricsAddr, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+		go func() { errc <- msrv.ListenAndServe() }()
+		log.Info("metrics listening", "addr", cfg.MetricsAddr)
+	}
+
+	var runErr error
+	select {
+	case <-ctx.Done():
+		log.Info("shutting down")
+	case err := <-errc:
+		runErr = err
+	}
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	_ = srv.Shutdown(shutdownCtx)
+	if msrv != nil {
+		_ = msrv.Shutdown(shutdownCtx)
+	}
+	stopSup()
+	<-supDone
+	if runErr != nil && !errors.Is(runErr, http.ErrServerClosed) {
+		return runErr
+	}
+	return nil
+}
+
+// checkDataDirs creates the data layout and fails early, with the fix, when
+// the running user can't write to it (a bind mount owned by another uid).
+func checkDataDirs(cfg config.Config) error {
+	for _, dir := range []string{cfg.DataDir, cfg.ZimDir(), cfg.IndexDir(), cfg.IncomingDir()} {
+		err := os.MkdirAll(dir, 0o755)
+		if err == nil {
+			var f *os.File
+			if f, err = os.CreateTemp(dir, ".write-test-*"); err == nil {
+				_ = f.Close()
+				err = os.Remove(f.Name())
+			}
+		}
+		if err != nil {
+			uid, gid := os.Getuid(), os.Getgid()
+			return fmt.Errorf("%s is not writable by uid %d gid %d: %w\n"+
+				"fix: on the host, run `sudo chown -R %d:%d <the directory mounted at %s>`, "+
+				"or set `user: \"<uid>:<gid>\"` in compose to the directory's owner",
+				dir, uid, gid, err, uid, gid, filepath.Clean(cfg.DataDir))
+		}
+	}
+	return nil
+}
+
+func healthcheck() error {
+	addr := os.Getenv("LISTEN_ADDR")
+	if addr == "" {
+		addr = ":8080"
+	}
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return err
+	}
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		host = "127.0.0.1"
+	}
+	client := http.Client{Timeout: 3 * time.Second}
+	resp, err := client.Get("http://" + net.JoinHostPort(host, port) + "/healthz")
+	if err != nil {
+		return err
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("healthz returned %s", resp.Status)
+	}
+	return nil
+}

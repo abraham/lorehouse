@@ -1,0 +1,94 @@
+# Development stack: Lorehouse built from this checkout behind Traefik (TLS
+# with Traefik's self-signed certificate), Prometheus, and a tiny ZIM.
+#
+#   docker compose -f compose.dev.yaml up --build
+#   open https://lorehouse.localhost:8443   (accept the self-signed certificate)
+#   open http://localhost:9091               (Prometheus)
+name: lorehouse-dev
+
+services:
+  traefik:
+    image: traefik:v3.8.3@sha256:06107e29a84b949f5c194b49407c5d09370ebc7e43d4fb1ae2b4652231cf7fb7
+    command:
+      - --providers.docker=true
+      - --providers.docker.exposedbydefault=false
+      - --providers.docker.network=lorehouse-dev_proxy
+      - --entrypoints.websecure.address=:443
+      - --entrypoints.web.address=:80
+      - --entrypoints.web.http.redirections.entrypoint.to=:8443
+      - --entrypoints.web.http.redirections.entrypoint.scheme=https
+    ports:
+      - 127.0.0.1:8000:80
+      - 127.0.0.1:8443:443
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      proxy:
+        ipv4_address: 172.30.0.2
+
+  # One-shot: downloads a tiny ZIM into the data volume on first start.
+  zim:
+    image: curlimages/curl:8.24.0@sha256:7e4453d5b75226300a567e6b7b865d8c0da503d1550bbf5cd57849d69c8d9d4c
+    user: '0:0'
+    entrypoint: ['/bin/sh', '-c']
+    command:
+      - |
+        set -e
+        mkdir -p /data/zim
+        f=/data/zim/wikipedia_en_knots_maxi_2026-10.zim
+        [ -f "$$f" ] || { curl -fsSL --retry 3 -o "$$f.part" https://download.kiwix.org/zim/wikipedia/$${f##*/} && mv "$$f.part" "$$f"; }
+        chown -R 65532:65532 /data
+    volumes:
+      - lorehouse-data:/data
+    network_mode: bridge
+
+  lorehouse:
+    build: .
+    image: lorehouse:dev
+    depends_on:
+      zim:
+        condition: service_completed_successfully
+    environment:
+      PUBLIC_URL: https://lorehouse.localhost:8443
+      TRUSTED_PROXIES: 172.30.0.2/32
+      # Bind metrics to the monitoring network only, so the proxy network can't reach them.
+      METRICS_ADDR: 172.31.0.10:9090
+      LOG_LEVEL: debug
+    volumes:
+      - lorehouse-data:/data
+    networks:
+      proxy: {}
+      monitoring:
+        ipv4_address: 172.31.0.10
+    labels:
+      traefik.enable: 'true'
+      traefik.http.routers.lorehouse.rule: Host(`lorehouse.localhost`)
+      traefik.http.routers.lorehouse.entrypoints: websecure
+      traefik.http.routers.lorehouse.tls: 'true'
+      traefik.http.services.lorehouse.loadbalancer.server.port: '8080'
+
+  prometheus:
+    image: prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
+    volumes:
+      - ./dev/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - 127.0.0.1:9091:9090
+    networks:
+      - monitoring
+      - default
+
+volumes:
+  lorehouse-data:
+
+networks:
+  proxy:
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+  # Metrics stay off the proxy network.
+  monitoring:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.31.0.0/24
+  default:

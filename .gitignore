@@ -1,0 +1,26 @@
+# Go
+/lorehouse
+/internal/ui/dist/
+/coverage.out
+
+# Web
+node_modules/
+/web/dist/
+/web/dist-licenses/
+/web/dist-licenses.csv
+/web/test-results/
+/web/playwright-report/
+
+# Local data and caches
+/.cache/
+/data/
+/spike/data/
+/spike/results/*.oci.tar
+.env
+
+# Editors and OS
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.swp

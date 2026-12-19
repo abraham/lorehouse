@@ -1,0 +1,179 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  merge_group:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - run: gh extension install github/gh-actions-lock --pin v0.5.1
+      - run: gh actions-lock --verify
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: gofmt
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "Run gofmt -w on:"
+            echo "$unformatted"
+            exit 1
+          fi
+      - run: go vet ./...
+      - uses: golangci/golangci-lint-action@v10.0.0
+        with:
+          version: v2.16.0
+      - uses: golang/govulncheck-action@v1.1.0
+        with:
+          go-version-file: go.mod
+          repo-checkout: false
+      - name: Go license check
+        run: go tool go-licenses check ./... --disallowed_types=forbidden,restricted --ignore github.com/abraham/lorehouse
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version-file: web/package.json
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+        working-directory: web
+      - run: npm run format:check
+        working-directory: web
+      - name: npm license check
+        run: npm run licenses:check
+        working-directory: web
+      - name: Toolchain versions (Dockerfile vs go.mod and engines.node)
+        run: scripts/check-versions.sh
+
+  test-go:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: go test -race ./...
+
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version-file: web/package.json
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
+
+  # Builds both architectures without pushing; no stage runs target-arch code,
+  # so no QEMU is needed. Each image is passed to the test jobs as an artifact.
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v4.4.1
+      - name: Build linux/amd64 and linux/arm64
+        uses: docker/build-push-action@v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Export amd64
+        uses: docker/build-push-action@v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64
+          tags: lorehouse:ci
+          outputs: type=docker,dest=${{ runner.temp }}/lorehouse-amd64.tar
+          cache-from: type=gha
+      - name: Export arm64
+        uses: docker/build-push-action@v7.4.0
+        with:
+          context: .
+          platforms: linux/arm64
+          tags: lorehouse:ci
+          outputs: type=docker,dest=${{ runner.temp }}/lorehouse-arm64.tar
+          cache-from: type=gha
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: image-amd64
+          path: ${{ runner.temp }}/lorehouse-amd64.tar
+          retention-days: 1
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: image-arm64
+          path: ${{ runner.temp }}/lorehouse-arm64.tar
+          retention-days: 1
+
+  integration:
+    needs: image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: image-amd64
+          path: ${{ runner.temp }}
+      - run: docker load -i "$RUNNER_TEMP/lorehouse-amd64.tar"
+      - uses: actions/cache@v6.1.0
+        with:
+          path: .cache/zim
+          key: zim-wikipedia_en_knots_maxi_2026-10
+      - run: scripts/smoke.sh lorehouse:ci
+
+  smoke-arm64:
+    needs: image
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: image-arm64
+          path: ${{ runner.temp }}
+      - run: docker load -i "$RUNNER_TEMP/lorehouse-arm64.tar"
+      - uses: actions/cache@v6.1.0
+        with:
+          path: .cache/zim
+          key: zim-wikipedia_en_knots_maxi_2026-10
+      - run: scripts/smoke.sh lorehouse:ci
+
+  ci-required:
+    if: ${{ !cancelled() }}
+    needs: [lint, test-go, web, image, integration, smoke-arm64]
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
+        run: exit 1

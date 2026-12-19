@@ -1,0 +1,5 @@
+web/package-lock.json
+**/testdata/
+.github/workflows/actions.lock
+licenses/
+spike/results/

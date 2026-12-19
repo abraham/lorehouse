@@ -1,0 +1,31 @@
+{
+  "name": "lorehouse-web",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": "26"
+  },
+  "scripts": {
+    "start": "vite",
+    "build": "vite build && node scripts/compress.js dist",
+    "typecheck": "svelte-check --tsconfig ./tsconfig.app.json && tsc -p tsconfig.node.json",
+    "notices": "license-checker-rseidelsohn --production --excludePrivatePackages --files dist-licenses --csv --out dist-licenses.csv",
+    "licenses:check": "license-checker-rseidelsohn --production --summary --onlyAllow \"MIT;ISC;BSD-2-Clause;BSD-3-Clause;Apache-2.0;0BSD\"",
+    "format": "cd .. && prettier --write .",
+    "format:check": "cd .. && prettier --check ."
+  },
+  "dependencies": {
+    "svelte": "^5.62.0"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "^7.3.3",
+    "@tsconfig/svelte": "^5.0.9",
+    "@types/node": "^26.6.12",
+    "license-checker-rseidelsohn": "5.0.1",
+    "prettier": "3.10.3",
+    "svelte-check": "^4.8.1",
+    "typescript": "~6.0.3",
+    "vite": "^8.4.4"
+  }
+}
