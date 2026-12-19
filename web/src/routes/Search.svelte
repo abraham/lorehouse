@@ -1,0 +1,175 @@
+<script lang="ts">
+  // Full-text results. A search always names one book: kiwix-serve can't
+  // search books in different languages together (the API answers 400).
+  import { content } from '../lib/api';
+  import { bookName, defaultBook, findBook, library } from '../lib/books.svelte';
+  import { navigate, param, route } from '../lib/router.svelte';
+  import type { SearchHit } from '../lib/types';
+
+  const pageSize = 20;
+  const q = $derived((void route.search, param('q')));
+  const urlBook = $derived((void route.search, param('book')));
+  let book = $state('');
+  let hits = $state<SearchHit[]>([]);
+  let total = $state(0);
+  let loading = $state(false);
+  let error = $state('');
+  let active = $state(-1);
+  let list: HTMLOListElement | undefined = $state();
+
+  $effect(() => {
+    if (library.loaded) book = urlBook || defaultBook();
+  });
+
+  // Each query (or book) cancels the previous one's requests, so a slow
+  // answer to an earlier search can't replace the current results.
+  let current: AbortController | undefined;
+
+  $effect(() => {
+    if (!q || !book) return;
+    current?.abort();
+    current = new AbortController();
+    hits = [];
+    total = 0;
+    active = -1;
+    load(0);
+  });
+
+  async function load(start: number) {
+    const ctl = current;
+    if (!ctl) return;
+    loading = true;
+    error = '';
+    try {
+      const res = await content.search(q, book, start, pageSize, ctl.signal);
+      if (ctl.signal.aborted) return;
+      hits = start === 0 ? res.results : [...hits, ...res.results];
+      total = res.total;
+    } catch (err) {
+      if (ctl.signal.aborted) return;
+      error = err instanceof Error ? err.message : String(err);
+    } finally {
+      if (!ctl.signal.aborted) loading = false;
+    }
+  }
+
+  function pick(next: string) {
+    navigate(`/search?${new URLSearchParams({ q, book: next })}`);
+  }
+
+  function onKey(event: KeyboardEvent) {
+    const t = event.target as HTMLElement;
+    if (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || !hits.length) return;
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      active = event.key === 'ArrowDown' ? Math.min(active + 1, hits.length - 1) : Math.max(active - 1, 0);
+      list?.querySelectorAll('a')[active]?.focus();
+    }
+  }
+</script>
+
+<svelte:head><title>{q ? `${q} – Lorehouse` : 'Search – Lorehouse'}</title></svelte:head>
+<svelte:window onkeydown={onKey} />
+
+<div class="page">
+  {#if q}
+    <h1>Results for “{q}”</h1>
+  {:else}
+    <h1>Search</h1>
+  {/if}
+  {#if library.loaded}
+    <div class="scope">
+      Searching in
+      <select aria-label="Book to search" value={book} onchange={(e) => pick((e.target as HTMLSelectElement).value)}>
+        {#each library.books.filter((b) => b.latest) as b (b.book)}
+          <option value={bookName(b)}>{b.title}{b.flavour ? ` (${b.flavour})` : ''}</option>
+        {/each}
+      </select>
+    </div>
+  {/if}
+
+  {#if !q}
+    <p class="muted">Type in the search box above.</p>
+  {:else if error}
+    <p class="error" role="alert">{error}</p>
+  {:else if !loading && hits.length === 0}
+    <p class="muted">No results in {findBook(book)?.title ?? book}.</p>
+  {:else}
+    {#if total}<p class="muted">{total.toLocaleString()} results</p>{/if}
+    <ol class="results" bind:this={list}>
+      {#each hits as h, i (h.book + h.path + i)}
+        <li class={{ active: i === active }}>
+          <a href={h.url}>{h.title}</a>
+          <!-- Snippets are sanitized server-side to <b> highlights only. -->
+          <p class="snippet">{@html h.snippet}</p>
+          <span class="meta">{h.word_count.toLocaleString()} words</span>
+        </li>
+      {/each}
+    </ol>
+    {#if hits.length < total}
+      <button class="secondary" onclick={() => load(hits.length)} disabled={loading}>More results</button>
+    {/if}
+  {/if}
+  {#if loading}<p class="muted" aria-live="polite">Searching…</p>{/if}
+</div>
+
+<style>
+  .page {
+    max-width: 46rem;
+    margin: 2rem auto;
+    padding: 0 1.25rem;
+  }
+
+  h1 {
+    font-size: 1.5rem;
+    margin: 0 0 0.5rem;
+  }
+
+  .scope {
+    color: var(--muted);
+    margin-bottom: 1rem;
+  }
+
+  .scope select {
+    font: inherit;
+    padding: 0.2rem 0.4rem;
+    border-radius: 0.4rem;
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--fg);
+  }
+
+  .results {
+    list-style: none;
+    padding: 0;
+  }
+
+  .results li {
+    padding: 0.8rem 0.6rem;
+    border-radius: 0.5rem;
+  }
+
+  .results li.active {
+    background: var(--hover);
+  }
+
+  .results a {
+    font-size: 1.1rem;
+    font-weight: 600;
+  }
+
+  .snippet {
+    margin: 0.3rem 0;
+    color: var(--fg);
+  }
+
+  .snippet :global(b) {
+    background: var(--mark);
+    font-weight: 600;
+  }
+
+  .meta {
+    color: var(--muted);
+    font-size: 0.85rem;
+  }
+</style>

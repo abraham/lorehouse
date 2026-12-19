@@ -21,6 +21,8 @@ import (
 	"github.com/abraham/lorehouse/internal/auth"
 	"github.com/abraham/lorehouse/internal/auth/authtest"
 	"github.com/abraham/lorehouse/internal/config"
+	"github.com/abraham/lorehouse/internal/kiwix"
+	"github.com/abraham/lorehouse/internal/me"
 	"github.com/abraham/lorehouse/internal/metrics"
 	"github.com/abraham/lorehouse/internal/store"
 	"github.com/abraham/lorehouse/internal/updater"
@@ -119,9 +121,11 @@ func newEnv(t *testing.T, opts ...envOpt) *env {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+	cat := testLibrary(t)
 	e.h = New(Options{
 		Config: cfg, Log: log, Metrics: metrics.New(), Auth: a, Store: e.db, Ready: func() bool { return true }, Updater: e.upd,
 		UI: testUI(),
+		Me: me.New(me.Config{Store: e.db, Catalog: func() *kiwix.Catalog { return cat.catalog }, Indexes: cat, Log: log, Now: e.clock.Now}),
 		Kiwix: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			e.kiwix++
 			_, _ = io.WriteString(w, "kiwix")
@@ -151,18 +155,29 @@ func (r resp) json(t *testing.T) map[string]any {
 	return m
 }
 
+// do sends a request; hdr is name/value pairs, where "RemoteAddr" sets the
+// peer and "Body" a JSON body.
 func (b *browser) do(method, target string, hdr ...string) resp {
-	req := httptest.NewRequest(method, target, nil)
+	var body io.Reader
+	for i := 0; i+1 < len(hdr); i += 2 {
+		if hdr[i] == "Body" {
+			body = strings.NewReader(hdr[i+1])
+		}
+	}
+	req := httptest.NewRequest(method, target, body)
 	req.RemoteAddr = "203.0.113.5:4000"
 	for name, v := range b.jar {
 		req.AddCookie(&http.Cookie{Name: name, Value: v})
 	}
 	for i := 0; i+1 < len(hdr); i += 2 {
-		if hdr[i] == "RemoteAddr" {
+		switch hdr[i] {
+		case "RemoteAddr":
 			req.RemoteAddr = hdr[i+1]
-			continue
+		case "Body":
+			req.Header.Set("Content-Type", "application/json")
+		default:
+			req.Header.Set(hdr[i], hdr[i+1])
 		}
-		req.Header.Set(hdr[i], hdr[i+1])
 	}
 	rec := httptest.NewRecorder()
 	b.e.h.ServeHTTP(rec, req)
@@ -215,6 +230,11 @@ func (b *browser) csrf() string {
 
 func (b *browser) write(method, target string) resp {
 	return b.do(method, target, "Origin", publicURL, "X-CSRF-Token", b.csrf())
+}
+
+// send is a write with a JSON body.
+func (b *browser) send(method, target, body string) resp {
+	return b.do(method, target, "Origin", publicURL, "X-CSRF-Token", b.csrf(), "Body", body)
 }
 
 func (e *env) user(t *testing.T) authtest.Grant {
@@ -755,6 +775,9 @@ func TestRouteSplit(t *testing.T) {
 		{"GET", "/api/me", [4]want{w(401), w(200), w(200), w(200)}},
 		{"POST", "/api/me", [4]want{w(401), w(405), w(405), w(405)}},
 		{"GET", "/api/me/nope", [4]want{w(401), w(404), w(404), w(404)}},
+		{"GET", "/api/me/bookmarks", [4]want{w(401), w(200), w(200), w(200)}},
+		{"POST", "/api/me/history", [4]want{w(401), w(400), w(400), w(400)}},
+		{"PUT", "/api/me/preferences", [4]want{w(401), w(403), w(403), w(403)}}, // no CSRF token
 		{"GET", "/api/me/sessions/revoke-others", [4]want{w(401), w(405), w(405), w(405)}},
 		{"GET", "/api/admin/whoami", [4]want{w(401), w(403), w(200), w(401)}},
 		{"POST", "/api/admin/whoami", [4]want{w(401), w(403), w(405), w(401)}},

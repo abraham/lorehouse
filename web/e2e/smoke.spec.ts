@@ -1,0 +1,122 @@
+import { expect, test, type Page } from '@playwright/test';
+
+// The image runs with wikipedia_en_knots_maxi and a fake OIDC provider whose
+// sign-in page lists ada (admins) and bob (no groups).
+const book = 'wikipedia_en_knots_maxi';
+
+async function signIn(page: Page, user: 'ada' | 'bob') {
+  await page.getByRole('link', { name: 'Sign in', exact: true }).click();
+  await page.getByRole('link', { name: `Sign in as ${user}` }).click();
+  await expect(page.getByLabel('Account menu')).toBeVisible();
+}
+
+test('typeahead suggests titles, with typos, and opens the reader', async ({ page }) => {
+  await page.goto('/');
+  const box = page.getByRole('combobox', { name: 'Search', exact: true });
+  await expect(box).toBeFocused();
+  await box.fill('bowlnie');
+  await expect(page.getByRole('option').first()).toContainText('Bowline');
+  await box.press('ArrowDown');
+  await box.press('Enter');
+  await expect(page).toHaveURL(`/wiki/${book}/Bowline`);
+  await expect(page.getByRole('heading', { level: 1, name: 'Bowline' })).toBeVisible();
+});
+
+test('search results open the reader, with contents and the original view', async ({ page }) => {
+  await page.goto(`/search?q=bowline&book=${book}`);
+  await expect(page.getByRole('heading', { name: 'Results for “bowline”' })).toBeVisible();
+  const first = page.locator('.results a').first();
+  const title = await first.textContent();
+  await first.click();
+  await expect(page.getByRole('heading', { level: 1, name: title ?? '' })).toBeVisible();
+
+  await page.goto(`/wiki/${book}/Bowline`);
+  const contents = page.getByRole('complementary', { name: 'Contents' });
+  await expect(contents.getByRole('link', { name: 'History' })).toBeVisible();
+  // Internal links stay in the app.
+  await page.locator('.article-body a[href^="/wiki/"]').first().click();
+  await expect(page).toHaveURL(new RegExp(`/wiki/${book}/`));
+
+  await page.goto(`/wiki/${book}/Bowline`);
+  await page.getByRole('button', { name: 'Original view' }).click();
+  const frame = page.locator('iframe.original');
+  await expect(frame).toHaveAttribute('sandbox', 'allow-scripts allow-popups');
+  await expect(frame).toHaveAttribute('src', `/kiwix/content/${book}_2026-10/Bowline`);
+});
+
+test('anonymous readers are invited to sign in to bookmark', async ({ page }) => {
+  await page.goto(`/wiki/${book}/Bowline`);
+  await expect(page.getByRole('link', { name: 'Sign in to bookmark' })).toBeVisible();
+  const res = await page.request.get('/me', { maxRedirects: 0 });
+  expect(res.status()).toBe(302);
+});
+
+test('a user bookmarks an article and finds it in their library; Settings is forbidden', async ({ page }) => {
+  await page.goto(`/wiki/${book}/Bowline`);
+  await signIn(page, 'bob');
+  await expect(page).toHaveURL(`/wiki/${book}/Bowline`); // sign-in returns to the article
+
+  const bookmark = page.getByRole('button', { name: '☆ Bookmark' });
+  await bookmark.click();
+  await expect(page.getByRole('button', { name: '★ Bookmarked' })).toBeVisible();
+  await page.getByRole('button', { name: '+ Read later' }).click();
+  await expect(page.getByRole('button', { name: '✓ On reading list' })).toBeVisible();
+
+  await page.goto('/me');
+  await expect(page.locator('.items').getByRole('link', { name: 'Bowline' })).toBeVisible();
+  await page.getByRole('link', { name: 'Reading list' }).click();
+  await expect(page.locator('.items').getByRole('link', { name: 'Bowline' })).toBeVisible();
+  await page.getByRole('link', { name: 'History' }).click();
+  await expect(page.locator('.items').getByRole('link', { name: 'Bowline' })).toBeVisible();
+
+  const settings = await page.goto('/settings');
+  expect(settings?.status()).toBe(403);
+});
+
+test('an admin opens Settings', async ({ page }) => {
+  await page.goto('/');
+  await signIn(page, 'ada');
+  await page.getByLabel('Account menu').click();
+  await page.getByRole('link', { name: 'Settings' }).click();
+  await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
+  await expect(page.locator('pre').first()).toContainText('runs');
+});
+
+// Holds matching requests back, so a response arrives after the page moved on.
+async function delay(page: Page, url: string | RegExp, ms: number) {
+  await page.route(url, async (route) => {
+    await new Promise((r) => setTimeout(r, ms));
+    await route.continue().catch(() => {}); // the page may have cancelled it
+  });
+}
+
+test("the next article never shows (or deletes) the previous article's bookmark", async ({ page }) => {
+  await page.goto(`/wiki/${book}/Bowline`);
+  await signIn(page, 'ada');
+  if (await page.getByRole('button', { name: '☆ Bookmark' }).isVisible()) {
+    await page.getByRole('button', { name: '☆ Bookmark' }).click();
+  }
+  await expect(page.getByRole('button', { name: '★ Bookmarked' })).toBeVisible();
+
+  await delay(page, /\/api\/me\/bookmarks\/check/, 8000);
+  await page.locator('.article-body a[href$="/Sheet_bend"]').first().click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Sheet bend' })).toBeVisible();
+  // While the check is pending (well past these timeouts), the buttons start
+  // empty rather than showing Bowline's state.
+  await expect(page.getByRole('button', { name: '☆ Bookmark' })).toBeVisible({ timeout: 1500 });
+  await expect(page.getByRole('button', { name: '★ Bookmarked' })).toHaveCount(0, { timeout: 1500 });
+});
+
+test('a slow answer to an earlier search never replaces the current results', async ({ page }) => {
+  await delay(page, /\/api\/v1\/search\?.*q=bowline/, 2000);
+  await page.goto(`/search?q=bowline&book=${book}`);
+  const box = page.getByRole('combobox', { name: 'Search', exact: true });
+  await box.fill('sheet bend');
+  await box.press('Enter');
+  await expect(page.getByRole('heading', { name: 'Results for “sheet bend”' })).toBeVisible();
+  const first = page.locator('.results a').first();
+  await expect(first).toBeVisible();
+  const titles = await page.locator('.results a').allTextContents();
+  await page.waitForTimeout(2500); // the bowline answer would land now
+  expect(await page.locator('.results a').allTextContents()).toEqual(titles);
+});

@@ -138,3 +138,7 @@ func safeReturn(rd string) string {
 	}
 	return rd
 }
+
+// ClearSession expires the session cookie, after the session itself is gone
+// (for example when a user deletes their account).
+func ClearSession(w http.ResponseWriter) { clearCookie(w, sessionCookie) }

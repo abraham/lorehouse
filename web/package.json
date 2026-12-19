@@ -13,12 +13,14 @@
     "notices": "license-checker-rseidelsohn --production --excludePrivatePackages --files dist-licenses --csv --out dist-licenses.csv",
     "licenses:check": "license-checker-rseidelsohn --production --summary --onlyAllow \"MIT;ISC;BSD-2-Clause;BSD-3-Clause;Apache-2.0;0BSD\"",
     "format": "cd .. && prettier --write .",
-    "format:check": "cd .. && prettier --check ."
+    "format:check": "cd .. && prettier --check .",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "svelte": "^5.62.0"
   },
   "devDependencies": {
+    "@playwright/test": "1.66.1",
     "@sveltejs/vite-plugin-svelte": "^7.3.3",
     "@tsconfig/svelte": "^5.0.9",
     "@types/node": "^26.6.12",

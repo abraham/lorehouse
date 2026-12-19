@@ -83,9 +83,20 @@ after copying `web/dist` to `internal/ui/dist`); during development, Vite serves
 | Formatting (whole repo) | `cd web && npm run format` (or `format:check`)                                                                  |
 | Toolchain versions      | `scripts/check-versions.sh`                                                                                     |
 | Image smoke test        | `docker build -t lorehouse:dev . && scripts/smoke.sh lorehouse:dev`                                             |
+| Browser tests           | `cd web && npx playwright install chromium`, then `scripts/e2e.sh lorehouse:dev`                                |
 
 The smoke test starts the image with a tiny ZIM, then checks health, the UI, the kiwix proxy (allowlist, sandbox CSP,
-alias resolution, cache headers), metrics, the Docker health status and `/licenses/`.
+alias resolution, cache headers), the content API, metrics, the Docker health status and `/licenses/`.
+
+`scripts/e2e.sh` runs the Playwright suite in `web/e2e/` against the image with the knots ZIM and a fake OIDC provider
+(`internal/auth/authtest/fakeoidc`, built for the image's architecture and never shipped in it). The provider runs in
+the Lorehouse container's network namespace, so `http://127.0.0.1:18081` is the issuer for both the server and the
+browser; its sign-in page offers `ada` (in `admins`) and `bob`. The tests cover typeahead, search, the reader and its
+sandboxed original view, and signing in to bookmark an article and find it in My library. On a failure, Playwright
+keeps a trace in `web/test-results/` (`npx playwright show-trace …`).
+
+On macOS with Colima, only the home directory is shared with the VM, so run both scripts with
+`TMPDIR=$PWD/.cache/tmp` (create it first).
 
 ## Conventions
 
@@ -130,5 +141,12 @@ alias resolution, cache headers), metrics, the Docker health status and `/licens
   (MediaWiki and generic pages; bluemonday, html-to-markdown), its cache, the OpenAPI spec and `/opensearch.xml`.
 - `internal/realip`, `internal/ratelimit`, `internal/metrics`: trusted-proxy client IPs, per-IP token buckets, and
   Prometheus collectors on a separate listener.
+- `internal/me`: the signed-in user's API under `/api/me` (bookmarks, reading list, history, preferences, delete my
+  data), a per-user rate limit, and the hourly purge of old history and inactive users. Every query is scoped by the
+  session's user.
 - `internal/ui`: the embedded SPA (or a placeholder without `-tags embedui`).
-- `web/`: the Vite + TypeScript + Svelte app.
+- `web/`: the Vite + TypeScript + Svelte app, with no router or UI library:
+  - `src/lib/`: the API client and types (hand-written from `internal/content/openapi.json`, as `openapi-typescript`
+    doesn't support TypeScript 6 yet), routing, the session and CSRF writes, preferences and the book list;
+  - `src/routes/`: home, search, the reader, and the lazily loaded My library (`routes/me/`) and Settings chunks;
+  - `e2e/`: the Playwright suite.

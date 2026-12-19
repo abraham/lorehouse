@@ -111,3 +111,29 @@ Over the limit, the answer is 429 with `Retry-After`.
 
 `/opensearch.xml` lets browsers add Lorehouse as a search engine, with address-bar suggestions from
 `/api/v1/suggest?format=opensearch`. The UI links it, so most browsers offer it after a visit.
+
+## Your data (`/api/me`)
+
+Signed-in users' bookmarks, reading list, history and preferences live under `/api/me`. These endpoints need the
+session cookie; writes also need the `X-CSRF-Token` from `GET /api/me` and a same-origin `Origin`, so they're meant for
+the UI rather than scripts. Responses are `private, no-store`.
+
+| Endpoint                                                    | Does                                                                     |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------ |
+| `GET /api/me`                                               | Profile, `is_admin`, `history_paused`, CSRF token.                       |
+| `GET /api/me/bookmarks?list=&read=&q=&sort=&limit=&offset=` | A page of your bookmarks or reading list, and the `total`.               |
+| `POST /api/me/bookmarks`                                    | `{"book", "path", "title", "list", "note"}`; saving twice is a no-op.    |
+| `PATCH /api/me/bookmarks/{id}`                              | `{"note"}` and/or `{"read": true\|false}`.                               |
+| `DELETE /api/me/bookmarks/{id}`                             | Remove one.                                                              |
+| `GET /api/me/bookmarks/check?book=&path=`                   | Whether an article is bookmarked or on the reading list.                 |
+| `POST /api/me/history`                                      | Record a view; ignored while history is paused.                          |
+| `GET /api/me/history?before=&before_id=&limit=`             | Views, newest first; page on with the last entry's `viewed_at` and `id`. |
+| `DELETE /api/me/history[?from=&to=]`, `/history/{id}`       | Clear all, a time range (Unix seconds), or one view.                     |
+| `PUT /api/me/history/paused`                                | `{"paused": true\|false}`.                                               |
+| `GET\|PUT /api/me/preferences`                              | Theme, font size, width and default book.                                |
+| `DELETE /api/me`                                            | Delete your account and everything in it.                                |
+
+Bookmarks remember the undated book name, so they open the newest version, and the version they were saved from. Each
+bookmark's `availability` says where it can be read: `current` (in the newest version), `version` (only in the saved
+version, which `url` then opens) or `missing`. Bookmark lists take `list=bookmarks|reading`, `read=true|false` (reading list), `q` (in titles and notes), `sort=newest|oldest|title`, and `limit` (default 50, at most 200) with `offset`. Limits: 10,000 bookmarks and 5,000 history entries per user; the
+oldest history goes first.

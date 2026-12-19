@@ -1,0 +1,208 @@
+<script lang="ts">
+  // Search-as-you-type: suggestions from the title index, ↑↓ to choose,
+  // Enter to open one or to search, Escape to close.
+  import { content } from '../lib/api';
+  import { navigate } from '../lib/router.svelte';
+  import type { Suggestion } from '../lib/types';
+
+  let {
+    value = '',
+    book = '',
+    large = false,
+    autofocus = false,
+  }: { value?: string; book?: string; large?: boolean; autofocus?: boolean } = $props();
+
+  let q = $state(''); // set from value by the effect below
+  let items = $state<Suggestion[]>([]);
+  let active = $state(-1);
+  let open = $state(false);
+  let input: HTMLInputElement;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let inflight: AbortController | undefined;
+  const id = `suggest-${Math.random().toString(36).slice(2)}`;
+
+  $effect(() => {
+    q = value;
+  });
+
+  $effect(() => {
+    if (autofocus) input.focus();
+  });
+
+  function onInput() {
+    clearTimeout(timer);
+    inflight?.abort();
+    active = -1;
+    if (!q.trim()) {
+      items = [];
+      open = false;
+      return;
+    }
+    timer = setTimeout(async () => {
+      const ctl = new AbortController();
+      inflight = ctl;
+      try {
+        const got = await content.suggest(q, book || undefined, 8, ctl.signal);
+        if (ctl.signal.aborted) return;
+        items = got;
+        open = items.length > 0 && document.activeElement === input;
+      } catch {
+        // aborted, or the server is busy: keep typing
+      }
+    }, 60);
+  }
+
+  function cancel() {
+    clearTimeout(timer);
+    inflight?.abort();
+  }
+
+  function go(to: string) {
+    cancel(); // a late answer must not reopen the list over the next page
+    open = false;
+    items = [];
+    input.blur();
+    navigate(to);
+  }
+
+  function submit(event: SubmitEvent) {
+    event.preventDefault();
+    if (active >= 0 && items[active]) return go(items[active].url);
+    if (q.trim()) go(`/search?${new URLSearchParams(book ? { q, book } : { q })}`);
+  }
+
+  function onKeydown(event: KeyboardEvent) {
+    if (event.key === 'ArrowDown' && items.length) {
+      event.preventDefault();
+      open = true;
+      active = (active + 1) % items.length;
+    } else if (event.key === 'ArrowUp' && items.length) {
+      event.preventDefault();
+      active = active <= 0 ? items.length - 1 : active - 1;
+    } else if (event.key === 'Escape') {
+      open = false;
+      active = -1;
+    }
+  }
+
+  // "/" focuses the search box from anywhere, unless typing elsewhere.
+  function onGlobalKey(event: KeyboardEvent) {
+    const t = event.target as HTMLElement;
+    if (event.key !== '/' || event.metaKey || event.ctrlKey || t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))
+      return;
+    event.preventDefault();
+    input.focus();
+    input.select();
+  }
+</script>
+
+<svelte:window onkeydown={onGlobalKey} />
+
+<form role="search" class={{ large }} onsubmit={submit}>
+  <input
+    bind:this={input}
+    bind:value={q}
+    oninput={onInput}
+    onkeydown={onKeydown}
+    onfocus={() => (open = items.length > 0)}
+    onblur={() => setTimeout(() => (open = false), 150)}
+    type="search"
+    name="q"
+    placeholder="Search"
+    aria-label="Search"
+    autocomplete="off"
+    spellcheck="false"
+    role="combobox"
+    aria-expanded={open}
+    aria-controls={id}
+    aria-autocomplete="list"
+    aria-activedescendant={active >= 0 ? `${id}-${active}` : undefined}
+  />
+  {#if open}
+    <ul class="suggestions" role="listbox" id={id}>
+      {#each items as s, i (s.book + s.path)}
+        <li id="{id}-{i}" role="option" aria-selected={i === active}>
+          <a
+            href={s.url}
+            class={{ active: i === active }}
+            onmousedown={(e) => e.preventDefault()}
+            onclick={() => {
+              cancel();
+              open = false;
+            }}
+          >
+            <span class="title">{s.title}</span>
+            {#if s.redirect_from}<span class="via">{s.redirect_from}</span>{/if}
+          </a>
+        </li>
+      {/each}
+    </ul>
+  {/if}
+</form>
+
+<style>
+  form {
+    position: relative;
+    width: 100%;
+  }
+
+  input {
+    width: 100%;
+    font: inherit;
+    padding: 0.5rem 0.9rem;
+    border-radius: 0.6rem;
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: inherit;
+  }
+
+  .large input {
+    font-size: 1.25rem;
+    padding: 0.85rem 1.2rem;
+    border-radius: 0.9rem;
+    box-shadow: 0 1px 3px var(--shadow);
+  }
+
+  input:focus {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+
+  .suggestions {
+    position: absolute;
+    z-index: 20;
+    left: 0;
+    right: 0;
+    margin: 0.3rem 0 0;
+    padding: 0.3rem;
+    list-style: none;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 0.6rem;
+    box-shadow: 0 8px 24px var(--shadow);
+  }
+
+  .suggestions a {
+    display: flex;
+    gap: 0.6rem;
+    align-items: baseline;
+    padding: 0.45rem 0.7rem;
+    border-radius: 0.4rem;
+    text-decoration: none;
+    color: var(--fg);
+  }
+
+  .suggestions a.active,
+  .suggestions a:hover {
+    background: var(--hover);
+  }
+
+  .via {
+    color: var(--muted);
+    font-size: 0.85em;
+  }
+
+  .via::before {
+    content: '← ';
+  }
+</style>

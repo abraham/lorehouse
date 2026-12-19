@@ -82,6 +82,13 @@ Useful alerts: `lorehouse_update_last_run_success == 0`, `time() - lorehouse_upd
 86400`, and `lorehouse_disk_free_bytes` below your `min_free_gb`. The last-run metrics only appear after the first run
 finishes, so a fresh install doesn't trigger these alerts.
 
+## User data
+
+Signed-in users' bookmarks, reading lists, history and preferences are stored in `lorehouse.db`. Every hour, history
+older than `users.history_retention_days` (default 90) is deleted, and so are users who haven't signed in for
+`users.inactive_user_days` (default 365; 0 keeps them), with all their data. Users can pause their history and delete
+all their data themselves under **Account**. Admins never see other users' lists.
+
 ## Backups
 
 Only `lorehouse.db` holds data you can't download again. The image has no shell, so back it up from the host while

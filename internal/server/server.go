@@ -33,6 +33,14 @@ type Options struct {
 	// Content serves /api/v1/ and OpenSearch /opensearch.xml; nil answers 404.
 	Content    http.Handler
 	OpenSearch http.HandlerFunc
+	// Me serves signed-in users' data under /api/me/; nil answers 404.
+	Me MeAPI
+}
+
+// MeAPI is the user data API; DeleteMe serves DELETE /api/me.
+type MeAPI interface {
+	http.Handler
+	DeleteMe(http.ResponseWriter, *http.Request)
 }
 
 // Updater is the part of the updater the admin API uses.
@@ -150,9 +158,15 @@ func New(o Options) http.Handler {
 	mux.Handle("/auth/logout", methods{http.MethodPost: a.Logout})
 	mux.Handle("/auth/backchannel-logout", methods{http.MethodPost: a.Backchannel})
 
-	mux.Handle("/api/me", a.RequireUser(methods{http.MethodGet: acc.me}, true))
+	meRoutes := methods{http.MethodGet: acc.me}
+	var meData http.Handler = notFound
+	if o.Me != nil {
+		meRoutes[http.MethodDelete] = o.Me.DeleteMe
+		meData = o.Me
+	}
+	mux.Handle("/api/me", a.RequireUser(meRoutes, true))
 	mux.Handle("/api/me/sessions/revoke-others", a.RequireUser(methods{http.MethodPost: acc.revokeOthers}, true))
-	mux.Handle("/api/me/", a.RequireUser(notFound, true))
+	mux.Handle("/api/me/", a.RequireUser(meData, true))
 	mux.Handle("/api/admin/whoami", a.RequireAdmin(methods{http.MethodGet: acc.whoami}, true))
 	mux.Handle("/api/admin/sessions/revoke-all", a.RequireAdmin(methods{http.MethodPost: acc.revokeAll}, true))
 	mux.Handle("/api/admin/update", a.RequireAdmin(methods{http.MethodPost: acc.runUpdate}, true))

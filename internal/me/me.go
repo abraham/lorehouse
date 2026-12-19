@@ -1,0 +1,664 @@
+// SPDX-License-Identifier: MIT
+
+// Package me serves signed-in users' own data under /api/me: bookmarks, the
+// reading list, history and preferences, and deleting all of it. Every query
+// is scoped by the session's user; IDs from the client only ever select
+// among that user's rows.
+package me
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"math"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"golang.org/x/time/rate"
+
+	"github.com/abraham/lorehouse/internal/auth"
+	"github.com/abraham/lorehouse/internal/content"
+	"github.com/abraham/lorehouse/internal/kiwix"
+	"github.com/abraham/lorehouse/internal/store"
+	"github.com/abraham/lorehouse/internal/titleindex"
+)
+
+// Indexes finds a book's open title index, used to check that an article
+// still exists in a version.
+type Indexes interface {
+	Get(urlName string) *titleindex.Index
+}
+
+type Config struct {
+	Store   *store.Store
+	Catalog func() *kiwix.Catalog
+	Indexes Indexes // nil: availability can't be checked and is assumed
+	Log     *slog.Logger
+	Now     func() time.Time
+	// RatePerMinute limits each user's requests; default 300 (burst 100).
+	RatePerMinute int
+}
+
+type API struct {
+	cfg Config
+	mux *http.ServeMux
+
+	mu       sync.Mutex
+	limiters map[int64]*rate.Limiter
+}
+
+func New(cfg Config) *API {
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+	if cfg.RatePerMinute == 0 {
+		cfg.RatePerMinute = 300
+	}
+	a := &API{cfg: cfg, mux: http.NewServeMux(), limiters: map[int64]*rate.Limiter{}}
+	m := a.mux
+	m.HandleFunc("GET /api/me/bookmarks", a.listBookmarks)
+	m.HandleFunc("POST /api/me/bookmarks", a.addBookmark)
+	m.HandleFunc("GET /api/me/bookmarks/check", a.checkBookmark)
+	m.HandleFunc("PATCH /api/me/bookmarks/{id}", a.updateBookmark)
+	m.HandleFunc("DELETE /api/me/bookmarks/{id}", a.deleteBookmark)
+	m.HandleFunc("GET /api/me/history", a.listHistory)
+	m.HandleFunc("POST /api/me/history", a.recordHistory)
+	m.HandleFunc("DELETE /api/me/history", a.clearHistory)
+	m.HandleFunc("DELETE /api/me/history/{id}", a.deleteHistoryEntry)
+	m.HandleFunc("PUT /api/me/history/paused", a.setPaused)
+	m.HandleFunc("GET /api/me/preferences", a.getPreferences)
+	m.HandleFunc("PUT /api/me/preferences", a.putPreferences)
+	m.HandleFunc("/api/me/", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+	})
+	return a
+}
+
+// ServeHTTP serves /api/me/*. It must sit behind auth.RequireUser, which
+// supplies the identity and checks CSRF on writes.
+func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	id := auth.FromContext(r.Context())
+	if id == nil {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthenticated"})
+		return
+	}
+	if !a.allow(id.User.ID) {
+		w.Header().Set("Retry-After", "10")
+		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "too many requests"})
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+	a.mux.ServeHTTP(w, r)
+}
+
+func (a *API) allow(userID int64) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	l := a.limiters[userID]
+	if l == nil {
+		if len(a.limiters) > 10_000 {
+			clear(a.limiters)
+		}
+		l = rate.NewLimiter(rate.Limit(float64(a.cfg.RatePerMinute)/60), max(a.cfg.RatePerMinute/3, 10))
+		a.limiters[userID] = l
+	}
+	return l.Allow()
+}
+
+func userID(r *http.Request) int64 { return auth.FromContext(r.Context()).User.ID }
+
+// article is a book and path as the client names them, resolved to the
+// undated alias and the version it was read in.
+type article struct {
+	alias, version, path, title string
+}
+
+const (
+	maxPath  = 1024
+	maxTitle = 512
+	maxNote  = 2000
+)
+
+func (a *API) resolveArticle(book, path, title string) (article, error) {
+	if book == "" || path == "" || len(path) > maxPath {
+		return article{}, badRequest("book and path are required")
+	}
+	dated, _, ok := a.cfg.Catalog().Resolve(book)
+	if !ok {
+		return article{}, &apiError{http.StatusNotFound, "unknown book"}
+	}
+	alias, version := dated, ""
+	if al, date, ok := kiwix.SplitDated(dated); ok {
+		alias, version = al, date
+	}
+	title = strings.TrimSpace(title)
+	if title == "" {
+		title = strings.ReplaceAll(path, "_", " ")
+	}
+	return article{alias: alias, version: version, path: path, title: truncate(title, maxTitle)}, nil
+}
+
+// Availability of a saved article in the installed versions.
+const (
+	availCurrent = "current" // in the newest version: open it by alias
+	availVersion = "version" // gone from the newest version, but the saved version is still installed
+	availMissing = "missing" // in no installed version
+)
+
+// locate says where a saved article can be read and under which book name.
+func (a *API) locate(alias, version, path string) (string, string) {
+	cat := a.cfg.Catalog()
+	if newest, _, ok := cat.Resolve(alias); ok && a.has(newest, path) {
+		return alias, availCurrent
+	}
+	if version != "" {
+		saved := alias + "_" + version
+		if _, ok := cat.Book(saved); ok && a.has(saved, path) {
+			return saved, availVersion
+		}
+	}
+	return alias, availMissing
+}
+
+// has reports whether a version has the path. Without a title index there's
+// no cheap way to tell, so it's assumed present.
+func (a *API) has(dated, path string) bool {
+	if a.cfg.Indexes == nil {
+		return true
+	}
+	x := a.cfg.Indexes.Get(dated)
+	if x == nil {
+		return true
+	}
+	_, ok := x.Title(path)
+	return ok
+}
+
+type bookmarkJSON struct {
+	ID           int64  `json:"id"`
+	Book         string `json:"book"`
+	Path         string `json:"path"`
+	Title        string `json:"title"`
+	Version      string `json:"version"`
+	List         string `json:"list"`
+	Note         string `json:"note"`
+	ReadAt       *int64 `json:"read_at"`
+	CreatedAt    int64  `json:"created_at"`
+	Availability string `json:"availability"`
+	URL          string `json:"url"` // where to read it, given availability
+}
+
+func (a *API) bookmarkJSON(b store.Bookmark) bookmarkJSON {
+	open, avail := a.locate(b.Book, b.VersionDate, b.Path)
+	out := bookmarkJSON{ID: b.ID, Book: b.Book, Path: b.Path, Title: b.Title, Version: b.VersionDate, List: b.List,
+		Note: b.Note, CreatedAt: b.CreatedAt.Unix(), Availability: avail, URL: content.WikiURL(open, b.Path)}
+	if !b.ReadAt.IsZero() {
+		t := b.ReadAt.Unix()
+		out.ReadAt = &t
+	}
+	return out
+}
+
+func (a *API) listBookmarks(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	list := q.Get("list")
+	if list == "" {
+		list = "bookmarks"
+	}
+	if list != "bookmarks" && list != "reading" {
+		a.fail(w, badRequest("list must be bookmarks or reading"))
+		return
+	}
+	sort := q.Get("sort")
+	if sort != "" && sort != "newest" && sort != "oldest" && sort != "title" {
+		a.fail(w, badRequest("sort must be newest, oldest or title"))
+		return
+	}
+	limit, err := intParam(q.Get("limit"), 50)
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	offset, err := intParam(q.Get("offset"), 0)
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	// Pages keep the availability checks (ZIM lookups) to what's shown.
+	bq := store.BookmarkQuery{List: list, Search: strings.TrimSpace(q.Get("q")), Sort: sort,
+		Limit: min(max(limit, 1), 200), Offset: max(offset, 0)}
+	if v := q.Get("read"); v != "" {
+		read, err := strconv.ParseBool(v)
+		if err != nil {
+			a.fail(w, badRequest("read must be true or false"))
+			return
+		}
+		bq.Read = &read
+	}
+	bs, total, err := a.cfg.Store.Bookmarks(r.Context(), userID(r), bq)
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	out := make([]bookmarkJSON, 0, len(bs))
+	for _, b := range bs {
+		out = append(out, a.bookmarkJSON(b))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"bookmarks": out, "total": total})
+}
+
+func (a *API) addBookmark(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Book, Path, Title, List, Note string
+	}
+	if err := decode(r, &in); err != nil {
+		a.fail(w, err)
+		return
+	}
+	if in.List == "" {
+		in.List = "bookmarks"
+	}
+	if in.List != "bookmarks" && in.List != "reading" {
+		a.fail(w, badRequest("list must be bookmarks or reading"))
+		return
+	}
+	art, err := a.resolveArticle(in.Book, in.Path, in.Title)
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	b, err := a.cfg.Store.AddBookmark(r.Context(), userID(r), store.Bookmark{Book: art.alias, Path: art.path, Title: art.title,
+		VersionDate: art.version, List: in.List, Note: truncate(in.Note, maxNote)}, a.cfg.Now())
+	switch {
+	case errors.Is(err, store.ErrExists):
+		writeJSON(w, http.StatusOK, a.bookmarkJSON(b))
+	case errors.Is(err, store.ErrFull):
+		a.fail(w, &apiError{http.StatusConflict, "you have reached the limit of " + strconv.Itoa(store.MaxBookmarks) + " bookmarks"})
+	case err != nil:
+		a.fail(w, err)
+	default:
+		writeJSON(w, http.StatusCreated, a.bookmarkJSON(b))
+	}
+}
+
+// checkBookmark is the reader's button state for one article.
+func (a *API) checkBookmark(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	art, err := a.resolveArticle(q.Get("book"), q.Get("path"), "")
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	bs, _, err := a.cfg.Store.Bookmarks(r.Context(), userID(r), store.BookmarkQuery{Book: art.alias, Path: art.path})
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	out := map[string]any{"bookmarks": nil, "reading": nil}
+	for _, b := range bs {
+		out[b.List] = a.bookmarkJSON(b)
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (a *API) updateBookmark(w http.ResponseWriter, r *http.Request) {
+	id, err := pathID(r)
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	var in struct {
+		Note *string `json:"note"`
+		Read *bool   `json:"read"`
+	}
+	if err := decode(r, &in); err != nil {
+		a.fail(w, err)
+		return
+	}
+	if in.Note != nil {
+		n := truncate(*in.Note, maxNote)
+		in.Note = &n
+	}
+	b, err := a.cfg.Store.UpdateBookmark(r.Context(), userID(r), id, store.BookmarkUpdate{Note: in.Note, Read: in.Read}, a.cfg.Now())
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, a.bookmarkJSON(b))
+}
+
+func (a *API) deleteBookmark(w http.ResponseWriter, r *http.Request) {
+	id, err := pathID(r)
+	if err == nil {
+		err = a.cfg.Store.DeleteBookmark(r.Context(), userID(r), id)
+	}
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+type historyJSON struct {
+	ID       int64  `json:"id"`
+	Book     string `json:"book"`
+	Version  string `json:"version"`
+	Path     string `json:"path"`
+	Title    string `json:"title"`
+	ViewedAt int64  `json:"viewed_at"`
+	URL      string `json:"url"`
+}
+
+func (a *API) listHistory(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	limit, err := intParam(q.Get("limit"), 100)
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	// The next page starts after the last entry shown: before=<its viewed_at>&before_id=<its id>.
+	var after store.HistoryCursor
+	if v := q.Get("before"); v != "" {
+		sec, err := strconv.ParseInt(v, 10, 64)
+		if err != nil {
+			a.fail(w, badRequest("before must be a Unix time"))
+			return
+		}
+		after.ViewedAt, after.ID = time.Unix(sec, 0), math.MaxInt64
+		if v := q.Get("before_id"); v != "" {
+			if after.ID, err = strconv.ParseInt(v, 10, 64); err != nil {
+				a.fail(w, badRequest("before_id must be a number"))
+				return
+			}
+		}
+	}
+	uid := userID(r)
+	hs, err := a.cfg.Store.History(r.Context(), uid, after, min(max(limit, 1), 500))
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	paused, err := a.cfg.Store.HistoryPaused(r.Context(), uid)
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	out := make([]historyJSON, 0, len(hs))
+	for _, h := range hs {
+		open, _ := a.locate(h.Book, h.VersionDate, h.Path)
+		out = append(out, historyJSON{ID: h.ID, Book: h.Book, Version: h.VersionDate, Path: h.Path, Title: h.Title,
+			ViewedAt: h.ViewedAt.Unix(), URL: content.WikiURL(open, h.Path)})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"history": out, "paused": paused})
+}
+
+// recordHistory is called by the reader after an article renders. The pause
+// is checked here, from the database, whatever the client thinks.
+func (a *API) recordHistory(w http.ResponseWriter, r *http.Request) {
+	var in struct{ Book, Path, Title string }
+	if err := decode(r, &in); err != nil {
+		a.fail(w, err)
+		return
+	}
+	uid := userID(r)
+	paused, err := a.cfg.Store.HistoryPaused(r.Context(), uid)
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	if paused {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	art, err := a.resolveArticle(in.Book, in.Path, in.Title)
+	if err == nil {
+		err = a.cfg.Store.AddHistory(r.Context(), uid, store.HistoryEntry{Book: art.alias, VersionDate: art.version,
+			Path: art.path, Title: art.title}, a.cfg.Now())
+	}
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// clearHistory deletes all history, or the views in [from, to) (Unix times).
+func (a *API) clearHistory(w http.ResponseWriter, r *http.Request) {
+	var bounds [2]time.Time
+	for i, k := range []string{"from", "to"} {
+		if v := r.URL.Query().Get(k); v != "" {
+			sec, err := strconv.ParseInt(v, 10, 64)
+			if err != nil {
+				a.fail(w, badRequest(k+" must be a Unix time"))
+				return
+			}
+			bounds[i] = time.Unix(sec, 0)
+		}
+	}
+	n, err := a.cfg.Store.DeleteHistory(r.Context(), userID(r), bounds[0], bounds[1])
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]int64{"deleted": n})
+}
+
+func (a *API) deleteHistoryEntry(w http.ResponseWriter, r *http.Request) {
+	id, err := pathID(r)
+	if err == nil {
+		err = a.cfg.Store.DeleteHistoryEntry(r.Context(), userID(r), id)
+	}
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (a *API) setPaused(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Paused *bool `json:"paused"`
+	}
+	if err := decode(r, &in); err != nil {
+		a.fail(w, err)
+		return
+	}
+	if in.Paused == nil {
+		a.fail(w, badRequest("paused is required"))
+		return
+	}
+	if err := a.cfg.Store.SetHistoryPaused(r.Context(), userID(r), *in.Paused); err != nil {
+		a.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"paused": *in.Paused})
+}
+
+// Preferences sync the reader's look and the default book across devices.
+type Preferences struct {
+	Theme       string `json:"theme"`        // system, light or dark
+	FontSize    int    `json:"font_size"`    // px, 14–24
+	Width       string `json:"width"`        // narrow, normal or wide
+	DefaultBook string `json:"default_book"` // a book name, or "" for the first installed
+}
+
+func defaultPreferences() Preferences {
+	return Preferences{Theme: "system", FontSize: 18, Width: "normal"}
+}
+
+func (p Preferences) validate() error {
+	switch {
+	case p.Theme != "system" && p.Theme != "light" && p.Theme != "dark":
+		return badRequest("theme must be system, light or dark")
+	case p.FontSize < 14 || p.FontSize > 24:
+		return badRequest("font_size must be between 14 and 24")
+	case p.Width != "narrow" && p.Width != "normal" && p.Width != "wide":
+		return badRequest("width must be narrow, normal or wide")
+	case len(p.DefaultBook) > 200:
+		return badRequest("default_book is too long")
+	}
+	return nil
+}
+
+func (a *API) getPreferences(w http.ResponseWriter, r *http.Request) {
+	p := defaultPreferences()
+	b, err := a.cfg.Store.Preferences(r.Context(), userID(r))
+	switch {
+	case err == nil:
+		_ = json.Unmarshal(b, &p) // a stored document always validated; unknown fields from older versions are dropped
+	case !errors.Is(err, store.ErrNotFound):
+		a.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, p)
+}
+
+func (a *API) putPreferences(w http.ResponseWriter, r *http.Request) {
+	p := defaultPreferences()
+	if err := decode(r, &p); err != nil {
+		a.fail(w, err)
+		return
+	}
+	if err := p.validate(); err != nil {
+		a.fail(w, err)
+		return
+	}
+	b, _ := json.Marshal(p)
+	if err := a.cfg.Store.SavePreferences(r.Context(), userID(r), b); err != nil {
+		a.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, p)
+}
+
+// DeleteMe is DELETE /api/me: the user's account, sessions, bookmarks,
+// history and preferences all go. The next sign-in starts afresh.
+func (a *API) DeleteMe(w http.ResponseWriter, r *http.Request) {
+	id := auth.FromContext(r.Context())
+	if err := a.cfg.Store.DeleteUser(r.Context(), id.User.ID); err != nil {
+		a.fail(w, err)
+		return
+	}
+	a.cfg.Log.Info("user deleted their data", "user_id", id.User.ID)
+	auth.ClearSession(w)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// Retention is how long data is kept; zero keeps it forever.
+type Retention struct {
+	HistoryDays, InactiveUserDays int
+}
+
+// Purge deletes history past its retention and users inactive for too long.
+func (a *API) Purge(ctx context.Context, rt Retention) {
+	now := a.cfg.Now()
+	day := 24 * time.Hour
+	if rt.HistoryDays > 0 {
+		if n, err := a.cfg.Store.PurgeHistory(ctx, now.Add(-time.Duration(rt.HistoryDays)*day)); err != nil {
+			a.cfg.Log.Error("purging history", "err", err)
+		} else if n > 0 {
+			a.cfg.Log.Info("purged old history", "rows", n, "days", rt.HistoryDays)
+		}
+	}
+	if rt.InactiveUserDays > 0 {
+		if n, err := a.cfg.Store.PurgeInactiveUsers(ctx, now.Add(-time.Duration(rt.InactiveUserDays)*day)); err != nil {
+			a.cfg.Log.Error("purging inactive users", "err", err)
+		} else if n > 0 {
+			a.cfg.Log.Info("purged inactive users and their data", "users", n, "days", rt.InactiveUserDays)
+		}
+	}
+}
+
+// RunPurge purges now and then hourly until ctx ends, with the retention
+// read afresh each time.
+func (a *API) RunPurge(ctx context.Context, retention func() Retention) {
+	t := time.NewTicker(time.Hour)
+	defer t.Stop()
+	for {
+		a.Purge(ctx, retention())
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+type apiError struct {
+	status int
+	msg    string
+}
+
+func (e *apiError) Error() string { return e.msg }
+
+func badRequest(msg string) error { return &apiError{http.StatusBadRequest, msg} }
+
+func (a *API) fail(w http.ResponseWriter, err error) {
+	var ae *apiError
+	var mbe *http.MaxBytesError
+	switch {
+	case errors.As(err, &ae):
+		writeJSON(w, ae.status, map[string]string{"error": ae.msg})
+	case errors.Is(err, store.ErrNotFound):
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+	case errors.As(err, &mbe):
+		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "request too large"})
+	default:
+		a.cfg.Log.Error("user API", "err", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal"})
+	}
+}
+
+func decode(r *http.Request, v any) error {
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		var mbe *http.MaxBytesError
+		if errors.As(err, &mbe) {
+			return err
+		}
+		return badRequest("invalid JSON: " + err.Error())
+	}
+	return nil
+}
+
+func pathID(r *http.Request) (int64, error) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		return 0, &apiError{http.StatusNotFound, "not found"}
+	}
+	return id, nil
+}
+
+func intParam(v string, def int) (int, error) {
+	if v == "" {
+		return def, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil {
+		return 0, badRequest(v + " is not a number")
+	}
+	return n, nil
+}
+
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
+}

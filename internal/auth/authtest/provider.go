@@ -11,9 +11,15 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"html"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -69,6 +75,8 @@ type Provider struct {
 	Backchannel bool
 	EndSession  bool
 
+	users map[string]Grant // Serve's sign-in page
+
 	mu     sync.Mutex
 	codes  map[string]issued
 	tokens map[string]Grant
@@ -77,9 +85,19 @@ type Provider struct {
 
 func New(t testing.TB) *Provider {
 	t.Helper()
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	p, err := newProvider()
 	if err != nil {
 		t.Fatal(err)
+	}
+	p.Start()
+	t.Cleanup(p.Close)
+	return p
+}
+
+func newProvider() (*Provider, error) {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		return nil, err
 	}
 	p := &Provider{Key: key, Now: time.Now, Backchannel: true, EndSession: true,
 		codes: map[string]issued{}, tokens: map[string]Grant{}}
@@ -88,9 +106,72 @@ func New(t testing.TB) *Provider {
 	mux.HandleFunc("GET /jwks", p.jwks)
 	mux.HandleFunc("POST /token", p.token)
 	mux.HandleFunc("GET /userinfo", p.userinfo)
-	p.Server = httptest.NewServer(mux)
-	t.Cleanup(p.Close)
-	return p
+	mux.HandleFunc("GET /authorize", p.signInPage)
+	mux.HandleFunc("GET /authorize/approve", p.approve)
+	mux.HandleFunc("GET /logout", p.logout)
+	p.Server = httptest.NewUnstartedServer(mux)
+	return p, nil
+}
+
+// Serve runs the provider as a standalone server for browser tests: it
+// listens on addr and calls itself issuer (which may differ from addr when a
+// port is published). Users sign in by choosing one of users on a page.
+func Serve(addr, issuer string, users map[string]Grant) (*Provider, error) {
+	p, err := newProvider()
+	if err != nil {
+		return nil, err
+	}
+	l, err := net.Listen("tcp", addr)
+	if err != nil {
+		return nil, err
+	}
+	p.Listener = l
+	p.users = users
+	p.Start()
+	p.URL = strings.TrimSuffix(issuer, "/")
+	return p, nil
+}
+
+// signInPage lists the users to sign in as, each a link that approves the
+// authorization request.
+func (p *Provider) signInPage(w http.ResponseWriter, r *http.Request) {
+	names := make([]string, 0, len(p.users))
+	for n := range p.users {
+		names = append(names, n)
+	}
+	slices.Sort(names)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = fmt.Fprint(w, `<!doctype html><title>Fake sign-in</title><h1>Fake OIDC provider</h1><ul>`)
+	for _, n := range names {
+		q := r.URL.Query()
+		q.Set("user", n)
+		_, _ = fmt.Fprintf(w, `<li><a href="/authorize/approve?%s">Sign in as %s</a>`, html.EscapeString(q.Encode()), html.EscapeString(n))
+	}
+	_, _ = fmt.Fprint(w, `</ul>`)
+}
+
+func (p *Provider) approve(w http.ResponseWriter, r *http.Request) {
+	g, ok := p.users[r.URL.Query().Get("user")]
+	if !ok {
+		http.Error(w, "unknown user", http.StatusBadRequest)
+		return
+	}
+	g.AuthTime = p.Now()
+	g.SID = token()
+	cb, err := p.authorize(r.URL, g)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	http.Redirect(w, r, cb, http.StatusFound)
+}
+
+func (p *Provider) logout(w http.ResponseWriter, r *http.Request) {
+	if to := r.URL.Query().Get("post_logout_redirect_uri"); to != "" {
+		http.Redirect(w, r, to, http.StatusFound)
+		return
+	}
+	_, _ = fmt.Fprint(w, "signed out")
 }
 
 func (p *Provider) Issuer() string { return p.URL }
@@ -126,6 +207,14 @@ func (p *Provider) Authorize(t testing.TB, authURL string, g Grant) string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	cb, err := p.authorize(u, g)
+	if err != nil {
+		t.Fatalf("%v: %s", err, authURL)
+	}
+	return cb
+}
+
+func (p *Provider) authorize(u *url.URL, g Grant) (string, error) {
 	q := u.Query()
 	req := Request{
 		ClientID: q.Get("client_id"), RedirectURI: q.Get("redirect_uri"), State: q.Get("state"), Nonce: q.Get("nonce"),
@@ -133,7 +222,7 @@ func (p *Provider) Authorize(t testing.TB, authURL string, g Grant) string {
 		Prompt: q.Get("prompt"), MaxAge: q.Get("max_age"),
 	}
 	if q.Get("response_type") != "code" || req.ClientID != ClientID || req.CodeChallengeMethod != "S256" || req.CodeChallenge == "" {
-		t.Fatalf("bad authorization request: %s", authURL)
+		return "", errors.New("bad authorization request")
 	}
 	code := token()
 	p.mu.Lock()
@@ -145,7 +234,7 @@ func (p *Provider) Authorize(t testing.TB, authURL string, g Grant) string {
 	cq.Set("code", code)
 	cq.Set("state", req.State)
 	cb.RawQuery = cq.Encode()
-	return cb.String()
+	return cb.String(), nil
 }
 
 // LastRequest returns the most recent authorization request.

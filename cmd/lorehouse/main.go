@@ -21,6 +21,7 @@ import (
 	"github.com/abraham/lorehouse/internal/config"
 	"github.com/abraham/lorehouse/internal/content"
 	"github.com/abraham/lorehouse/internal/kiwix"
+	"github.com/abraham/lorehouse/internal/me"
 	"github.com/abraham/lorehouse/internal/metrics"
 	"github.com/abraham/lorehouse/internal/notify"
 	"github.com/abraham/lorehouse/internal/server"
@@ -202,6 +203,17 @@ func serve() error {
 		Log:         log.With("component", "content"),
 	})
 
+	userData := me.New(me.Config{
+		Store:   db,
+		Catalog: catalog.Load,
+		Indexes: titles,
+		Log:     log.With("component", "me"),
+	})
+	go userData.RunPurge(ctx, func() me.Retention {
+		u := runtime.Get().Users
+		return me.Retention{HistoryDays: u.HistoryRetentionDays, InactiveUserDays: u.InactiveUserDays}
+	})
+
 	handler := server.New(server.Options{
 		Config:  cfg,
 		Log:     log,
@@ -215,6 +227,7 @@ func serve() error {
 
 		Content:    api.Handler(),
 		OpenSearch: api.OpenSearch,
+		Me:         userData,
 	})
 	srv := &http.Server{
 		Addr:              cfg.ListenAddr,

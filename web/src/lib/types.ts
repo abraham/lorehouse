@@ -1,0 +1,110 @@
+// Types for the content API (internal/content/openapi.json) and the user API
+// (internal/me). Hand-written: openapi-typescript doesn't support TypeScript 6
+// yet. Keep them in step with the spec.
+
+export type Book = {
+  id: string;
+  book: string; // dated name
+  alias: string; // undated name, empty unless newest
+  name: string;
+  title: string;
+  description?: string;
+  language: string;
+  flavour?: string;
+  date: string;
+  creator?: string;
+  publisher?: string;
+  tags?: string[];
+  article_count: number;
+  media_count: number;
+  size_bytes: number;
+  latest: boolean;
+  title_index: boolean;
+};
+
+export type Suggestion = {
+  book: string;
+  title: string;
+  path: string;
+  redirect_from?: string;
+  url: string;
+};
+
+export type SearchHit = {
+  book: string;
+  title: string;
+  path: string;
+  snippet: string; // HTML with <b> only
+  word_count: number;
+  url: string;
+};
+
+export type SearchResults = {
+  query: string;
+  total: number;
+  start: number;
+  count: number;
+  results: SearchHit[];
+};
+
+export type Heading = { id: string; title: string; level: number };
+
+export type Article = {
+  book: string;
+  version: string;
+  path: string;
+  redirected_from?: string;
+  url: string;
+  title: string;
+  lead: string;
+  toc: Heading[];
+  html: string;
+  source_url?: string;
+  license?: { name: string; url?: string };
+  attribution?: string;
+};
+
+export type ArticleRef = { book: string; title: string; path: string; url: string };
+
+export type Me = {
+  id: number;
+  email: string;
+  name: string;
+  is_admin: boolean;
+  admin_fresh: boolean;
+  history_paused: boolean;
+  csrf_token: string;
+};
+
+export type Availability = 'current' | 'version' | 'missing';
+
+export type Bookmark = {
+  id: number;
+  book: string;
+  path: string;
+  title: string;
+  version: string;
+  list: 'bookmarks' | 'reading';
+  note: string;
+  read_at: number | null;
+  created_at: number;
+  availability: Availability;
+  url: string;
+};
+
+export type HistoryEntry = {
+  id: number;
+  book: string;
+  version: string;
+  path: string;
+  title: string;
+  viewed_at: number;
+  url: string;
+};
+
+export type Preferences = {
+  theme: 'system' | 'light' | 'dark';
+  font_size: number;
+  width: 'narrow' | 'normal' | 'wide';
+  default_book: string;
+};
