@@ -7,6 +7,7 @@ package metrics
 import (
 	"net/http"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -21,6 +22,16 @@ type Metrics struct {
 	rateLimited   *prometheus.CounterVec
 	kiwixUp       prometheus.Gauge
 	kiwixRestarts prometheus.Counter
+
+	downloadBytes  prometheus.Counter
+	downloadSpeed  prometheus.Gauge
+	downloadETA    prometheus.Gauge
+	downloadRatio  prometheus.Gauge
+	diskFree       prometheus.Gauge
+	lastRun        prometheus.Gauge
+	lastRunOK      prometheus.Gauge
+	lastRunOnce    sync.Once
+	booksInstalled prometheus.Gauge
 }
 
 func New() *Metrics {
@@ -48,6 +59,21 @@ func New() *Metrics {
 			Help: "Times kiwix-serve exited and was restarted.",
 		}),
 	}
+	gauge := func(name, help string) prometheus.Gauge {
+		return prometheus.NewGauge(prometheus.GaugeOpts{Name: name, Help: help})
+	}
+	m.downloadBytes = prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "lorehouse_download_bytes_total", Help: "Bytes downloaded by the updater.",
+	})
+	m.downloadSpeed = gauge("lorehouse_download_bytes_per_second", "Current download speed; 0 when idle.")
+	m.downloadETA = gauge("lorehouse_download_eta_seconds", "Estimated time left for the current download.")
+	m.downloadRatio = gauge("lorehouse_download_progress_ratio", "Fraction of the current download done.")
+	m.diskFree = gauge("lorehouse_disk_free_bytes", "Free space in the data directory.")
+	m.lastRun = gauge("lorehouse_update_last_run_timestamp_seconds", "When the last update run finished.")
+	m.lastRunOK = gauge("lorehouse_update_last_run_success", "1 if the last update run succeeded, else 0.")
+	m.booksInstalled = gauge("lorehouse_books_installed", "ZIM files in the library.")
+	// The last-run gauges are registered by the first RunFinished: a 0 before any run would read as a failure.
+	m.reg.MustRegister(m.downloadBytes, m.downloadSpeed, m.downloadETA, m.downloadRatio, m.diskFree, m.booksInstalled)
 	m.reg.MustRegister(m.requests, m.duration, m.rateLimited, m.kiwixUp, m.kiwixRestarts,
 		collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	return m
@@ -73,3 +99,31 @@ func (m *Metrics) KiwixUp(up bool) {
 }
 
 func (m *Metrics) KiwixRestarted() { m.kiwixRestarts.Inc() }
+
+func (m *Metrics) DownloadProgress(delta, done, total int64, bytesPerSec, etaSeconds float64) {
+	m.downloadBytes.Add(float64(delta))
+	if done >= total {
+		bytesPerSec, etaSeconds = 0, 0
+	}
+	m.downloadSpeed.Set(bytesPerSec)
+	m.downloadETA.Set(etaSeconds)
+	if total > 0 {
+		m.downloadRatio.Set(float64(done) / float64(total))
+	}
+}
+
+func (m *Metrics) DiskFree(bytes uint64) { m.diskFree.Set(float64(bytes)) }
+
+func (m *Metrics) RunFinished(ok bool, at time.Time) {
+	m.lastRunOnce.Do(func() { m.reg.MustRegister(m.lastRun, m.lastRunOK) })
+	m.lastRun.Set(float64(at.Unix()))
+	if ok {
+		m.lastRunOK.Set(1)
+	} else {
+		m.lastRunOK.Set(0)
+	}
+	m.downloadSpeed.Set(0)
+	m.downloadETA.Set(0)
+}
+
+func (m *Metrics) BooksInstalled(n int) { m.booksInstalled.Set(float64(n)) }

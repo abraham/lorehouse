@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Manager runs kiwix-manage against one library.xml. Calls are serialized so
@@ -23,7 +24,14 @@ type Manager struct {
 	mu sync.Mutex
 }
 
+// manageTimeout bounds one kiwix-manage call. It isn't tied to the caller's
+// context: killing kiwix-manage mid-write could leave a truncated library.xml,
+// and an add or remove takes milliseconds.
+const manageTimeout = 2 * time.Minute
+
 func (m *Manager) run(ctx context.Context, args ...string) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), manageTimeout)
+	defer cancel()
 	out, err := exec.CommandContext(ctx, m.Bin, append([]string{m.Library}, args...)...).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("kiwix-manage %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))

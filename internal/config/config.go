@@ -21,6 +21,7 @@ type Config struct {
 	MetricsAddr    string // empty disables the metrics listener
 	TrustedProxies []netip.Prefix
 	DataDir        string
+	ConfigFile     string // seeds runtime settings on first boot
 	LogLevel       string
 
 	KiwixServe   string
@@ -76,6 +77,7 @@ func Load(getenv func(string) string) (Config, error) {
 		ListenAddr:   get("LISTEN_ADDR", ":8080"),
 		MetricsAddr:  get("METRICS_ADDR", ":9090"),
 		DataDir:      get("DATA_DIR", "/data"),
+		ConfigFile:   get("CONFIG_FILE", ""),
 		LogLevel:     strings.ToLower(get("LOG_LEVEL", "info")),
 		KiwixServe:   get("KIWIX_SERVE", "kiwix-serve"),
 		KiwixManage:  get("KIWIX_MANAGE", "kiwix-manage"),
@@ -132,6 +134,9 @@ func Load(getenv func(string) string) (Config, error) {
 		c.TrustedProxies = p
 	}
 
+	if c.ConfigFile == "" {
+		c.ConfigFile = filepath.Join(c.DataDir, "config.yaml")
+	}
 	if !filepath.IsAbs(c.DataDir) {
 		errs = append(errs, fmt.Errorf("DATA_DIR: must be an absolute path, got %q", c.DataDir))
 	}

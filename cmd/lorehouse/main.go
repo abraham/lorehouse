@@ -21,9 +21,12 @@ import (
 	"github.com/abraham/lorehouse/internal/config"
 	"github.com/abraham/lorehouse/internal/kiwix"
 	"github.com/abraham/lorehouse/internal/metrics"
+	"github.com/abraham/lorehouse/internal/notify"
 	"github.com/abraham/lorehouse/internal/server"
+	"github.com/abraham/lorehouse/internal/settings"
 	"github.com/abraham/lorehouse/internal/store"
 	"github.com/abraham/lorehouse/internal/ui"
+	"github.com/abraham/lorehouse/internal/updater"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".
@@ -128,6 +131,17 @@ func serve() error {
 	log.Info("library loaded", "books", catalog.Load().Len())
 
 	m := metrics.New()
+	m.BooksInstalled(len(lib.Books))
+	if free, err := updater.FreeBytes(cfg.DataDir); err == nil {
+		m.DiskFree(free)
+	}
+	if err := db.AbandonRuns(ctx, time.Now()); err != nil {
+		return err
+	}
+	runtime, err := settings.Load(ctx, db, cfg.ConfigFile, log.With("component", "settings"))
+	if err != nil {
+		return err
+	}
 	sup := &kiwix.Supervisor{
 		Bin:         cfg.KiwixServe,
 		Library:     cfg.LibraryPath(),
@@ -145,6 +159,29 @@ func serve() error {
 		_ = sup.Run(supCtx)
 	}()
 
+	upd := updater.New(updater.Config{
+		Settings:    runtime,
+		Store:       db,
+		Library:     mgr,
+		Server:      sup,
+		Notifier:    notify.New(func() settings.Notify { return runtime.Get().Notify }, log.With("component", "notify")),
+		Metrics:     m,
+		Log:         log.With("component", "updater"),
+		DataDir:     cfg.DataDir,
+		ZimDir:      cfg.ZimDir(),
+		IncomingDir: cfg.IncomingDir(),
+		IndexDir:    cfg.IndexDir(),
+		OnLibraryChange: func(lib *kiwix.Library) {
+			catalog.Store(kiwix.NewCatalog(lib))
+		},
+	})
+	upd.Start(ctx)
+	if n := len(runtime.Get().Packs); n == 0 {
+		log.Info("no packs configured; add them to config.yaml or Settings to download ZIMs automatically")
+	} else {
+		log.Info("updater scheduled", "packs", n, "schedule", runtime.Get().Schedule, "next_run", upd.Status().NextRun)
+	}
+
 	handler := server.New(server.Options{
 		Config:  cfg,
 		Log:     log,
@@ -154,6 +191,7 @@ func serve() error {
 		UI:      ui.FS(),
 		Auth:    authn,
 		Store:   db,
+		Updater: upd,
 	})
 	srv := &http.Server{
 		Addr:              cfg.ListenAddr,
@@ -183,12 +221,14 @@ func serve() error {
 	case err := <-errc:
 		runErr = err
 	}
+	stop() // a listener failure must also cancel a running update, or Wait blocks until it finishes
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	_ = srv.Shutdown(shutdownCtx)
 	if msrv != nil {
 		_ = msrv.Shutdown(shutdownCtx)
 	}
+	upd.Wait()
 	stopSup()
 	<-supDone
 	if runErr != nil && !errors.Is(runErr, http.ErrServerClosed) {

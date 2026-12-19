@@ -1,0 +1,7 @@
+# Dev stack settings, seeded into a fresh data volume. The zim service already
+# downloads this pack, so a run usually finds it current; set keep: 1 and drop
+# an older version into /data/zim to watch pruning.
+packs:
+  - { name: wikipedia_en_knots, flavour: maxi }
+keep: 2
+min_free_gb: 1

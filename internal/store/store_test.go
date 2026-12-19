@@ -125,3 +125,44 @@ func TestAudit(t *testing.T) {
 		t.Fatalf("audit = %+v, %v", log, err)
 	}
 }
+
+func TestSettingsPinsRuns(t *testing.T) {
+	s := open(t)
+	ctx, now := t.Context(), time.Unix(1_800_000_000, 0)
+	if _, err := s.Settings(ctx); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("settings before seeding: %v", err)
+	}
+	for _, v := range []string{`{"keep":2}`, `{"keep":3}`} {
+		if err := s.SaveSettings(ctx, []byte(v), now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if v, _ := s.Settings(ctx); string(v) != `{"keep":3}` {
+		t.Errorf("settings = %s", v)
+	}
+
+	_ = s.Pin(ctx, "a.zim", now)
+	_ = s.Pin(ctx, "a.zim", now)
+	_ = s.Pin(ctx, "b.zim", now)
+	_ = s.Unpin(ctx, "b.zim")
+	if p, _ := s.Pins(ctx); len(p) != 1 || !p["a.zim"] {
+		t.Errorf("pins = %v", p)
+	}
+
+	id, err := s.StartRun(ctx, "schedule", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale, _ := s.StartRun(ctx, "manual", now)
+	if err := s.FinishRun(ctx, id, "ok", 42, "", map[string]any{"packs": 1}, now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AbandonRuns(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	runs, err := s.Runs(ctx, 10)
+	if err != nil || len(runs) != 2 || runs[0].ID != stale || runs[0].Status != "interrupted" ||
+		runs[1].Status != "ok" || runs[1].Bytes != 42 || string(runs[1].Detail) != `{"packs":1}` {
+		t.Fatalf("runs = %+v, %v", runs, err)
+	}
+}

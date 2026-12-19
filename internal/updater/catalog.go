@@ -1,0 +1,181 @@
+// SPDX-License-Identifier: MIT
+
+package updater
+
+import (
+	"context"
+	"encoding/hex"
+	"encoding/xml"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"path"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/abraham/lorehouse/internal/settings"
+)
+
+// Release is the newest catalog entry for a pack.
+type Release struct {
+	Pack   settings.Pack
+	Lang   string // ISO 639-3, as in the catalog and library.xml
+	File   string // wikipedia_en_all_maxi_2026-08.zim
+	Date   string // 2026-08, from the file name
+	Meta4  string // URL of the metalink
+	Length int64  // approximate size from the catalog, for the space check
+}
+
+var fileDate = regexp.MustCompile(`_(\d{4}-\d{2})\.zim$`)
+
+// ErrNotInCatalog means the catalog has no entry for the pack's name and flavour.
+var ErrNotInCatalog = errors.New("not in the catalog")
+
+type opdsFeed struct {
+	Entries []struct {
+		Name     string `xml:"name"`
+		Flavour  string `xml:"flavour"`
+		Language string `xml:"language"`
+		Links    []struct {
+			Rel    string `xml:"rel,attr"`
+			Type   string `xml:"type,attr"`
+			Href   string `xml:"href,attr"`
+			Length int64  `xml:"length,attr"`
+		} `xml:"link"`
+	} `xml:"entry"`
+}
+
+// parseCatalog picks the newest entry matching p from an OPDS acquisition feed.
+func parseCatalog(r io.Reader, base *url.URL, p settings.Pack) (Release, error) {
+	var f opdsFeed
+	if err := xml.NewDecoder(r).Decode(&f); err != nil {
+		return Release{}, fmt.Errorf("catalog: %w", err)
+	}
+	var found []Release
+	for _, e := range f.Entries {
+		if e.Name != p.Name || e.Flavour != p.Flavour {
+			continue
+		}
+		for _, l := range e.Links {
+			if l.Type != "application/x-zim" || !strings.HasSuffix(l.Rel, "acquisition/open-access") || !strings.HasSuffix(l.Href, ".meta4") {
+				continue
+			}
+			u, err := base.Parse(l.Href)
+			if err != nil {
+				continue
+			}
+			file := strings.TrimSuffix(path.Base(u.Path), ".meta4")
+			m := fileDate.FindStringSubmatch(file)
+			if m == nil {
+				continue
+			}
+			found = append(found, Release{Pack: p, Lang: e.Language, File: file, Date: m[1], Meta4: u.String(), Length: l.Length})
+		}
+	}
+	if len(found) == 0 {
+		return Release{}, ErrNotInCatalog
+	}
+	return slices.MaxFunc(found, func(a, b Release) int { return strings.Compare(a.Date, b.Date) }), nil
+}
+
+func fetchRelease(ctx context.Context, client *http.Client, catalog string, p settings.Pack) (Release, error) {
+	base, err := url.Parse(catalog)
+	if err != nil {
+		return Release{}, err
+	}
+	q := base.Query()
+	q.Set("name", p.Name)
+	q.Set("count", "-1")
+	u := *base
+	u.RawQuery = q.Encode()
+	body, err := get(ctx, client, u.String(), 8<<20)
+	if err != nil {
+		return Release{}, fmt.Errorf("catalog: %w", err)
+	}
+	return parseCatalog(strings.NewReader(string(body)), base, p)
+}
+
+// Meta4 is the parts of a metalink (RFC 5854) the downloader needs.
+type Meta4 struct {
+	Name    string
+	Size    int64
+	SHA256  []byte
+	Mirrors []string // in priority order
+}
+
+type meta4URL struct {
+	Priority int    `xml:"priority,attr"`
+	Value    string `xml:",chardata"`
+}
+
+func parseMeta4(r io.Reader) (Meta4, error) {
+	var doc struct {
+		Files []struct {
+			Name   string `xml:"name,attr"`
+			Size   int64  `xml:"size"`
+			Hashes []struct {
+				Type  string `xml:"type,attr"`
+				Value string `xml:",chardata"`
+			} `xml:"hash"`
+			URLs []meta4URL `xml:"url"`
+		} `xml:"file"`
+	}
+	if err := xml.NewDecoder(r).Decode(&doc); err != nil {
+		return Meta4{}, fmt.Errorf("meta4: %w", err)
+	}
+	if len(doc.Files) != 1 {
+		return Meta4{}, fmt.Errorf("meta4: want one file, got %d", len(doc.Files))
+	}
+	f := doc.Files[0]
+	m := Meta4{Name: f.Name, Size: f.Size}
+	for _, h := range f.Hashes {
+		if h.Type == "sha-256" {
+			m.SHA256, _ = hex.DecodeString(strings.TrimSpace(h.Value))
+		}
+	}
+	urls := f.URLs
+	slices.SortStableFunc(urls, func(a, b meta4URL) int { return a.Priority - b.Priority })
+	for _, u := range urls {
+		if v := strings.TrimSpace(u.Value); strings.HasPrefix(v, "https://") || strings.HasPrefix(v, "http://") {
+			m.Mirrors = append(m.Mirrors, v)
+		}
+	}
+	switch {
+	case m.Name == "" || strings.ContainsAny(m.Name, "/\\") || !strings.HasSuffix(m.Name, ".zim"):
+		return m, fmt.Errorf("meta4: bad file name %q", m.Name)
+	case m.Size <= 0:
+		return m, errors.New("meta4: missing size")
+	case len(m.SHA256) != 32:
+		return m, errors.New("meta4: missing sha-256")
+	case len(m.Mirrors) == 0:
+		return m, errors.New("meta4: no mirrors")
+	}
+	return m, nil
+}
+
+func fetchMeta4(ctx context.Context, client *http.Client, u string) (Meta4, error) {
+	body, err := get(ctx, client, u, 4<<20)
+	if err != nil {
+		return Meta4{}, fmt.Errorf("meta4: %w", err)
+	}
+	return parseMeta4(strings.NewReader(string(body)))
+}
+
+func get(ctx context.Context, client *http.Client, u string, limit int64) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("GET %s: %s", u, resp.Status)
+	}
+	return io.ReadAll(io.LimitReader(resp.Body, limit))
+}

@@ -23,6 +23,7 @@ import (
 	"github.com/abraham/lorehouse/internal/config"
 	"github.com/abraham/lorehouse/internal/metrics"
 	"github.com/abraham/lorehouse/internal/store"
+	"github.com/abraham/lorehouse/internal/updater"
 )
 
 const publicURL = "https://lorehouse.example.com"
@@ -43,7 +44,31 @@ func (c *clock) Add(d time.Duration) {
 	c.t = c.t.Add(d)
 }
 
+type fakeUpdater struct {
+	mu       sync.Mutex
+	triggers []string
+	busy     bool
+}
+
+func (f *fakeUpdater) Trigger(trigger string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.busy {
+		return updater.ErrBusy
+	}
+	f.triggers = append(f.triggers, trigger)
+	f.busy = true
+	return nil
+}
+
+func (f *fakeUpdater) Status() updater.Status {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return updater.Status{Running: f.busy, Pack: "p (maxi)"}
+}
+
 type env struct {
+	upd   *fakeUpdater
 	t     *testing.T
 	h     http.Handler
 	idp   *authtest.Provider
@@ -57,7 +82,7 @@ type envOpt func(*authtest.Provider)
 // newEnv wires the real router, auth and store to a fake OIDC provider.
 func newEnv(t *testing.T, opts ...envOpt) *env {
 	t.Helper()
-	e := &env{t: t, idp: authtest.New(t), clock: &clock{t: time.Unix(1_900_000_000, 0)}}
+	e := &env{t: t, idp: authtest.New(t), clock: &clock{t: time.Unix(1_900_000_000, 0)}, upd: &fakeUpdater{}}
 	e.idp.Now = e.clock.Now
 	for _, o := range opts {
 		o(e.idp)
@@ -66,6 +91,7 @@ func newEnv(t *testing.T, opts ...envOpt) *env {
 		"PUBLIC_URL": publicURL, "TRUSTED_PROXIES": "172.18.0.0/16",
 		"OIDC_ISSUER_URL": e.idp.Issuer(), "OIDC_CLIENT_ID": authtest.ClientID, "OIDC_CLIENT_SECRET": authtest.ClientSecret,
 		"AUTH_RATE": "100000", // every test request shares one IP
+		"DATA_DIR":  t.TempDir(),
 	}
 	cfg, err := config.Load(func(k string) string { return vars[k] })
 	if err != nil {
@@ -94,7 +120,7 @@ func newEnv(t *testing.T, opts ...envOpt) *env {
 		time.Sleep(10 * time.Millisecond)
 	}
 	e.h = New(Options{
-		Config: cfg, Log: log, Metrics: metrics.New(), Auth: a, Store: e.db, Ready: func() bool { return true },
+		Config: cfg, Log: log, Metrics: metrics.New(), Auth: a, Store: e.db, Ready: func() bool { return true }, Updater: e.upd,
 		UI: testUI(),
 		Kiwix: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			e.kiwix++
@@ -734,6 +760,8 @@ func TestRouteSplit(t *testing.T) {
 		{"POST", "/api/admin/whoami", [4]want{w(401), w(403), w(405), w(401)}},
 		{"GET", "/api/admin/sessions/revoke-all", [4]want{w(401), w(403), w(405), w(401)}},
 		{"GET", "/api/admin/nope", [4]want{w(401), w(403), w(404), w(401)}},
+		{"GET", "/api/admin/status", [4]want{w(401), w(403), w(200), w(401)}},
+		{"GET", "/api/admin/update", [4]want{w(401), w(403), w(405), w(401)}},
 		{"GET", "/api/v1/books", [4]want{w(404), w(404), w(404), w(404)}},
 		{"GET", "/auth/login", [4]want{redirect(e.idp.Issuer()), redirect(e.idp.Issuer()), redirect(e.idp.Issuer()), redirect(e.idp.Issuer())}},
 		{"POST", "/auth/login", [4]want{w(405), w(405), w(405), w(405)}},
@@ -770,5 +798,39 @@ func TestRouteSplit(t *testing.T) {
 			a.Header().Get("Cache-Control") != b.Header().Get("Cache-Control") || a.Header().Get("ETag") != b.Header().Get("ETag") {
 			t.Errorf("%s differs between anonymous and signed-in requests", target)
 		}
+	}
+}
+
+func TestAdminUpdateEndpoints(t *testing.T) {
+	e := newEnv(t)
+	admin, user := e.browser(), e.browser()
+	signedIn(t, admin.login(e.admin(t), ""), "/")
+	signedIn(t, user.login(e.user(t), ""), "/")
+	if r := user.write("POST", "/api/admin/update"); r.Code != 403 {
+		t.Errorf("user starting an update = %d", r.Code)
+	}
+	if r := admin.do("POST", "/api/admin/update", "Origin", publicURL); r.Code != 403 {
+		t.Errorf("update without CSRF token = %d", r.Code)
+	}
+	if r := admin.write("POST", "/api/admin/update"); r.Code != 202 || r.json(t)["started"] != true {
+		t.Fatalf("update = %d %s", r.Code, r.Body.String())
+	}
+	if r := admin.write("POST", "/api/admin/update"); r.Code != 409 || r.json(t)["error"] != "busy" {
+		t.Errorf("second update while running = %d", r.Code)
+	}
+	if len(e.upd.triggers) != 1 || e.upd.triggers[0] != "manual" {
+		t.Errorf("triggers = %v", e.upd.triggers)
+	}
+	log, _ := e.db.AuditLog(t.Context(), 10)
+	if len(log) != 1 || log[0].Action != "update.run" {
+		t.Errorf("audit = %+v", log)
+	}
+	if _, err := e.db.StartRun(t.Context(), "schedule", e.clock.Now()); err != nil {
+		t.Fatal(err)
+	}
+	r := admin.do("GET", "/api/admin/status")
+	st := r.json(t)
+	if r.Code != 200 || st["updater"].(map[string]any)["running"] != true || len(st["runs"].([]any)) != 1 || st["disk_free_bytes"] == nil {
+		t.Errorf("status = %d %v", r.Code, st)
 	}
 }

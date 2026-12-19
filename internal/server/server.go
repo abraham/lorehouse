@@ -17,6 +17,7 @@ import (
 	"github.com/abraham/lorehouse/internal/ratelimit"
 	"github.com/abraham/lorehouse/internal/realip"
 	"github.com/abraham/lorehouse/internal/store"
+	"github.com/abraham/lorehouse/internal/updater"
 )
 
 type Options struct {
@@ -28,6 +29,13 @@ type Options struct {
 	UI      fs.FS        // SPA build: index.html, assets/, root files
 	Auth    *auth.Auth   // sign-in, sessions and guards; may have sign-in disabled
 	Store   *store.Store // nil only when sign-in is disabled
+	Updater Updater      // nil hides the update endpoints' data
+}
+
+// Updater is the part of the updater the admin API uses.
+type Updater interface {
+	Trigger(trigger string) error
+	Status() updater.Status
 }
 
 // Route groups label metrics, logs, rate limits and write deadlines.
@@ -123,7 +131,7 @@ func New(o Options) http.Handler {
 	})
 	mux.Handle("/api/", notFound)
 
-	a, acc := o.Auth, &account{store: o.Store, cfg: o.Config, log: o.Log}
+	a, acc := o.Auth, &account{store: o.Store, cfg: o.Config, log: o.Log, updater: o.Updater}
 	mux.Handle("/auth/login", methods{http.MethodGet: a.Login})
 	mux.Handle("/auth/callback", methods{http.MethodGet: a.Callback})
 	mux.Handle("/auth/logout", methods{http.MethodPost: a.Logout})
@@ -134,6 +142,8 @@ func New(o Options) http.Handler {
 	mux.Handle("/api/me/", a.RequireUser(notFound, true))
 	mux.Handle("/api/admin/whoami", a.RequireAdmin(methods{http.MethodGet: acc.whoami}, true))
 	mux.Handle("/api/admin/sessions/revoke-all", a.RequireAdmin(methods{http.MethodPost: acc.revokeAll}, true))
+	mux.Handle("/api/admin/update", a.RequireAdmin(methods{http.MethodPost: acc.runUpdate}, true))
+	mux.Handle("/api/admin/status", a.RequireAdmin(methods{http.MethodGet: acc.status}, true))
 	mux.Handle("/api/admin/", a.RequireAdmin(notFound, true))
 
 	app := newSPA(o.UI)

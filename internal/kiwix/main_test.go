@@ -56,6 +56,14 @@ func fakeServe(args []string) {
 		_, _ = w.Write([]byte("<feed/>"))
 	})
 	mux.HandleFunc(root+"/hups", func(w http.ResponseWriter, _ *http.Request) { _, _ = fmt.Fprint(w, hups.Load()) })
+	// After the first SIGHUP the catalog lists one book, so HasBook can be tested.
+	mux.HandleFunc(root+"/catalog/v2/entries", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprint(w, `<feed xmlns="http://www.w3.org/2005/Atom">`)
+		if hups.Load() > 0 {
+			_, _ = fmt.Fprintf(w, `<entry><link type="text/html" href="%s/content/book_2026-01"/></entry>`, root)
+		}
+		_, _ = fmt.Fprint(w, `</feed>`)
+	})
 	ln, err := net.Listen("tcp", "127.0.0.1:"+port)
 	if err != nil {
 		os.Exit(2)

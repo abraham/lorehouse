@@ -15,6 +15,9 @@ services:
       # first run `sudo chown -R 65532:65532 /srv/lorehouse` on the host, or set
       # `user: "<uid>:<gid>"` here to the directory's owner.
       - lorehouse-data:/data
+      # Optional: packs and other settings for the first start, from
+      # config.example.yaml. Later changes are made in Settings instead.
+      # - ./config.yaml:/data/config.yaml:ro
     networks:
       proxy: {}
       # Prometheus metrics: the listener binds to METRICS_ADDR on every network

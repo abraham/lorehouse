@@ -104,6 +104,7 @@ services:
       OIDC_CLIENT_SECRET: lorehouse-dev-client-secret
     volumes:
       - lorehouse-data:/data
+      - ./dev/config.yaml:/data/config.yaml:ro
       - ./dev-certs:/certs:ro
     networks:
       proxy: {}

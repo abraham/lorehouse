@@ -18,6 +18,8 @@ This builds the image from this checkout and starts:
   HTTP on <http://localhost:8000> redirects to HTTPS. Containers reach every dev hostname through Traefik too.
 - **Lorehouse** with `TRUSTED_PROXIES` set to Traefik's fixed address. A one-shot `zim` service first downloads
   `wikipedia_en_knots_maxi` (13 MB) into the data volume, and Lorehouse adds it to `library.xml` on startup.
+  `dev/config.yaml` seeds the settings with that pack, so signing in as `ada` and calling `POST /api/admin/update`
+  runs the updater against the real Kiwix catalog.
 - **Authelia** at <https://auth.lorehouse.localhost:8443> for sign-in. Sign in as `ada` (in `admins`) or `bob`
   (no groups); both passwords are `lorehouse`.
 - **Prometheus** at <http://localhost:9091>, scraping `lorehouse:9090` over an internal monitoring network. Lorehouse binds
@@ -60,7 +62,8 @@ cd web && npm start
 - Get `kiwix-serve` and `kiwix-manage` 3.8.2 (the version pinned in the `Dockerfile`) from
   <https://download.kiwix.org/release/kiwix-tools/>. macOS builds are x86_64 only, so Apple Silicon needs Rosetta 2;
   otherwise use the Docker stack above.
-- Put `.zim` files in `$DATA_DIR/zim/`. They are registered on startup.
+- Put `.zim` files in `$DATA_DIR/zim/`. They are registered on startup. To try the updater, copy
+  `config.example.yaml` to `$DATA_DIR/config.yaml` before the first start; `schedule: '* * * * *'` runs it every minute.
 - `http://` is accepted for `PUBLIC_URL` only on `localhost`.
 - Without kiwix-serve, the UI still loads and `/readyz` reports `starting`.
 
@@ -109,7 +112,14 @@ alias resolution, cache headers), metrics, the Docker health status and `/licens
 - `internal/auth`: OIDC sign-in (code flow with PKCE), per-attempt signed login cookies, server-side sessions, the
   12-hour admin step-up, CSRF checks, page and API guards, RP-initiated and back-channel logout. `internal/auth/authtest`
   is a fake OIDC provider for tests.
-- `internal/store`: SQLite (pure Go) with embedded migrations: users, sessions, secrets, audit log.
+- `internal/store`: SQLite (pure Go) with embedded migrations: users, sessions, secrets, audit log, settings, pins
+  and update runs.
+- `internal/settings`: runtime settings stored in SQLite, seeded once from `config.yaml`, validated, with change
+  listeners.
+- `internal/updater`: the scheduled updater. Reads the OPDS catalog and metalinks, downloads with resumable SHA-256
+  checkpoints, mirror failover, a bandwidth cap and quiet hours, registers the new version, reloads kiwix-serve and
+  prunes old versions. A file lock keeps runs exclusive.
+- `internal/notify`: ntfy, webhook and Healthchecks.io notifications.
 - `internal/realip`, `internal/ratelimit`, `internal/metrics`: trusted-proxy client IPs, per-IP token buckets, and
   Prometheus collectors on a separate listener.
 - `internal/ui`: the embedded SPA (or a placeholder without `-tags embedui`).

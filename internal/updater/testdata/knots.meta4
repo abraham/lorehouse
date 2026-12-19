@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<metalink xmlns="urn:ietf:params:xml:ns:metalink">
+  <generator>MirrorBrain/2.19.0</generator>
+  <origin dynamic="true">https://lb.download.kiwix.org/zim/wikipedia/wikipedia_en_knots_maxi_2026-10.zim.meta4</origin>
+  <published>2026-12-19T21:50:12Z</published>
+  <publisher>
+    <name>Kiwix project</name>
+    <url>https://kiwix.org</url>
+  </publisher>
+
+  <file name="wikipedia_en_knots_maxi_2026-10.zim">
+    <size>14093352</size>
+
+    <!-- <mtime>1792680238</mtime> -->
+
+    <!-- internal id: 12170 -->
+    <hash type="md5">26fd22f399ba7ea540b63fab2d1b3a67</hash>
+    <hash type="sha-1">7d0dafb7e6b39e8e3cc4160f4c33dc005be2af12</hash>
+    <hash type="sha-256">29a3ffa52a725d0ef9dd5359d27b864ec8454c61430c0bfb15fd1929f4b73390</hash>
+    <pieces length="4194304" type="sha-1">
+      <hash>373042aaf4648c48d42169676d127a64e8a22c45</hash>
+      <hash>d47c4c0fee24748141b612f726fb10ed99e43e07</hash>
+      <hash>0e3e2e9b3aa9207bd5462e0e4f3a9c93d9e4fa3d</hash>
+      <hash>a2e715c0cb0e8602c55e4df31e07d681a99ecef2</hash>
+    </pieces>
+
+
+    <!-- Found 10 mirrors: 0 in the same network prefix, 0 in the same autonomous system,
+         3 handling this country, 0 in the same region, 3 elsewhere -->
+
+    <!-- Mirrors in the same network (unknown): -->
+
+    <!-- Mirrors in the same AS (unknown): -->
+
+    <!-- Mirrors which handle this country (US): -->
+    <url location="us" priority="1">https://wi.mirror.driftle.ss/kiwix/zim/wikipedia/wikipedia_en_knots_maxi_2026-10.zim</url>
+    <url location="us" priority="2">https://dumps.wikimedia.org/kiwix/zim/wikipedia/wikipedia_en_knots_maxi_2026-10.zim</url>
+    <url location="us" priority="3">https://ftpmirror.your.org/pub/kiwix/zim/wikipedia/wikipedia_en_knots_maxi_2026-10.zim</url>
+
+    <!-- Mirrors in the same continent (NA): -->
+
+    <!-- Mirrors in the rest of the world: -->
+    <url location="nl" priority="4">https://ftp.nluug.nl/pub/kiwix/zim/wikipedia/wikipedia_en_knots_maxi_2026-10.zim</url>
+    <url location="fr" priority="5">https://mirror.download.kiwix.org/zim/wikipedia/wikipedia_en_knots_maxi_2026-10.zim</url>
+    <url location="dk" priority="6">https://mirrors.dotsrc.org/kiwix/zim/wikipedia/wikipedia_en_knots_maxi_2026-10.zim</url>
+  </file>
+</metalink>

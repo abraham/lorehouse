@@ -1,0 +1,45 @@
+# Lorehouse runtime settings. Copy to config.yaml.
+#
+# Read once, on first start, to seed the settings stored in /data/lorehouse.db.
+# After that, change settings in the Settings page; edits here are ignored.
+# Lorehouse looks for /data/config.yaml (or CONFIG_FILE).
+
+# Packs to keep up to date. Names and flavours come from the Kiwix catalog
+# (https://library.kiwix.org); each pack's newest version is downloaded.
+packs:
+  - { name: wikipedia_en_all, flavour: maxi } # ~120 GB per version
+  # - { name: wikipedia_en_all, flavour: nopic } # ~50 GB per version
+  # - { name: wiktionary_en_all, flavour: maxi }
+
+# Versions kept per pack: the current one plus older ones for bookmarks and
+# version switching. A download needs room for one more version until the old
+# one is pruned, so peak use per pack is keep + 1 versions.
+keep: 2
+
+# When to check for new versions (cron, server-local time; set TZ for the container).
+schedule: '0 4 * * *'
+
+catalog: https://library.kiwix.org/catalog/v2/entries
+
+# A download only starts if this much space would remain afterwards.
+min_free_gb: 50
+
+# 0 = unlimited.
+bandwidth_limit_mbps: 0
+
+# Downloads pause inside this daily window, e.g. "08:00-23:00". Empty = never.
+quiet_hours: ''
+
+notify:
+  ntfy: '' # https://ntfy.sh/<topic>
+  webhook: '' # receives {"event", "title", "message", "time"} as JSON
+  healthchecks: '' # https://hc-ping.com/<uuid>, pinged after each run
+
+mcp:
+  enabled: true
+  rate_per_min: 60
+  concurrency_per_ip: 4
+
+users:
+  history_retention_days: 90
+  inactive_user_days: 365 # 0 = never purge

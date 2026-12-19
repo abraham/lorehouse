@@ -12,15 +12,17 @@ import (
 	"github.com/abraham/lorehouse/internal/config"
 	"github.com/abraham/lorehouse/internal/realip"
 	"github.com/abraham/lorehouse/internal/store"
+	"github.com/abraham/lorehouse/internal/updater"
 )
 
 // account serves the signed-in endpoints that exist so far: the profile
 // (with the CSRF token the SPA sends on writes), session revocation, and the
 // admin whoami debug view.
 type account struct {
-	store *store.Store
-	cfg   config.Config
-	log   *slog.Logger
+	store   *store.Store
+	cfg     config.Config
+	log     *slog.Logger
+	updater Updater
 }
 
 func unix(t time.Time) int64 { return t.Unix() }
@@ -100,4 +102,39 @@ func (a *account) whoami(w http.ResponseWriter, r *http.Request) {
 		"forwarded_headers":  forwarded,
 		"trusted_proxies":    proxies,
 	})
+}
+
+// runUpdate is POST /api/admin/update: start an update run now.
+func (a *account) runUpdate(w http.ResponseWriter, r *http.Request) {
+	id := auth.FromContext(r.Context())
+	if a.updater == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "updater_unavailable"})
+		return
+	}
+	if err := a.updater.Trigger("manual"); err != nil {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "busy"})
+		return
+	}
+	if err := a.store.Audit(r.Context(), id.User.ID, "update.run", realip.FromContext(r.Context()).String(), map[string]any{}, time.Now()); err != nil {
+		a.log.Error("audit", "err", err)
+	}
+	writeJSON(w, http.StatusAccepted, map[string]bool{"started": true})
+}
+
+// status is GET /api/admin/status: the updater's live state, recent runs and free space.
+func (a *account) status(w http.ResponseWriter, r *http.Request) {
+	runs, err := a.store.Runs(r.Context(), 10)
+	if err != nil {
+		a.log.Error("listing runs", "err", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal"})
+		return
+	}
+	out := map[string]any{"runs": runs}
+	if a.updater != nil {
+		out["updater"] = a.updater.Status()
+	}
+	if free, err := updater.FreeBytes(a.cfg.DataDir); err == nil {
+		out["disk_free_bytes"] = free
+	}
+	writeJSON(w, http.StatusOK, out)
 }

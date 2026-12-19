@@ -22,7 +22,9 @@ You need a reverse proxy that serves HTTPS. An OIDC provider is optional: it add
 1. Copy [compose.yaml](compose.yaml) and [.env.example](.env.example) (renamed to `.env`) into a directory.
 2. In `.env`, set `PUBLIC_URL`, `TRUSTED_PROXIES`, `PROXY_NETWORK`, `OIDC_ISSUER_URL` and `OIDC_CLIENT_ID`.
 3. Put your OIDC client secret in a file named `oidc_client_secret`.
-4. Start it:
+4. Optionally pick packs before the first start: copy [config.example.yaml](config.example.yaml) to `config.yaml` and
+   uncomment its line in `compose.yaml`.
+5. Start it:
 
 ```sh
 docker compose up -d
@@ -42,7 +44,7 @@ peak at roughly 400 GB, so plan for 1 TB on an SSD.
 - [Reverse proxy examples](docs/proxy-examples.md): Traefik, Caddy, nginx, NPM, Tailscale, Cloudflare Tunnel
 - OIDC setup: [Authelia](docs/oidc-authelia.md), [Authentik](docs/oidc-authentik.md)
 - [API](docs/api.md) and [MCP](docs/mcp.md)
-- [Operations](docs/operations.md): backups, upgrades, metrics
+- [Operations](docs/operations.md): updates, storage, backups, metrics
 
 ## License
 
