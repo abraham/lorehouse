@@ -14,14 +14,32 @@ docker compose -f compose.dev.yaml up --build
 
 This builds the image from this checkout and starts:
 
-- **Traefik** at <https://lorehouse.localhost:8443>, with its self-signed certificate (accept it in the browser),
-  forwarding `X-Forwarded-For` the way a homelab proxy does. HTTP on <http://localhost:8000> redirects to HTTPS.
+- **Traefik** at <https://lorehouse.localhost:8443>, forwarding `X-Forwarded-For` the way a homelab proxy does.
+  HTTP on <http://localhost:8000> redirects to HTTPS. Containers reach every dev hostname through Traefik too.
 - **Lorehouse** with `TRUSTED_PROXIES` set to Traefik's fixed address. A one-shot `zim` service first downloads
   `wikipedia_en_knots_maxi` (13 MB) into the data volume, and Lorehouse adds it to `library.xml` on startup.
+- **Authelia** at <https://auth.lorehouse.localhost:8443> for sign-in. Sign in as `ada` (in `admins`) or `bob`
+  (no groups); both passwords are `lorehouse`.
 - **Prometheus** at <http://localhost:9091>, scraping `lorehouse:9090` over an internal monitoring network. Lorehouse binds
   its metrics listener to its address on that network only, so nothing on the proxy network can read `/metrics`.
 
-`docker compose -f compose.dev.yaml down -v` removes everything, including the data volume.
+TLS uses a dev CA that the one-shot `certs` service generates into `dev-certs/` (git-ignored) on first start. Lorehouse
+trusts it through `SSL_CERT_DIR`. To stop browser warnings, trust `dev-certs/ca.public.crt` in your browser or OS, or
+accept the warning once per hostname. `curl --cacert dev-certs/ca.public.crt` works too.
+
+To sign in with **Authentik** instead (Postgres, server and worker, so heavier; the first start takes a minute or two):
+
+```sh
+DEV_OIDC_ISSUER_URL=https://authentik.lorehouse.localhost:8443/application/o/lorehouse/ \
+  docker compose -f compose.dev.yaml --profile authentik up --build
+```
+
+The blueprint in `dev/authentik/` creates the provider, the `admins` group, and the same `ada` and `bob` users.
+Authentik's admin UI is at <https://authentik.lorehouse.localhost:8443> (user `akadmin`, password `lorehouse`).
+File changes under a macOS bind mount don't always reach Authentik's watcher. After editing the blueprint, run
+`docker compose -f compose.dev.yaml --profile authentik exec authentik-worker ak apply_blueprint custom/lorehouse.yaml`.
+
+`docker compose -f compose.dev.yaml down -v` removes everything, including the data volumes.
 
 ## Work on the web UI
 
@@ -78,7 +96,7 @@ alias resolution, cache headers), metrics, the Docker health status and `/licens
 
 ## How the pieces fit
 
-- `cmd/lorehouse`: `serve`, `healthcheck` and `version` subcommands.
+- `cmd/lorehouse`: `serve`, `migrate`, `healthcheck` and `version` subcommands.
 - `internal/config`: environment configuration and validation.
 - `internal/server`: router and middleware (recover → real IP → log → security headers → rate limits and write
   deadlines), the SPA handler, and `/healthz` and `/readyz`.
@@ -88,6 +106,10 @@ alias resolution, cache headers), metrics, the Docker health status and `/licens
   - `Proxy` forwards only allowlisted `/kiwix/` routes, strips credentials and sandboxes every response.
   - `Catalog` resolves undated book names (such as `wikipedia_en_all_maxi`) to the newest dated version. kiwix-serve's
     own `-z` aliases pick an arbitrary version, so they aren't used.
+- `internal/auth`: OIDC sign-in (code flow with PKCE), per-attempt signed login cookies, server-side sessions, the
+  12-hour admin step-up, CSRF checks, page and API guards, RP-initiated and back-channel logout. `internal/auth/authtest`
+  is a fake OIDC provider for tests.
+- `internal/store`: SQLite (pure Go) with embedded migrations: users, sessions, secrets, audit log.
 - `internal/realip`, `internal/ratelimit`, `internal/metrics`: trusted-proxy client IPs, per-IP token buckets, and
   Prometheus collectors on a separate listener.
 - `internal/ui`: the embedded SPA (or a placeholder without `-tags embedui`).

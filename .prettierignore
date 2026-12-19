@@ -3,3 +3,5 @@ web/package-lock.json
 .github/workflows/actions.lock
 licenses/
 spike/results/
+# Go template, not plain YAML
+dev/authelia/configuration.yml

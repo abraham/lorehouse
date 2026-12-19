@@ -1,0 +1,12 @@
+# Dev users for Authelia. Both passwords are "lorehouse".
+users:
+  ada:
+    displayname: Ada Admin
+    email: ada@example.com
+    password: $argon2id$v=19$m=65536,t=3,p=4$8lLb73wggvCOnmOl1v8TtA$cU47ppQ+WY4hEK5Hhgys7+v3K4g30f8rv8fGGmotulE
+    groups: [admins]
+  bob:
+    displayname: Bob Reader
+    email: bob@example.com
+    password: $argon2id$v=19$m=65536,t=3,p=4$8lLb73wggvCOnmOl1v8TtA$cU47ppQ+WY4hEK5Hhgys7+v3K4g30f8rv8fGGmotulE
+    groups: []

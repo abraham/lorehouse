@@ -1,0 +1,62 @@
+# Authelia for local development only. Every secret here is a fixed, public
+# dev value: never reuse this file for a real deployment. It's a Go template
+# (Authelia's template filter loads the signing key), so Prettier skips it.
+theme: auto
+
+server:
+  address: tcp://0.0.0.0:9091
+
+log:
+  level: info
+
+identity_validation:
+  reset_password:
+    jwt_secret: dev-only-reset-password-jwt-secret-0123456789abcdef
+
+authentication_backend:
+  file:
+    path: /config/users_database.yml
+
+access_control:
+  default_policy: one_factor
+
+session:
+  secret: dev-only-session-secret-0123456789abcdef0123456789
+  cookies:
+    - domain: lorehouse.localhost
+      authelia_url: https://auth.lorehouse.localhost:8443
+      default_redirection_url: https://lorehouse.localhost:8443
+
+storage:
+  encryption_key: dev-only-storage-encryption-key-0123456789abcdef
+  local:
+    path: /data/db.sqlite3
+
+notifier:
+  filesystem:
+    filename: /data/notification.txt
+
+identity_providers:
+  oidc:
+    hmac_secret: dev-only-oidc-hmac-secret-0123456789abcdef0123456789
+    jwks:
+      - key_id: dev
+        algorithm: RS256
+        use: sig
+        key: {{ secret "/certs/oidc.key" | mindent 10 "|" | msquote }}
+    clients:
+      - client_id: lorehouse
+        client_name: Lorehouse (dev)
+        # pbkdf2-sha512 digest of "lorehouse-dev-client-secret"
+        client_secret: $pbkdf2-sha512$310000$XarYdjjkf6qMGv8InwLjNQ$tCFL5EIHc71R0f4ARC6QKH3F60PzBHG1VCatvtAEHYxK6C5dVJSiJKaDutLnY6QHMBG7opdDTg0KjxSUQZWz.w
+        public: false
+        authorization_policy: one_factor
+        consent_mode: implicit
+        require_pkce: true
+        pkce_challenge_method: S256
+        redirect_uris:
+          - https://lorehouse.localhost:8443/auth/callback
+        scopes: [openid, profile, email, groups]
+        response_types: [code]
+        grant_types: [authorization_code]
+        token_endpoint_auth_method: client_secret_basic

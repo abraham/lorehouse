@@ -11,6 +11,7 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/abraham/lorehouse/internal/auth"
 	"github.com/abraham/lorehouse/internal/config"
 	"github.com/abraham/lorehouse/internal/metrics"
 )
@@ -47,9 +48,15 @@ func newFixture(t *testing.T, env map[string]string) *fixture {
 		f.kiwixHits++
 		_, _ = io.WriteString(w, "kiwix")
 	})
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	a, err := auth.New(t.Context(), auth.Config{PublicURL: cfg.PublicURL, Log: log}) // sign-in disabled
+	if err != nil {
+		t.Fatal(err)
+	}
 	f.h = New(Options{
 		Config:  cfg,
-		Log:     slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Auth:    a,
+		Log:     log,
 		Metrics: metrics.New(),
 		Kiwix:   kiwix,
 		Ready:   func() bool { return f.ready },
@@ -86,10 +93,13 @@ func TestRoutes(t *testing.T) {
 		{"HEAD", "/", 200, "", false},
 		{"GET", "/search?q=knots", 200, "<title>Lorehouse", false},
 		{"GET", "/wiki/wikipedia_en_all_maxi/Bowline", 200, "<title>Lorehouse", false},
-		{"GET", "/me", 200, "<title>Lorehouse", false},
-		{"GET", "/me/bookmarks", 200, "<title>Lorehouse", false},
-		{"GET", "/settings", 200, "<title>Lorehouse", false},
-		{"GET", "/settings/packs", 200, "<title>Lorehouse", false},
+		{"GET", "/me", 503, "isn&#39;t configured", false}, // sign-in disabled in this fixture
+		{"GET", "/me/bookmarks", 503, "", false},
+		{"GET", "/settings", 503, "", false},
+		{"GET", "/settings/packs", 503, "", false},
+		{"GET", "/api/me", 503, `"sign_in_not_configured"`, false},
+		{"GET", "/auth/login", 503, "", false},
+		{"GET", "/auth/logout", 405, "", false},
 		{"GET", "/settingsx", 404, "", false},
 		{"GET", "/random", 404, "", false},
 		{"GET", "/index.html", 404, "", false},
@@ -208,6 +218,21 @@ func TestRateLimitPerClientIP(t *testing.T) {
 	}
 	if rec := f.do("GET", "/kiwix/search", "X-Forwarded-For", "10.9.9.9"); rec.Code != 429 {
 		t.Errorf("spoofed X-Forwarded-For from an untrusted peer = %d, want 429", rec.Code)
+	}
+}
+
+func TestBackchannelLogoutIsNotRateLimited(t *testing.T) {
+	f := newFixture(t, nil) // AUTH_RATE default: 30/min, burst 5
+	for i := range 20 {
+		if rec := f.do("POST", "/auth/backchannel-logout"); rec.Code == http.StatusTooManyRequests {
+			t.Fatalf("back-channel call %d was rate limited", i)
+		}
+	}
+	for range 5 {
+		f.do("GET", "/auth/login")
+	}
+	if rec := f.do("GET", "/auth/login"); rec.Code != http.StatusTooManyRequests {
+		t.Errorf("sign-in still needs its limit, got %d", rec.Code)
 	}
 }
 

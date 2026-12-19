@@ -17,7 +17,7 @@ as one small container behind your reverse proxy.
 
 ## Quick start
 
-You need a reverse proxy that serves HTTPS, and an OIDC provider.
+You need a reverse proxy that serves HTTPS. An OIDC provider is optional: it adds accounts and Settings.
 
 1. Copy [compose.yaml](compose.yaml) and [.env.example](.env.example) (renamed to `.env`) into a directory.
 2. In `.env`, set `PUBLIC_URL`, `TRUSTED_PROXIES`, `PROXY_NETWORK`, `OIDC_ISSUER_URL` and `OIDC_CLIENT_ID`.
@@ -29,6 +29,9 @@ docker compose up -d
 ```
 
 Open your `PUBLIC_URL`, sign in as an admin, and choose packs under **Settings**.
+
+**Without sign-in:** skip step 3, delete the `OIDC_*` lines from `.env`, and remove the `secrets:` entries from
+`compose.yaml`. Everyone can still read and search, but there are no accounts, so there's no Settings page either.
 
 **Storage:** English Wikipedia with images is about 120 GB per version. Two versions plus one download in progress
 peak at roughly 400 GB, so plan for 1 TB on an SSD.

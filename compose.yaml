@@ -8,6 +8,8 @@ services:
     image: ghcr.io/abraham/lorehouse:${LOREHOUSE_TAG:-latest}
     restart: unless-stopped
     env_file: .env
+    secrets:
+      - oidc_client_secret
     volumes:
       # A named volume works as is. For a bind mount (ZFS dataset, NAS path),
       # first run `sudo chown -R 65532:65532 /srv/lorehouse` on the host, or set
@@ -32,6 +34,13 @@ services:
 
 volumes:
   lorehouse-data:
+
+secrets:
+  # The OIDC client secret, in a file next to this one. It must be readable by
+  # uid 65532 (or the uid set with `user:`). To run without sign-in, delete
+  # this block, the `secrets:` list under the service, and the OIDC_* lines in .env.
+  oidc_client_secret:
+    file: ./oidc_client_secret
 
 networks:
   proxy:

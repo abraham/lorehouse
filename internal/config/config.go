@@ -6,8 +6,10 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net"
 	"net/netip"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -29,7 +31,21 @@ type Config struct {
 
 	SearchRate  int // per IP per minute: full-text search and random
 	SuggestRate int // per IP per minute: typeahead
+	AuthRate    int // per IP per minute: /auth/* (sign-in, callback, logout)
+
+	// OIDC sign-in. Optional as a set: without OIDC_ISSUER_URL, reading and
+	// search work and sign-in answers 503.
+	OIDCIssuer       string
+	OIDCClientID     string
+	OIDCClientSecret string
+	OIDCGroupsClaim  string
+	AdminGroup       string
 }
+
+// OIDCEnabled reports whether sign-in is configured.
+func (c Config) OIDCEnabled() bool { return c.OIDCIssuer != "" }
+
+func (c Config) DatabasePath() string { return filepath.Join(c.DataDir, "lorehouse.db") }
 
 func (c Config) ZimDir() string      { return filepath.Join(c.DataDir, "zim") }
 func (c Config) IndexDir() string    { return filepath.Join(c.DataDir, "index") }
@@ -68,6 +84,32 @@ func Load(getenv func(string) string) (Config, error) {
 		SearchLimit:  num("SEARCH_LIMIT", 4, 1, 100),
 		SearchRate:   num("SEARCH_RATE", 30, 1, 100000),
 		SuggestRate:  num("SUGGEST_RATE", 300, 1, 100000),
+		AuthRate:     num("AUTH_RATE", 30, 1, 100000),
+
+		// Kept exactly as given: discovery requires the issuer to match byte for
+		// byte, and some providers (Authentik) use a trailing slash.
+		OIDCIssuer:      get("OIDC_ISSUER_URL", ""),
+		OIDCClientID:    get("OIDC_CLIENT_ID", ""),
+		OIDCGroupsClaim: get("OIDC_GROUPS_CLAIM", "groups"),
+		AdminGroup:      get("ADMIN_GROUP", "admins"),
+	}
+	secret, err := secretValue(getenv, "OIDC_CLIENT_SECRET")
+	if err != nil {
+		errs = append(errs, err)
+	}
+	c.OIDCClientSecret = secret
+	if c.OIDCIssuer != "" {
+		if u, err := url.Parse(c.OIDCIssuer); err != nil || u.Host == "" || (u.Scheme != "https" && !isLoopback(u)) {
+			errs = append(errs, fmt.Errorf("OIDC_ISSUER_URL: must be an https URL, got %q", c.OIDCIssuer))
+		}
+		if c.OIDCClientID == "" {
+			errs = append(errs, errors.New("OIDC_CLIENT_ID: required when OIDC_ISSUER_URL is set"))
+		}
+		if c.OIDCClientSecret == "" {
+			errs = append(errs, errors.New("OIDC_CLIENT_SECRET_FILE (or OIDC_CLIENT_SECRET): required when OIDC_ISSUER_URL is set"))
+		}
+	} else if c.OIDCClientID != "" || c.OIDCClientSecret != "" {
+		errs = append(errs, errors.New("OIDC_ISSUER_URL: required when OIDC_CLIENT_ID or a client secret is set"))
 	}
 	if c.MetricsAddr == "off" {
 		c.MetricsAddr = ""
@@ -112,14 +154,43 @@ func parsePublicURL(raw string) (*url.URL, error) {
 	switch u.Scheme {
 	case "https":
 	case "http":
-		if h := u.Hostname(); h != "localhost" && h != "127.0.0.1" && h != "::1" {
+		if !isLoopback(u) {
 			return nil, fmt.Errorf("must be https (http is only allowed for localhost), got %q", raw)
 		}
 	default:
 		return nil, fmt.Errorf("must be https, got %q", raw)
 	}
 	u.Path = ""
+	// Browsers send Origin with a lowercase host and without a default port;
+	// normalize to the same form so the CSRF Origin check matches exactly.
+	host, port := strings.ToLower(u.Hostname()), u.Port()
+	if (u.Scheme == "https" && port == "443") || (u.Scheme == "http" && port == "80") {
+		port = ""
+	}
+	u.Host = host
+	if port != "" {
+		u.Host = net.JoinHostPort(host, port)
+	} else if strings.Contains(host, ":") {
+		u.Host = "[" + host + "]"
+	}
 	return u, nil
+}
+
+func isLoopback(u *url.URL) bool {
+	h := u.Hostname()
+	return h == "localhost" || h == "127.0.0.1" || h == "::1"
+}
+
+// secretValue reads NAME_FILE (a Docker secret) or, failing that, NAME.
+func secretValue(getenv func(string) string, name string) (string, error) {
+	if f := strings.TrimSpace(getenv(name + "_FILE")); f != "" {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			return "", fmt.Errorf("%s_FILE: %w", name, err)
+		}
+		return strings.TrimSpace(string(b)), nil
+	}
+	return strings.TrimSpace(getenv(name)), nil
 }
 
 func parsePrefixes(raw string) ([]netip.Prefix, error) {

@@ -1,30 +1,72 @@
-# Development stack: Lorehouse built from this checkout behind Traefik (TLS
-# with Traefik's self-signed certificate), Prometheus, and a tiny ZIM.
+# Development stack: Lorehouse built from this checkout behind Traefik, with
+# Authelia for sign-in, Prometheus, and a tiny ZIM. Authentik is optional.
 #
 #   docker compose -f compose.dev.yaml up --build
-#   open https://lorehouse.localhost:8443   (accept the self-signed certificate)
-#   open http://localhost:9091               (Prometheus)
+#   open https://lorehouse.localhost:8443        (Lorehouse; sign in as ada or bob, password "lorehouse")
+#   open https://auth.lorehouse.localhost:8443   (Authelia)
+#   open http://localhost:9091                   (Prometheus)
+#
+# To sign in with Authentik instead (heavier: Postgres, server and worker):
+#
+#   DEV_OIDC_ISSUER_URL=https://authentik.lorehouse.localhost:8443/application/o/lorehouse/ \
+#     docker compose -f compose.dev.yaml --profile authentik up --build
+#
+# TLS comes from a dev CA that the `certs` service generates on first start.
+# Browsers will warn about it; trust dev-certs/ca.public.crt (see docs/development.md)
+# or accept the warning. Every secret in this file and in dev/ is a public dev value.
 name: lorehouse-dev
 
+# Containers that call other dev hostnames over HTTPS trust the dev CA.
+x-dev-ca: &dev-ca
+  SSL_CERT_DIR: /etc/ssl/certs:/certs
+
 services:
+  # One-shot: a dev CA, a TLS certificate for every dev hostname, and Authelia's OIDC signing key.
+  certs:
+    image: authelia/authelia:4.39.28@sha256:bd97cff4fcbf715b5ff1f9ae286afbe6033afce385302520b0368122d43a6f54
+    entrypoint: ['/bin/sh', '-c']
+    command:
+      - |
+        set -e
+        cd /certs
+        [ -f ca.public.crt ] || authelia crypto certificate rsa generate --ca --common-name 'Lorehouse dev CA' \
+          --duration 10y --directory /certs --file.private-key ca.private.pem --file.certificate ca.public.crt
+        [ -f tls.crt ] || authelia crypto certificate rsa generate --common-name lorehouse.localhost \
+          --sans lorehouse.localhost,auth.lorehouse.localhost,authentik.lorehouse.localhost \
+          --path.ca /certs --directory /certs --file.private-key tls.key --file.certificate tls.crt
+        [ -f oidc.key ] || authelia crypto pair rsa generate --directory /certs --file.private-key oidc.key --file.public-key oidc.pub
+        chmod 0644 /certs/*
+    volumes:
+      - ./dev-certs:/certs
+    network_mode: none
+
   traefik:
     image: traefik:v3.8.3@sha256:06107e29a84b949f5c194b49407c5d09370ebc7e43d4fb1ae2b4652231cf7fb7
+    depends_on:
+      certs:
+        condition: service_completed_successfully
     command:
       - --providers.docker=true
       - --providers.docker.exposedbydefault=false
       - --providers.docker.network=lorehouse-dev_proxy
-      - --entrypoints.websecure.address=:443
+      - --providers.file.filename=/etc/traefik/dynamic.yml
+      # The same port inside and outside, so issuer URLs work from containers and the browser.
+      - --entrypoints.websecure.address=:8443
       - --entrypoints.web.address=:80
       - --entrypoints.web.http.redirections.entrypoint.to=:8443
       - --entrypoints.web.http.redirections.entrypoint.scheme=https
     ports:
       - 127.0.0.1:8000:80
-      - 127.0.0.1:8443:443
+      - 127.0.0.1:8443:8443
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./dev/traefik/dynamic.yml:/etc/traefik/dynamic.yml:ro
+      - ./dev-certs:/certs:ro
     networks:
       proxy:
         ipv4_address: 172.30.0.2
+        # Containers reach every dev hostname through Traefik, like the browser does.
+        aliases: [lorehouse.localhost, auth.lorehouse.localhost, authentik.lorehouse.localhost]
 
   # One-shot: downloads a tiny ZIM into the data volume on first start.
   zim:
@@ -48,14 +90,21 @@ services:
     depends_on:
       zim:
         condition: service_completed_successfully
+      certs:
+        condition: service_completed_successfully
     environment:
+      <<: *dev-ca
       PUBLIC_URL: https://lorehouse.localhost:8443
       TRUSTED_PROXIES: 172.30.0.2/32
       # Bind metrics to the monitoring network only, so the proxy network can't reach them.
       METRICS_ADDR: 172.31.0.10:9090
       LOG_LEVEL: debug
+      OIDC_ISSUER_URL: ${DEV_OIDC_ISSUER_URL:-https://auth.lorehouse.localhost:8443}
+      OIDC_CLIENT_ID: lorehouse
+      OIDC_CLIENT_SECRET: lorehouse-dev-client-secret
     volumes:
       - lorehouse-data:/data
+      - ./dev-certs:/certs:ro
     networks:
       proxy: {}
       monitoring:
@@ -66,6 +115,85 @@ services:
       traefik.http.routers.lorehouse.entrypoints: websecure
       traefik.http.routers.lorehouse.tls: 'true'
       traefik.http.services.lorehouse.loadbalancer.server.port: '8080'
+
+  authelia:
+    image: authelia/authelia:4.39.28@sha256:bd97cff4fcbf715b5ff1f9ae286afbe6033afce385302520b0368122d43a6f54
+    depends_on:
+      certs:
+        condition: service_completed_successfully
+    environment:
+      X_AUTHELIA_CONFIG_FILTERS: template
+    volumes:
+      - ./dev/authelia:/config:ro
+      - ./dev-certs:/certs:ro
+      - authelia-data:/data
+    networks:
+      - proxy
+    labels:
+      traefik.enable: 'true'
+      traefik.http.routers.authelia.rule: Host(`auth.lorehouse.localhost`)
+      traefik.http.routers.authelia.entrypoints: websecure
+      traefik.http.routers.authelia.tls: 'true'
+      traefik.http.services.authelia.loadbalancer.server.port: '9091'
+
+  authentik-db:
+    profiles: [authentik]
+    image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+    environment:
+      POSTGRES_DB: authentik
+      POSTGRES_USER: authentik
+      POSTGRES_PASSWORD: dev-only-authentik-db-password
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -d authentik -U authentik']
+      interval: 5s
+      retries: 20
+    volumes:
+      - authentik-db:/var/lib/postgresql/data
+    networks:
+      - authentik
+
+  authentik:
+    profiles: [authentik]
+    image: ghcr.io/goauthentik/server:2026.11.1@sha256:14657b22a2a406c7f33bf4884c6bef5ae69ac328fd9e8df183adccd9b28f1c9d
+    command: server
+    depends_on:
+      authentik-db:
+        condition: service_healthy
+    environment: &authentik-env
+      AUTHENTIK_SECRET_KEY: dev-only-authentik-secret-key-0123456789abcdef0123456789
+      AUTHENTIK_POSTGRESQL__HOST: authentik-db
+      AUTHENTIK_POSTGRESQL__NAME: authentik
+      AUTHENTIK_POSTGRESQL__USER: authentik
+      AUTHENTIK_POSTGRESQL__PASSWORD: dev-only-authentik-db-password
+      AUTHENTIK_BOOTSTRAP_PASSWORD: lorehouse
+      AUTHENTIK_BOOTSTRAP_EMAIL: akadmin@example.com
+      AUTHENTIK_ERROR_REPORTING__ENABLED: 'false'
+      AUTHENTIK_WEB__BASE_URL: https://authentik.lorehouse.localhost:8443
+    volumes:
+      - ./dev/authentik:/blueprints/custom:ro
+    networks:
+      - proxy
+      - authentik
+    labels:
+      traefik.enable: 'true'
+      traefik.http.routers.authentik.rule: Host(`authentik.lorehouse.localhost`)
+      traefik.http.routers.authentik.entrypoints: websecure
+      traefik.http.routers.authentik.tls: 'true'
+      traefik.http.services.authentik.loadbalancer.server.port: '9000'
+
+  authentik-worker:
+    profiles: [authentik]
+    image: ghcr.io/goauthentik/server:2026.11.1@sha256:14657b22a2a406c7f33bf4884c6bef5ae69ac328fd9e8df183adccd9b28f1c9d
+    command: worker
+    depends_on:
+      authentik-db:
+        condition: service_healthy
+    environment: *authentik-env
+    volumes:
+      - ./dev/authentik:/blueprints/custom:ro
+    networks:
+      - proxy
+      - authentik
 
   prometheus:
     image: prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
@@ -79,16 +207,24 @@ services:
 
 volumes:
   lorehouse-data:
+  authelia-data:
+  authentik-db:
 
 networks:
+  # Fixed addresses (Traefik, Lorehouse's metrics) sit in the lower half; other
+  # containers get dynamic ones from the upper half, so they can't collide.
   proxy:
     ipam:
       config:
         - subnet: 172.30.0.0/24
+          ip_range: 172.30.0.128/25
   # Metrics stay off the proxy network.
   monitoring:
     internal: true
     ipam:
       config:
         - subnet: 172.31.0.0/24
+          ip_range: 172.31.0.128/25
+  authentik:
+    internal: true
   default:

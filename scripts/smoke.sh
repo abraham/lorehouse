@@ -92,6 +92,9 @@ expect 200 '/kiwix/suggest?content=wikipedia_en_knots_maxi&term=bowl' '' 'Bowlin
 expect 302 '/kiwix/random?content=wikipedia_en_knots_maxi'
 expect 404 /kiwix/
 expect 404 /kiwix/viewer
+# Sign-in isn't configured in this run: the public site works, accounts answer 503.
+expect 503 /api/me '' 'sign_in_not_configured'
+expect 405 /auth/logout
 if curl -s -D - -o /dev/null "$base/kiwix/content/$zim/Bowline" | grep -qi 'allow-same-origin'; then
   fail "proxied content allows same-origin"
 fi

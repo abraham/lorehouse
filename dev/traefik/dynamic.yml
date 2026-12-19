@@ -1,0 +1,8 @@
+# Traefik serves every dev hostname with a certificate from the dev CA that the
+# `certs` service generates (see compose.dev.yaml).
+tls:
+  stores:
+    default:
+      defaultCertificate:
+        certFile: /certs/tls.crt
+        keyFile: /certs/tls.key

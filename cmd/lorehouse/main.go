@@ -17,10 +17,12 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/abraham/lorehouse/internal/auth"
 	"github.com/abraham/lorehouse/internal/config"
 	"github.com/abraham/lorehouse/internal/kiwix"
 	"github.com/abraham/lorehouse/internal/metrics"
 	"github.com/abraham/lorehouse/internal/server"
+	"github.com/abraham/lorehouse/internal/store"
 	"github.com/abraham/lorehouse/internal/ui"
 )
 
@@ -31,6 +33,7 @@ const usage = `usage: lorehouse <command>
 
 commands:
   serve        run the server (configured by environment variables)
+  migrate      apply database migrations and exit (DATA_DIR, default /data)
   healthcheck  exit 0 if the local server answers /healthz (for container HEALTHCHECK)
   version      print the version
 `
@@ -44,6 +47,8 @@ func main() {
 	switch os.Args[1] {
 	case "serve":
 		err = serve()
+	case "migrate":
+		err = migrate()
 	case "healthcheck":
 		err = healthcheck()
 	case "version":
@@ -81,6 +86,30 @@ func serve() error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+
+	db, err := store.Open(ctx, cfg.DatabasePath())
+	if err != nil {
+		return fmt.Errorf("open %s: %w", cfg.DatabasePath(), err)
+	}
+	defer func() { _ = db.Close() }()
+	authn, err := auth.New(ctx, auth.Config{
+		PublicURL:    cfg.PublicURL,
+		Issuer:       cfg.OIDCIssuer,
+		ClientID:     cfg.OIDCClientID,
+		ClientSecret: cfg.OIDCClientSecret,
+		GroupsClaim:  cfg.OIDCGroupsClaim,
+		AdminGroup:   cfg.AdminGroup,
+		Store:        db,
+		Log:          log.With("component", "auth"),
+	})
+	if err != nil {
+		return fmt.Errorf("auth: %w", err)
+	}
+	if authn.Enabled() {
+		go authn.Run(ctx)
+	} else {
+		log.Info("sign-in disabled: OIDC_ISSUER_URL is not set")
+	}
 
 	mgr := &kiwix.Manager{Bin: cfg.KiwixManage, Library: cfg.LibraryPath()}
 	added, removed, err := mgr.Reconcile(ctx, cfg.ZimDir())
@@ -123,6 +152,8 @@ func serve() error {
 		Kiwix:   kiwix.NewProxy(sup.Addr(), sup.Ready, catalog.Load, log.With("component", "proxy")),
 		Ready:   sup.Ready,
 		UI:      ui.FS(),
+		Auth:    authn,
+		Store:   db,
 	})
 	srv := &http.Server{
 		Addr:              cfg.ListenAddr,
@@ -186,6 +217,25 @@ func checkDataDirs(cfg config.Config) error {
 				dir, uid, gid, err, uid, gid, filepath.Clean(cfg.DataDir))
 		}
 	}
+	return nil
+}
+
+func migrate() error {
+	dir := os.Getenv("DATA_DIR")
+	if dir == "" {
+		dir = "/data"
+	}
+	path := filepath.Join(dir, "lorehouse.db")
+	db, err := store.Open(context.Background(), path)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = db.Close() }()
+	v, err := db.Version(context.Background())
+	if err != nil {
+		return err
+	}
+	fmt.Printf("%s is at schema version %d\n", path, v)
 	return nil
 }
 

@@ -1,0 +1,127 @@
+// SPDX-License-Identifier: MIT
+
+package store
+
+import (
+	"bytes"
+	"errors"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func open(t *testing.T) *Store {
+	t.Helper()
+	s, err := Open(t.Context(), filepath.Join(t.TempDir(), "lorehouse.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	return s
+}
+
+func TestMigrateIsIdempotent(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "lorehouse.db")
+	for range 2 {
+		s, err := Open(t.Context(), path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if v, err := s.Version(t.Context()); err != nil || v < 1 {
+			t.Fatalf("version = %d, %v", v, err)
+		}
+		_ = s.Close()
+	}
+}
+
+func TestSecretIsStable(t *testing.T) {
+	s := open(t)
+	a, err := s.Secret(t.Context(), "k", 32)
+	if err != nil || len(a) != 32 {
+		t.Fatal(a, err)
+	}
+	b, _ := s.Secret(t.Context(), "k", 32)
+	if !bytes.Equal(a, b) {
+		t.Error("secret changed between calls")
+	}
+}
+
+func TestUserIdentityIsIssSub(t *testing.T) {
+	s := open(t)
+	ctx, now := t.Context(), time.Unix(1_800_000_000, 0)
+	a, err := s.UpsertUser(ctx, "https://idp", "sub-1", "old@example.com", "Ann", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := s.UpsertUser(ctx, "https://idp", "sub-1", "new@example.com", "Ann B", now.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.ID != b.ID || b.Email != "new@example.com" || !b.LastLoginAt.Equal(now.Add(time.Hour)) || !b.CreatedAt.Equal(now) {
+		t.Errorf("email change created a new identity or lost data: %+v %+v", a, b)
+	}
+	c, _ := s.UpsertUser(ctx, "https://other-idp", "sub-1", "new@example.com", "", now)
+	if c.ID == a.ID {
+		t.Error("same sub at another issuer must be a different user")
+	}
+}
+
+func TestSessions(t *testing.T) {
+	s := open(t)
+	ctx, now := t.Context(), time.Unix(1_800_000_000, 0)
+	u, _ := s.UpsertUser(ctx, "iss", "a", "", "", now)
+	v, _ := s.UpsertUser(ctx, "iss", "b", "", "", now)
+	mk := func(id string, user int64, sid string, seen time.Time, expires time.Time) {
+		t.Helper()
+		if err := s.CreateSession(ctx, Session{ID: id, UserID: user, CreatedAt: now, LastSeenAt: seen, ExpiresAt: expires,
+			AuthenticatedAt: now, AuthTimeKnown: true, Groups: []string{"admins"}, CSRFToken: "c", SID: sid}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mk("s1", u.ID, "sid-1", now, now.Add(time.Hour))
+	mk("s2", u.ID, "sid-2", now, now.Add(time.Hour))
+	mk("s3", v.ID, "", now, now.Add(time.Hour))
+
+	got, err := s.Session(ctx, "s1")
+	if err != nil || got.UserID != u.ID || len(got.Groups) != 1 || !got.AuthTimeKnown || got.SID != "sid-1" {
+		t.Fatalf("Session = %+v, %v", got, err)
+	}
+	if _, err := s.Session(ctx, "nope"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("missing session err = %v", err)
+	}
+	if n, _ := s.DeleteUserSessions(ctx, u.ID, "s1"); n != 1 {
+		t.Errorf("revoke others removed %d", n)
+	}
+	if n, _ := s.DeleteSessionsBySID(ctx, "other-iss", "sid-1"); n != 0 {
+		t.Error("sid match must be scoped to the issuer")
+	}
+	if n, _ := s.DeleteSessionsBySID(ctx, "iss", "sid-1"); n != 1 {
+		t.Errorf("by sid removed %d", n)
+	}
+	if n, _ := s.DeleteSessionsBySubject(ctx, "iss", "b"); n != 1 {
+		t.Errorf("by subject removed %d", n)
+	}
+
+	mk("idle", u.ID, "", now.Add(-8*24*time.Hour), now.Add(time.Hour))
+	mk("old", u.ID, "", now, now.Add(-time.Second))
+	mk("live", u.ID, "", now, now.Add(time.Hour))
+	if n, _ := s.DeleteExpiredSessions(ctx, now, 7*24*time.Hour); n != 2 {
+		t.Errorf("expired removed %d, want 2", n)
+	}
+	if n, _ := s.CountSessions(ctx); n != 1 {
+		t.Errorf("remaining = %d", n)
+	}
+}
+
+func TestAudit(t *testing.T) {
+	s := open(t)
+	ctx, now := t.Context(), time.Unix(1_800_000_000, 0)
+	u, _ := s.UpsertUser(ctx, "iss", "a", "", "", now)
+	if err := s.Audit(ctx, u.ID, "sessions.revoke_all", "192.0.2.1", map[string]int{"revoked": 3}, now); err != nil {
+		t.Fatal(err)
+	}
+	log, err := s.AuditLog(ctx, 10)
+	if err != nil || len(log) != 1 || log[0].Action != "sessions.revoke_all" || log[0].Detail != `{"revoked":3}` || log[0].UserID != u.ID {
+		t.Fatalf("audit = %+v, %v", log, err)
+	}
+}

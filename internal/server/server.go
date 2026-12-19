@@ -8,12 +8,15 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 
+	"github.com/abraham/lorehouse/internal/auth"
 	"github.com/abraham/lorehouse/internal/config"
 	"github.com/abraham/lorehouse/internal/metrics"
 	"github.com/abraham/lorehouse/internal/ratelimit"
 	"github.com/abraham/lorehouse/internal/realip"
+	"github.com/abraham/lorehouse/internal/store"
 )
 
 type Options struct {
@@ -23,6 +26,8 @@ type Options struct {
 	Kiwix   http.Handler // allowlisted kiwix-serve proxy for /kiwix/
 	Ready   func() bool  // kiwix-serve is up
 	UI      fs.FS        // SPA build: index.html, assets/, root files
+	Auth    *auth.Auth   // sign-in, sessions and guards; may have sign-in disabled
+	Store   *store.Store // nil only when sign-in is disabled
 }
 
 // Route groups label metrics, logs, rate limits and write deadlines.
@@ -33,6 +38,10 @@ const (
 	groupKiwixRaw     = "kiwix_raw"
 	groupKiwix        = "kiwix"
 	groupAssets       = "assets"
+	groupAuth         = "auth"
+	groupBackchannel  = "auth_backchannel"
+	groupAPIMe        = "api_me"
+	groupAPIAdmin     = "api_admin"
 	groupAPI          = "api"
 	groupApp          = "app"
 )
@@ -51,6 +60,16 @@ func group(p string) string {
 		return groupKiwix
 	case strings.HasPrefix(p, "/assets/"):
 		return groupAssets
+	case p == "/auth/backchannel-logout":
+		// Not rate limited: every call comes from the provider's IP, a burst of
+		// sign-outs must not be dropped, and the logout token is signed.
+		return groupBackchannel
+	case p == "/auth" || strings.HasPrefix(p, "/auth/"):
+		return groupAuth
+	case p == "/api/me" || strings.HasPrefix(p, "/api/me/"):
+		return groupAPIMe
+	case p == "/api/admin" || strings.HasPrefix(p, "/api/admin/"):
+		return groupAPIAdmin
 	case p == "/api" || strings.HasPrefix(p, "/api/"):
 		return groupAPI
 	}
@@ -60,6 +79,29 @@ func group(p string) string {
 // burst lets a client spend a sixth of its per-minute allowance at once
 // (at least 5), so paging through results or typing doesn't trip the limit.
 func burst(perMinute int) int { return max(5, perMinute/6) }
+
+// methods dispatches by HTTP method and answers 405 with Allow otherwise.
+// It's needed because the catch-all "/" route would otherwise take requests
+// for a known path with the wrong method. HEAD is served by GET.
+type methods map[string]http.HandlerFunc
+
+func (m methods) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	method := r.Method
+	if method == http.MethodHead {
+		method = http.MethodGet
+	}
+	if h, ok := m[method]; ok {
+		h(w, r)
+		return
+	}
+	allow := make([]string, 0, len(m))
+	for k := range m {
+		allow = append(allow, k)
+	}
+	slices.Sort(allow)
+	w.Header().Set("Allow", strings.Join(allow, ", "))
+	writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+}
 
 // New returns the full handler: recover → realIP → log → security headers → limits → routes.
 func New(o Options) http.Handler {
@@ -76,15 +118,38 @@ func New(o Options) http.Handler {
 	})
 	mux.Handle("/kiwix/", o.Kiwix)
 	mux.Handle("/kiwix", http.NotFoundHandler())
-	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
+	notFound := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
 	})
-	mux.Handle("/", newSPA(o.UI))
+	mux.Handle("/api/", notFound)
+
+	a, acc := o.Auth, &account{store: o.Store, cfg: o.Config, log: o.Log}
+	mux.Handle("/auth/login", methods{http.MethodGet: a.Login})
+	mux.Handle("/auth/callback", methods{http.MethodGet: a.Callback})
+	mux.Handle("/auth/logout", methods{http.MethodPost: a.Logout})
+	mux.Handle("/auth/backchannel-logout", methods{http.MethodPost: a.Backchannel})
+
+	mux.Handle("/api/me", a.RequireUser(methods{http.MethodGet: acc.me}, true))
+	mux.Handle("/api/me/sessions/revoke-others", a.RequireUser(methods{http.MethodPost: acc.revokeOthers}, true))
+	mux.Handle("/api/me/", a.RequireUser(notFound, true))
+	mux.Handle("/api/admin/whoami", a.RequireAdmin(methods{http.MethodGet: acc.whoami}, true))
+	mux.Handle("/api/admin/sessions/revoke-all", a.RequireAdmin(methods{http.MethodPost: acc.revokeAll}, true))
+	mux.Handle("/api/admin/", a.RequireAdmin(notFound, true))
+
+	app := newSPA(o.UI)
+	for _, p := range []string{"/me", "/me/"} {
+		mux.Handle(p, a.RequireUser(app, false))
+	}
+	for _, p := range []string{"/settings", "/settings/"} {
+		mux.Handle(p, a.RequireAdmin(app, false))
+	}
+	mux.Handle("/", app)
 
 	cfg := o.Config
 	limits := map[string]*ratelimit.Limiter{
 		groupKiwixSearch:  ratelimit.New(cfg.SearchRate, burst(cfg.SearchRate), 100_000),
 		groupKiwixSuggest: ratelimit.New(cfg.SuggestRate, burst(cfg.SuggestRate), 100_000),
+		groupAuth:         ratelimit.New(cfg.AuthRate, burst(cfg.AuthRate), 100_000),
 	}
 	var h http.Handler = mux
 	h = limitMiddleware(h, limits, o.Metrics)
@@ -97,7 +162,9 @@ func New(o Options) http.Handler {
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
+	if w.Header().Get("Cache-Control") == "" {
+		w.Header().Set("Cache-Control", "no-store")
+	}
 	w.WriteHeader(code)
 	_ = json.NewEncoder(w).Encode(v)
 }
