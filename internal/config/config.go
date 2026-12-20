@@ -9,18 +9,30 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
-	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
+
+	"github.com/abraham/lorehouse/internal/env"
 )
 
+// Basic is what every subcommand needs: where the data lives and where the
+// server listens.
+type Basic struct {
+	DataDir    string
+	ListenAddr string
+}
+
+func (b Basic) DatabasePath() string { return filepath.Join(b.DataDir, "lorehouse.db") }
+func (b Basic) ZimDir() string       { return filepath.Join(b.DataDir, "zim") }
+func (b Basic) IndexDir() string     { return filepath.Join(b.DataDir, "index") }
+func (b Basic) IncomingDir() string  { return filepath.Join(b.DataDir, "incoming") }
+func (b Basic) LibraryPath() string  { return filepath.Join(b.DataDir, "library.xml") }
+
 type Config struct {
+	Basic
 	PublicURL      *url.URL
-	ListenAddr     string
 	MetricsAddr    string // empty disables the metrics listener
 	TrustedProxies []netip.Prefix
-	DataDir        string
 	ConfigFile     string // seeds runtime settings on first boot
 	LogLevel       string
 
@@ -49,111 +61,86 @@ type Config struct {
 // OIDCEnabled reports whether sign-in is configured.
 func (c Config) OIDCEnabled() bool { return c.OIDCIssuer != "" }
 
-func (c Config) DatabasePath() string { return filepath.Join(c.DataDir, "lorehouse.db") }
+func readBasic(r *env.Reader) Basic {
+	return Basic{DataDir: r.AbsPath("DATA_DIR", "/data"), ListenAddr: r.Addr("LISTEN_ADDR", ":8080")}
+}
 
-func (c Config) ZimDir() string      { return filepath.Join(c.DataDir, "zim") }
-func (c Config) IndexDir() string    { return filepath.Join(c.DataDir, "index") }
-func (c Config) IncomingDir() string { return filepath.Join(c.DataDir, "incoming") }
-func (c Config) LibraryPath() string { return filepath.Join(c.DataDir, "library.xml") }
+// LoadBasic reads only DATA_DIR and LISTEN_ADDR, for the subcommands that work
+// next to a server (migrate, backup, healthcheck): they don't need, or check,
+// the rest of its configuration.
+func LoadBasic(getenv func(string) string) (Basic, error) {
+	r := env.New(getenv)
+	b := readBasic(r)
+	return b, r.Err()
+}
 
-// Load reads the configuration through getenv (os.Getenv in production) and
-// reports every invalid or missing value at once.
+// Load reads the server's configuration through getenv (os.Getenv in
+// production). PUBLIC_URL and TRUSTED_PROXIES are required, and the OIDC
+// variables go together; everything else has a default. Every invalid or
+// missing value is reported at once.
 func Load(getenv func(string) string) (Config, error) {
-	var errs []error
-	get := func(name, def string) string {
-		if v := strings.TrimSpace(getenv(name)); v != "" {
-			return v
-		}
-		return def
-	}
-	num := func(name string, def, lo, hi int) int {
-		raw := get(name, strconv.Itoa(def))
-		n, err := strconv.Atoi(raw)
-		if err != nil || n < lo || n > hi {
-			errs = append(errs, fmt.Errorf("%s: must be an integer from %d to %d, got %q", name, lo, hi, raw))
-			return def
-		}
-		return n
-	}
-
+	r := env.New(getenv)
 	c := Config{
-		ListenAddr:     get("LISTEN_ADDR", ":8080"),
-		MetricsAddr:    get("METRICS_ADDR", ":9090"),
-		DataDir:        get("DATA_DIR", "/data"),
-		ConfigFile:     get("CONFIG_FILE", ""),
-		LogLevel:       strings.ToLower(get("LOG_LEVEL", "info")),
-		KiwixServe:     get("KIWIX_SERVE", "kiwix-serve"),
-		KiwixManage:    get("KIWIX_MANAGE", "kiwix-manage"),
-		KiwixPort:      num("KIWIX_PORT", 8081, 1, 65535),
-		KiwixThreads:   num("KIWIX_THREADS", 8, 1, 256),
-		SearchLimit:    num("SEARCH_LIMIT", 4, 1, 100),
-		MCPMaxInflight: num("MCP_MAX_INFLIGHT", 32, 1, 10_000),
-		SearchRate:     num("SEARCH_RATE", 30, 1, 100000),
-		SuggestRate:    num("SUGGEST_RATE", 300, 1, 100000),
-		ArticleRate:    num("ARTICLE_RATE", 120, 1, 100000),
-		AuthRate:       num("AUTH_RATE", 30, 1, 100000),
+		Basic: readBasic(r),
+		PublicURL: env.Required(r, "PUBLIC_URL", "the external URL served by the homelab proxy, like https://lorehouse.example.com",
+			parsePublicURL),
+		TrustedProxies: env.Required(r, "TRUSTED_PROXIES", "CIDRs of the homelab reverse proxy, e.g. 172.18.0.0/16",
+			parsePrefixes),
+		MetricsAddr: env.Value(r, "METRICS_ADDR", ":9090", func(v string) (string, error) {
+			if v == "off" {
+				return "", nil
+			}
+			return env.ParseAddr(v)
+		}),
+		ConfigFile:     r.AbsPath("CONFIG_FILE", ""),
+		LogLevel:       r.OneOf("LOG_LEVEL", "info", "debug", "info", "warn", "error"),
+		KiwixServe:     r.String("KIWIX_SERVE", "kiwix-serve"),
+		KiwixManage:    r.String("KIWIX_MANAGE", "kiwix-manage"),
+		KiwixPort:      r.Int("KIWIX_PORT", 8081, 1, 65535),
+		KiwixThreads:   r.Int("KIWIX_THREADS", 8, 1, 256),
+		SearchLimit:    r.Int("SEARCH_LIMIT", 4, 1, 100),
+		MCPMaxInflight: r.Int("MCP_MAX_INFLIGHT", 32, 1, 10_000),
+		SearchRate:     r.Int("SEARCH_RATE", 30, 1, 100000),
+		SuggestRate:    r.Int("SUGGEST_RATE", 300, 1, 100000),
+		ArticleRate:    r.Int("ARTICLE_RATE", 120, 1, 100000),
+		AuthRate:       r.Int("AUTH_RATE", 30, 1, 100000),
 
 		// Kept exactly as given: discovery requires the issuer to match byte for
 		// byte, and some providers (Authentik) use a trailing slash.
-		OIDCIssuer:      get("OIDC_ISSUER_URL", ""),
-		OIDCClientID:    get("OIDC_CLIENT_ID", ""),
-		OIDCGroupsClaim: get("OIDC_GROUPS_CLAIM", "groups"),
-		AdminGroup:      get("ADMIN_GROUP", "admins"),
+		OIDCIssuer:       r.String("OIDC_ISSUER_URL", ""),
+		OIDCClientID:     r.String("OIDC_CLIENT_ID", ""),
+		OIDCClientSecret: r.Secret("OIDC_CLIENT_SECRET"),
+		OIDCGroupsClaim:  r.String("OIDC_GROUPS_CLAIM", "groups"),
+		AdminGroup:       r.String("ADMIN_GROUP", "admins"),
 	}
-	secret, err := secretValue(getenv, "OIDC_CLIENT_SECRET")
-	if err != nil {
-		errs = append(errs, err)
-	}
-	c.OIDCClientSecret = secret
-	if c.OIDCIssuer != "" {
-		if u, err := url.Parse(c.OIDCIssuer); err != nil || u.Host == "" || (u.Scheme != "https" && !isLoopback(u)) {
-			errs = append(errs, fmt.Errorf("OIDC_ISSUER_URL: must be an https URL, got %q", c.OIDCIssuer))
-		}
-		if c.OIDCClientID == "" {
-			errs = append(errs, errors.New("OIDC_CLIENT_ID: required when OIDC_ISSUER_URL is set"))
-		}
-		if c.OIDCClientSecret == "" {
-			errs = append(errs, errors.New("OIDC_CLIENT_SECRET_FILE (or OIDC_CLIENT_SECRET): required when OIDC_ISSUER_URL is set"))
-		}
-	} else if c.OIDCClientID != "" || c.OIDCClientSecret != "" {
-		errs = append(errs, errors.New("OIDC_ISSUER_URL: required when OIDC_CLIENT_ID or a client secret is set"))
-	}
-	if c.MetricsAddr == "off" {
-		c.MetricsAddr = ""
-	}
-	switch c.LogLevel {
-	case "debug", "info", "warn", "error":
-	default:
-		errs = append(errs, fmt.Errorf("LOG_LEVEL: must be debug, info, warn or error, got %q", c.LogLevel))
-	}
-
-	if u, err := parsePublicURL(getenv("PUBLIC_URL")); err != nil {
-		errs = append(errs, fmt.Errorf("PUBLIC_URL: %w", err))
-	} else {
-		c.PublicURL = u
-	}
-
-	if p, err := parsePrefixes(getenv("TRUSTED_PROXIES")); err != nil {
-		errs = append(errs, fmt.Errorf("TRUSTED_PROXIES: %w", err))
-	} else {
-		c.TrustedProxies = p
-	}
-
 	if c.ConfigFile == "" {
 		c.ConfigFile = filepath.Join(c.DataDir, "config.yaml")
 	}
-	if !filepath.IsAbs(c.DataDir) {
-		errs = append(errs, fmt.Errorf("DATA_DIR: must be an absolute path, got %q", c.DataDir))
+	checkOIDC(r, c)
+	return c, r.Err()
+}
+
+// checkOIDC requires the OIDC variables as a set, and an https issuer.
+func checkOIDC(r *env.Reader, c Config) {
+	if c.OIDCIssuer == "" {
+		if c.OIDCClientID != "" || c.OIDCClientSecret != "" {
+			r.Fail("OIDC_ISSUER_URL", errors.New("required when OIDC_CLIENT_ID or a client secret is set"))
+		}
+		return
 	}
-	return c, errors.Join(errs...)
+	if u, err := url.Parse(c.OIDCIssuer); err != nil || u.Host == "" || (u.Scheme != "https" && !isLoopback(u)) {
+		r.Fail("OIDC_ISSUER_URL", fmt.Errorf("must be an https URL, got %q", c.OIDCIssuer))
+	}
+	if c.OIDCClientID == "" {
+		r.Fail("OIDC_CLIENT_ID", errors.New("required when OIDC_ISSUER_URL is set"))
+	}
+	if c.OIDCClientSecret == "" {
+		r.Fail("OIDC_CLIENT_SECRET_FILE (or OIDC_CLIENT_SECRET)", errors.New("required when OIDC_ISSUER_URL is set"))
+	}
 }
 
 // parsePublicURL requires https, except for http on loopback hosts during local development.
 func parsePublicURL(raw string) (*url.URL, error) {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return nil, errors.New("required (the external URL served by the homelab proxy)")
-	}
 	u, err := url.Parse(raw)
 	if err != nil {
 		return nil, err
@@ -191,18 +178,6 @@ func isLoopback(u *url.URL) bool {
 	return h == "localhost" || h == "127.0.0.1" || h == "::1"
 }
 
-// secretValue reads NAME_FILE (a Docker secret) or, failing that, NAME.
-func secretValue(getenv func(string) string, name string) (string, error) {
-	if f := strings.TrimSpace(getenv(name + "_FILE")); f != "" {
-		b, err := os.ReadFile(f)
-		if err != nil {
-			return "", fmt.Errorf("%s_FILE: %w", name, err)
-		}
-		return strings.TrimSpace(string(b)), nil
-	}
-	return strings.TrimSpace(getenv(name)), nil
-}
-
 func parsePrefixes(raw string) ([]netip.Prefix, error) {
 	var out []netip.Prefix
 	for f := range strings.FieldsFuncSeq(raw, func(r rune) bool { return r == ',' || r == ' ' }) {
@@ -217,7 +192,7 @@ func parsePrefixes(raw string) ([]netip.Prefix, error) {
 		out = append(out, p.Masked())
 	}
 	if len(out) == 0 {
-		return nil, errors.New("required (CIDRs of the homelab reverse proxy, e.g. 172.18.0.0/16)")
+		return nil, errors.New("must list at least one CIDR or IP")
 	}
 	return out, nil
 }

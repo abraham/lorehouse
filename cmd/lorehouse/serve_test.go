@@ -66,9 +66,9 @@ func TestAppWiring(t *testing.T) {
 
 func TestBackup(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("DATA_DIR", dir)
+	b := config.Basic{DataDir: dir}
 	at := time.Date(2026, 12, 20, 1, 2, 3, 0, time.UTC)
-	if err := backup(nil, at); err == nil || !strings.Contains(err.Error(), "no database") {
+	if err := backup(b, nil, at); err == nil || !strings.Contains(err.Error(), "no database") {
 		t.Errorf("backup without a database: %v", err)
 	}
 	db, err := store.Open(t.Context(), filepath.Join(dir, "lorehouse.db"))
@@ -77,18 +77,18 @@ func TestBackup(t *testing.T) {
 	}
 	_ = db.Close()
 
-	if err := backup(nil, at); err != nil {
+	if err := backup(b, nil, at); err != nil {
 		t.Fatal(err)
 	}
 	want := filepath.Join(dir, "backups", "lorehouse-20261220-010203.db")
 	if fi, err := os.Stat(want); err != nil || fi.Size() == 0 {
 		t.Fatalf("backup file %s: %v", want, err)
 	}
-	if err := backup(nil, at); err == nil || !strings.Contains(err.Error(), "already exists") {
+	if err := backup(b, nil, at); err == nil || !strings.Contains(err.Error(), "already exists") {
 		t.Errorf("a second backup at the same time: %v, want already exists", err)
 	}
 	other := filepath.Join(t.TempDir(), "copy.db")
-	if err := backup([]string{other}, at); err != nil {
+	if err := backup(b, []string{other}, at); err != nil {
 		t.Errorf("backup to a named file: %v", err)
 	}
 }

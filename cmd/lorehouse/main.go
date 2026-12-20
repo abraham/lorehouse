@@ -42,13 +42,13 @@ func main() {
 	var err error
 	switch os.Args[1] {
 	case "backup":
-		err = backup(os.Args[2:], time.Now())
+		err = withBasic(func(b config.Basic) error { return backup(b, os.Args[2:], time.Now()) })
 	case "serve":
 		err = serve()
 	case "migrate":
-		err = migrate()
+		err = withBasic(migrate)
 	case "healthcheck":
-		err = healthcheck()
+		err = withBasic(healthcheck)
 	case "version":
 		fmt.Println(version)
 	default:
@@ -96,15 +96,17 @@ func checkDataDirs(cfg config.Config) error {
 	return nil
 }
 
-func dataDir() string {
-	if dir := os.Getenv("DATA_DIR"); dir != "" {
-		return dir
+// withBasic runs a maintenance subcommand with DATA_DIR and LISTEN_ADDR.
+func withBasic(run func(config.Basic) error) error {
+	b, err := config.LoadBasic(os.Getenv)
+	if err != nil {
+		return fmt.Errorf("invalid configuration:\n%w", err)
 	}
-	return "/data"
+	return run(b)
 }
 
-func migrate() error {
-	path := filepath.Join(dataDir(), "lorehouse.db")
+func migrate(b config.Basic) error {
+	path := b.DatabasePath()
 	db, err := store.Open(context.Background(), path)
 	if err != nil {
 		return err
@@ -120,8 +122,8 @@ func migrate() error {
 
 // backup copies the database to args[0], or to a new timestamped file under
 // DATA_DIR/backups. It never overwrites a file.
-func backup(args []string, now time.Time) error {
-	src := filepath.Join(dataDir(), "lorehouse.db")
+func backup(b config.Basic, args []string, now time.Time) error {
+	src := b.DatabasePath()
 	if _, err := os.Stat(src); err != nil {
 		return fmt.Errorf("no database to back up: %w", err)
 	}
@@ -129,7 +131,7 @@ func backup(args []string, now time.Time) error {
 	if len(args) > 0 {
 		dst = args[0]
 	} else {
-		dir := filepath.Join(dataDir(), "backups")
+		dir := filepath.Join(b.DataDir, "backups")
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return err
 		}
@@ -150,12 +152,8 @@ func backup(args []string, now time.Time) error {
 	return nil
 }
 
-func healthcheck() error {
-	addr := os.Getenv("LISTEN_ADDR")
-	if addr == "" {
-		addr = ":8080"
-	}
-	host, port, err := net.SplitHostPort(addr)
+func healthcheck(b config.Basic) error {
+	host, port, err := net.SplitHostPort(b.ListenAddr)
 	if err != nil {
 		return err
 	}

@@ -109,6 +109,8 @@ On macOS with Colima, only the home directory is shared with the VM, so run both
   `.github/workflows/actions.lock`; the `lint` job runs `gh actions-lock --verify`.
 - **One required check.** The `ci-required` job in `ci.yml` needs every other CI job, and the repository ruleset
   requires only `ci-required`. Add each new CI job to its `needs` list in the same change.
+- **Read environment variables only in `internal/config`**, through `internal/env`. Required variables have no
+  default and fail startup when unset; the rest have defaults. Add a new one there with its type and range.
 - **Depend on the database through small interfaces.** Each package that uses `internal/store` declares the methods it
   calls as its own `Store` interface (`settings` calls it `Storage`), and `*store.Store` satisfies all of them. Tests
   still use a real SQLite file; handlers behind the auth guards are tested directly with `auth.WithIdentity`.
@@ -158,7 +160,10 @@ security), and a ruleset on `main` that requires `ci-required`.
 - `cmd/lorehouse`: `serve`, `migrate`, `backup`, `healthcheck` and `version` subcommands. `serve.go` wires the
   server: `newApp` builds every part without starting anything, `start` runs the background work, and `serveUntil`
   serves HTTP and shuts down in order (listeners, updater, background services, kiwix-serve, then the database).
-- `internal/config`: environment configuration and validation.
+- `internal/config`: the environment variables. `Load` reads the server's; `LoadBasic` reads only `DATA_DIR` and
+  `LISTEN_ADDR`, for `migrate`, `backup` and `healthcheck`. Both go through `internal/env`, a typed reader (strings,
+  bounded integers, choices, absolute paths, listen addresses, `_FILE` secrets) that collects every missing or
+  invalid value, so startup lists them all at once.
 - `internal/server`: router and middleware (recover → real IP → log → security headers → body limit), the SPA
   handler, and `/healthz` and `/readyz`. Every route is registered with a group, which sets its per-IP rate limit
   and write deadline and labels its logs and metrics (the article route picks between two by its `Purpose` header). It mounts each API behind
