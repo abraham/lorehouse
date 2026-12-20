@@ -328,3 +328,31 @@ test('language names, themes and failed requests show', async ({ page }) => {
   await page.getByLabel('Page width').selectOption('wide');
   await expect(page.getByRole('alert')).toContainText('syncing failed');
 });
+
+// The clean view lays out MediaWiki's figures, galleries and formulas itself:
+// the sanitizer keeps their classes but not MediaWiki's stylesheets.
+test('the clean view keeps the wiki layout', async ({ page }) => {
+  const style = (selector: string, property: string) =>
+    page
+      .locator(`.article-body ${selector}`)
+      .first()
+      .evaluate((e, p) => getComputedStyle(e).getPropertyValue(p), property);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.emulateMedia({ colorScheme: 'dark' });
+
+  await page.goto(`/wiki/${book}/Knot`);
+  await expect.poll(() => style('figure.mw-halign-right', 'float')).toBe('right');
+  expect(await style('figure.mw-halign-right > figcaption', 'display')).toBe('table-caption');
+
+  await page.goto(`/wiki/${book}/Handcuff_knot`);
+  await expect.poll(() => style('ul.gallery', 'display')).toBe('flex');
+
+  await page.goto(`/wiki/${book}/Virtual_knot`);
+  await expect.poll(() => style('.mwe-math-mathml-a11y', 'width')).toBe('1px');
+  expect(await style('.mwe-math-fallback-image-inline', 'filter')).toBe('invert(1) hue-rotate(180deg)');
+
+  // Too narrow to float: figures go between paragraphs.
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.goto(`/wiki/${book}/Knot`);
+  await expect.poll(() => style('figure.mw-halign-right', 'float')).toBe('none');
+});

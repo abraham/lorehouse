@@ -30,6 +30,13 @@
 
 :root[data-theme='dark'] {
   color-scheme: dark;
+  --invert: 1; /* for images MediaWiki marks to invert in dark themes */
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --invert: 1;
+  }
 }
 
 * {
@@ -135,6 +142,7 @@ kbd {
 
 /* Article content from /api/v1/article: sanitized HTML rendered with {@html}. */
 .article-body {
+  display: flow-root; /* contains floated figures and boxes */
   font-family: var(--serif);
   line-height: 1.65;
   overflow-wrap: break-word;
@@ -150,6 +158,7 @@ kbd {
 }
 
 .article-body h2 {
+  display: flow-root; /* its rule stops at a floated figure instead of running under it */
   font-size: 1.45em;
   padding-bottom: 0.2rem;
   border-bottom: 1px solid var(--border);
@@ -225,11 +234,279 @@ kbd {
   border-radius: 0.4rem;
 }
 
+/*
+ * MediaWiki layout (Wikipedia and other wiki ZIMs), after MediaWiki's own
+ * styles. The sanitizer keeps classes but drops style attributes, so sizes
+ * templates set inline come from here.
+ */
+
+/* Thumbnails: a figure holding a file image. Its caption wraps at the image's
+ * width (a table caption), and the frame is split between the two so they
+ * read as one box. Thumbnails float right unless the page places them. */
+.article-body figure:has(> * > .mw-file-element) {
+  display: table;
+  margin: 0.4rem 0 1rem;
+  border-collapse: collapse;
+}
+
+.article-body figure:has(> * > .mw-file-element) .mw-file-element {
+  display: block;
+}
+
+.article-body figure:has(> * > .mw-file-element):has(> figcaption:not(:empty)) {
+  padding: 0.3rem 0.3rem 0;
+  border: 1px solid var(--border);
+  border-bottom: 0;
+  border-radius: 0.4rem 0.4rem 0 0;
+  background: var(--card);
+}
+
+.article-body figure:has(> * > .mw-file-element) > figcaption {
+  display: table-caption;
+  caption-side: bottom;
+  padding: 0.3rem 0.5rem 0.4rem;
+  line-height: 1.45;
+}
+
+.article-body figure:has(> * > .mw-file-element) > figcaption:not(:empty) {
+  border: 1px solid var(--border);
+  border-top: 0;
+  border-radius: 0 0 0.4rem 0.4rem;
+  background: var(--card);
+}
+
+.article-body figure:has(> * > .mw-file-element) > figcaption:empty {
+  display: none;
+}
+
+/* :where() keeps this as specific as the narrow-screen rule below, which must win. */
+.article-body figure:has(> * > .mw-file-element):where(:not(.mw-halign-left, .mw-halign-center, .mw-halign-none)),
+.article-body .floatright,
+.article-body .tright {
+  float: right;
+  clear: right;
+  margin: 0.3rem 0 1rem 1.4rem;
+}
+
+.article-body figure.mw-halign-left,
+.article-body .floatleft,
+.article-body .tleft {
+  float: left;
+  clear: left;
+  margin: 0.3rem 1.4rem 1rem 0;
+}
+
+.article-body figure.mw-halign-center,
+.article-body .center > .thumb {
+  margin-inline: auto;
+}
+
+/* Transparent diagrams need a light backdrop in a dark theme. */
+.article-body img.mw-file-element {
+  background-color: light-dark(transparent, #fff);
+}
+
+.article-body :is(.skin-invert, .mw-invert, .skin-invert-image img) {
+  background-color: transparent;
+  filter: invert(var(--invert, 0)) hue-rotate(calc(var(--invert, 0) * 180deg));
+}
+
+/* Several images in one frame ({{multiple image}}). */
+.article-body .thumb.tmulti {
+  width: fit-content;
+  max-width: 100%;
+}
+
+.article-body .thumbinner {
+  padding: 0.3rem;
+  border: 1px solid var(--border);
+  border-radius: 0.4rem;
+  background: var(--card);
+  font-size: 0.85em;
+  line-height: 1.45;
+}
+
+.article-body .trow {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.3rem;
+}
+
+.article-body .tsingle {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.article-body .theader {
+  width: 100%;
+  text-align: center;
+  font-weight: 600;
+}
+
+.article-body .thumbcaption {
+  padding: 0.2rem 0.3rem;
+  color: var(--muted);
+}
+
+/* Galleries: a grid of framed images, each above its caption. */
+.article-body ul.gallery {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin: 1rem 0;
+  padding: 0;
+  list-style: none;
+}
+
+.article-body .gallerybox {
+  display: flex;
+  flex-direction: column;
+  width: 11rem;
+  border: 1px solid var(--border);
+  border-radius: 0.4rem;
+  background: var(--card);
+  overflow: hidden;
+}
+
+.article-body .gallerybox .thumb {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 9rem;
+  padding: 0.4rem;
+}
+
+.article-body .gallerybox .thumb img {
+  max-height: 100%;
+  width: auto;
+}
+
+.article-body .mw-gallery-packed .gallerybox {
+  width: auto;
+}
+
+.article-body .mw-gallery-packed .gallerybox .thumb {
+  height: auto;
+}
+
+.article-body .gallerytext {
+  padding: 0.3rem 0.5rem 0.4rem;
+  font-size: 0.85em;
+  line-height: 1.45;
+}
+
+/* Boxes beside the text: quotes and "unsolved problem". */
+.article-body .quotebox,
+.article-body .unsolved {
+  float: right;
+  clear: right;
+  width: 18rem;
+  max-width: 45%;
+  margin: 0.3rem 0 1rem 1.4rem;
+  padding: 0.6rem 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: 0.4rem;
+  background: var(--card);
+  font-size: 0.9em;
+}
+
+.article-body .quotebox blockquote {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.article-body .unsolved-label {
+  font-weight: 600;
+}
+
+.article-body .templatequote {
+  margin-bottom: 0.3rem;
+}
+
+.article-body .templatequotecite {
+  margin: 0 0 1rem 1rem;
+  color: var(--muted);
+  font-size: 0.9em;
+}
+
+.article-body .templatequotecite p {
+  margin: 0;
+}
+
+.article-body .hatnote {
+  margin-bottom: 0.6rem;
+  padding-left: 1.5rem;
+  color: var(--muted);
+  font-style: italic;
+}
+
+/* Lists in columns, references among them. */
+.article-body .div-col,
+.article-body .mw-references-columns {
+  columns: 18rem;
+  column-gap: 2rem;
+}
+
+.article-body .div-col li,
+.article-body .mw-references-columns li {
+  break-inside: avoid-column;
+}
+
+.article-body ol.references {
+  font-size: 0.85em;
+}
+
+.article-body .wikitable th {
+  background: var(--card);
+}
+
+/* Formulas: the image shows; the text beside it is TeX for screen readers
+ * (the MathML it came from is removed), hidden as MediaWiki hides it. */
+.article-body .mwe-math-mathml-a11y {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.article-body .mwe-math-fallback-image-inline {
+  display: inline-block;
+  vertical-align: middle;
+}
+
+.article-body .mwe-math-fallback-image-display {
+  display: block;
+  margin: 0.5rem auto;
+}
+
 @media (max-width: 640px) {
   .article-body .infobox {
     float: none;
     width: 100%;
     max-width: none;
     margin: 1rem 0;
+  }
+
+  /* Too narrow for text beside a float: figures and boxes go between paragraphs. */
+  .article-body figure:has(> * > .mw-file-element),
+  .article-body .floatright,
+  .article-body .tright,
+  .article-body .floatleft,
+  .article-body .tleft,
+  .article-body .quotebox,
+  .article-body .unsolved {
+    float: none;
+    max-width: 100%;
+    margin: 1rem auto;
+  }
+
+  .article-body .quotebox,
+  .article-body .unsolved {
+    width: auto;
   }
 }

@@ -2,7 +2,7 @@
 # Runs Lorehouse for development, natively:
 #   - Vite with hot reload on http://localhost:5173 (the URL to open);
 #   - the Go server on 127.0.0.1:8080, rebuilt and restarted when Go files change;
-#   - the fake OIDC provider on 127.0.0.1:18081 (sign in as ada, an admin, or bob);
+#   - the fake OIDC provider on 127.0.0.1:8082 (sign in as ada, an admin, or bob);
 #   - kiwix-serve and kiwix-manage: native ones on PATH, else the pinned
 #     kiwix-tools image through Docker (dev/kiwix/);
 #   - the knots ZIM (13 MB), downloaded on the first run.
@@ -12,7 +12,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
 bin=$root/.cache/bin
-idp_addr=127.0.0.1:18081
+idp_addr=127.0.0.1:8082 # not e2e.sh's 18081, so both can run at once
 
 export DATA_DIR=${DATA_DIR:-$root/.cache/dev}
 export PUBLIC_URL=${PUBLIC_URL:-http://localhost:5173}

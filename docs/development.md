@@ -58,7 +58,7 @@ command starts everything, and Ctrl-C stops it all:
 - **The Go server** on `127.0.0.1:8080` (metrics on `127.0.0.1:9090`), with debug logs. It's rebuilt when a Go
   file, an embedded file or `go.mod` changes (edited, added or deleted) and restarted only if the build succeeds; a
   failed build leaves the last server running.
-- **The fake OIDC provider** (`internal/auth/authtest/fakeoidc`) on `127.0.0.1:18081`.
+- **The fake OIDC provider** (`internal/auth/authtest/fakeoidc`) on `127.0.0.1:8082`.
 - **kiwix-serve and kiwix-manage**: the native ones if both are on `PATH`, else the `ghcr.io/kiwix/kiwix-tools`
   image the `Dockerfile` pins, through the wrappers in `dev/kiwix/` (so Docker is needed then, but no Rosetta on
   Apple Silicon). The wrappers mount `DATA_DIR` at the same path and adapt kiwix-serve to a container: its port is

@@ -12,8 +12,8 @@ set -euo pipefail
 image=${1:?usage: scripts/e2e.sh IMAGE}
 zim=wikipedia_en_knots_maxi_2026-10
 zim_dir=${ZIM_DIR:-$PWD/.cache/zim}
-port=18080
-idp_port=18081
+port=${E2E_PORT:-18080}
+idp_port=${E2E_IDP_PORT:-18081}
 name=lorehouse-e2e-$$
 
 mkdir -p "$zim_dir"
