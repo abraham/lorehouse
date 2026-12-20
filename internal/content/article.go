@@ -14,6 +14,7 @@ import (
 	"github.com/JohannesKaufmann/html-to-markdown/v2/plugin/base"
 	"github.com/JohannesKaufmann/html-to-markdown/v2/plugin/commonmark"
 	"github.com/JohannesKaufmann/html-to-markdown/v2/plugin/table"
+	"github.com/abraham/lorehouse/internal/kiwix"
 	"github.com/microcosm-cc/bluemonday"
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
@@ -216,8 +217,12 @@ func (l links) media(ref string) string {
 	if !ok {
 		return ref
 	}
-	return "/kiwix/raw/" + url.PathEscape(l.dated) + "/content/" + escapePath(p)
+	return kiwix.RawPath(l.dated, p)
 }
+
+// snippetPolicy keeps only kiwix-serve's <b> highlights in search snippets:
+// they're ZIM text, and the UI renders them as HTML on Lorehouse's origin.
+var snippetPolicy = bluemonday.NewPolicy().AllowElements("b")
 
 // WikiURL is the reader URL of an article.
 func WikiURL(book, path string) string {

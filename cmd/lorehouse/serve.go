@@ -171,7 +171,7 @@ func (a *app) buildHTTP(catalog func() *kiwix.Catalog, notifier *notify.Notifier
 	cfg, log := a.cfg, a.log
 	api := content.New(content.Config{
 		PublicURL:   cfg.PublicURL,
-		KiwixAddr:   a.sup.Addr(),
+		Kiwix:       a.sup.Client(),
 		Ready:       a.sup.Ready,
 		Catalog:     catalog,
 		Indexes:     a.titles,

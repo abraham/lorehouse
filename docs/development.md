@@ -169,6 +169,9 @@ security), and a ruleset on `main` that requires `ci-required`.
   - `Supervisor` runs `kiwix-serve` on `127.0.0.1:8081` under `/kiwix`, restarts it with backoff, and reloads it with SIGHUP.
   - `Manager` wraps `kiwix-manage` and reconciles `/data/zim` with `library.xml` at startup.
   - `Proxy` forwards only allowlisted `/kiwix/` routes, strips credentials and sandboxes every response.
+  - `Client` speaks kiwix-serve's HTTP API (raw entries, full-text search, suggestions, random articles, the catalog).
+    Everything else that talks to kiwix-serve goes through it, so its routes and formats are known in this package
+    only.
   - `Catalog` resolves undated book names (such as `wikipedia_en_all_maxi`) to the newest dated version. kiwix-serve's
     own `-z` aliases pick an arbitrary version, so they aren't used.
 - `internal/auth`: OIDC sign-in (code flow with PKCE), per-attempt signed login cookies, server-side sessions, the

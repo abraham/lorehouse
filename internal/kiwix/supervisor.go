@@ -5,15 +5,12 @@ package kiwix
 import (
 	"bytes"
 	"context"
-	"encoding/xml"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net"
-	"net/http"
 	"os"
 	"os/exec"
-	"path"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -45,10 +42,17 @@ type Supervisor struct {
 	MinBackoff   time.Duration
 	MaxBackoff   time.Duration
 
-	mu     sync.Mutex
-	proc   *os.Process
-	ready  atomic.Bool
-	client http.Client
+	mu        sync.Mutex
+	proc      *os.Process
+	ready     atomic.Bool
+	apiOnce   sync.Once
+	apiClient *Client
+}
+
+// Client is a client for this kiwix-serve.
+func (s *Supervisor) Client() *Client {
+	s.apiOnce.Do(func() { s.apiClient = NewClient(s.Addr(), nil) })
+	return s.apiClient
 }
 
 func (s *Supervisor) Addr() string { return net.JoinHostPort("127.0.0.1", strconv.Itoa(s.Port)) }
@@ -184,20 +188,11 @@ func (s *Supervisor) awaitReady(ctx context.Context, p *os.Process) {
 	}
 }
 
-// probe reports whether the catalog root answers 200.
+// probe reports whether kiwix-serve answers yet.
 func (s *Supervisor) probe(ctx context.Context) bool {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+s.Addr()+Root+"/catalog/v2/root.xml", nil)
-	if err != nil {
-		return false
-	}
-	resp, err := s.client.Do(req)
-	if err != nil {
-		return false
-	}
-	_ = resp.Body.Close()
-	return resp.StatusCode == http.StatusOK
+	return s.Client().Up(ctx)
 }
 
 // HasBook reports whether kiwix-serve's catalog lists the book with this URL
@@ -205,37 +200,7 @@ func (s *Supervisor) probe(ctx context.Context) bool {
 func (s *Supervisor) HasBook(ctx context.Context, urlName string) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+s.Addr()+Root+"/catalog/v2/entries?count=-1", nil)
-	if err != nil {
-		return false, err
-	}
-	resp, err := s.client.Do(req)
-	if err != nil {
-		return false, err
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return false, fmt.Errorf("kiwix catalog: %s", resp.Status)
-	}
-	var feed struct {
-		Entries []struct {
-			Links []struct {
-				Type string `xml:"type,attr"`
-				Href string `xml:"href,attr"`
-			} `xml:"link"`
-		} `xml:"entry"`
-	}
-	if err := xml.NewDecoder(resp.Body).Decode(&feed); err != nil {
-		return false, err
-	}
-	for _, e := range feed.Entries {
-		for _, l := range e.Links {
-			if l.Type == "text/html" && path.Base(l.Href) == urlName {
-				return true, nil
-			}
-		}
-	}
-	return false, nil
+	return s.Client().HasBook(ctx, urlName)
 }
 
 // ErrNotRunning is returned by Reload when kiwix-serve isn't running.

@@ -17,7 +17,6 @@ import (
 	"runtime"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/abraham/lorehouse/internal/httpjson"
 	"github.com/abraham/lorehouse/internal/kiwix"
@@ -29,9 +28,17 @@ type Indexes interface {
 	Get(urlName string) *titleindex.Index
 }
 
+// Kiwix is what the content API asks kiwix-serve. *kiwix.Client implements it.
+type Kiwix interface {
+	Raw(ctx context.Context, dated, entry string) ([]byte, string, error)
+	Search(ctx context.Context, q string, books []string, start, count int) (kiwix.SearchResult, error)
+	Suggest(ctx context.Context, dated, term string, count int) ([]kiwix.Suggestion, error)
+	Random(ctx context.Context, dated string) (string, error)
+}
+
 type Config struct {
 	PublicURL   *url.URL
-	KiwixAddr   string // kiwix-serve's loopback host:port
+	Kiwix       Kiwix
 	Ready       func() bool
 	Catalog     func() *kiwix.Catalog
 	Indexes     Indexes
@@ -42,12 +49,11 @@ type Config struct {
 	// into a DOM several times that size, so this bounds memory too.
 	MaxProcessing int
 	Log           *slog.Logger
-	Client        *http.Client // nil: a client that doesn't follow redirects
 }
 
 type Service struct {
 	cfg   Config
-	kiwix *kiwixClient
+	kiwix Kiwix
 	cache *lru
 	work  chan struct{}
 }
@@ -62,17 +68,9 @@ func New(cfg Config) *Service {
 	if cfg.MaxProcessing == 0 {
 		cfg.MaxProcessing = max(2, runtime.GOMAXPROCS(0))
 	}
-	client := cfg.Client
-	if client == nil {
-		client = &http.Client{
-			Timeout:       30 * time.Second,
-			Transport:     &http.Transport{MaxIdleConnsPerHost: 32, IdleConnTimeout: 90 * time.Second},
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		}
-	}
 	return &Service{
 		cfg:   cfg,
-		kiwix: &kiwixClient{base: "http://" + cfg.KiwixAddr + "/kiwix", client: client},
+		kiwix: cfg.Kiwix,
 		cache: newLRU(cfg.CacheBytes),
 		work:  make(chan struct{}, cfg.MaxProcessing),
 	}
@@ -228,7 +226,7 @@ func (s *Service) Suggest(ctx context.Context, q string, books []string, limit i
 			failed = errUnavailable
 			continue
 		}
-		got, err := s.kiwix.suggest(ctx, r.dated, q, limit)
+		got, err := s.kiwix.Suggest(ctx, r.dated, q, limit)
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
@@ -328,8 +326,8 @@ func (s *Service) Search(ctx context.Context, q string, books []string, lang str
 		names[r.dated] = r.name
 		dated = append(dated, r.dated)
 	}
-	res, err := s.kiwix.search(ctx, q, dated, start, count)
-	if ue := (upstreamError{}); errors.As(err, &ue) {
+	res, err := s.kiwix.Search(ctx, q, dated, start, count)
+	if _, ok := errors.AsType[kiwix.UpstreamError](err); ok {
 		return SearchResults{}, httpjson.Errorf(http.StatusBadRequest, "search failed; the book may have no full-text index")
 	}
 	if err != nil {
@@ -341,7 +339,7 @@ func (s *Service) Search(ctx context.Context, q string, books []string, lang str
 		if name == "" {
 			name = it.Dated
 		}
-		out.Results = append(out.Results, SearchHit{Book: name, Title: it.Title, Path: it.Path, Snippet: it.Snippet,
+		out.Results = append(out.Results, SearchHit{Book: name, Title: it.Title, Path: it.Path, Snippet: snippetPolicy.Sanitize(it.Snippet),
 			WordCount: it.WordCount, URL: WikiURL(name, it.Path)})
 	}
 	return out, nil
@@ -385,11 +383,11 @@ func (s *Service) Article(ctx context.Context, book, path string) (ArticleResult
 		c, ok = s.cache.get(key)
 	}
 	if !ok {
-		raw, final, err := s.kiwix.raw(ctx, r.dated, path)
+		raw, final, err := s.kiwix.Raw(ctx, r.dated, path)
 		switch {
-		case errors.Is(err, errNotFound):
+		case errors.Is(err, kiwix.ErrNotFound):
 			return ArticleResult{}, httpjson.Errorf(http.StatusNotFound, "no article %q in %s", path, r.name)
-		case errors.Is(err, errNotHTML):
+		case errors.Is(err, kiwix.ErrNotHTML):
 			return ArticleResult{}, httpjson.Errorf(http.StatusNotFound, "%q in %s is not an article", path, r.name)
 		case err != nil:
 			return ArticleResult{}, err
@@ -503,7 +501,7 @@ func (s *Service) Random(ctx context.Context, book string) (RandomResult, error)
 	if !s.cfg.Ready() {
 		return RandomResult{}, errUnavailable
 	}
-	p, err := s.kiwix.random(ctx, r.dated)
+	p, err := s.kiwix.Random(ctx, r.dated)
 	if err != nil {
 		return RandomResult{}, err
 	}

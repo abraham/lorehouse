@@ -98,7 +98,7 @@ func newEnv(t *testing.T, maxInflight int) *env {
 	u, _ := url.Parse(kiwixSrv.URL)
 	pub, _ := url.Parse(public)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	svc := content.New(content.Config{PublicURL: pub, KiwixAddr: u.Host, Ready: func() bool { return true },
+	svc := content.New(content.Config{PublicURL: pub, Kiwix: kiwix.NewClient(u.Host, nil), Ready: func() bool { return true },
 		Catalog: func() *kiwix.Catalog { return cat }, Indexes: indexes{dated: x}, Log: log})
 	e.h = New(Config{Content: svc, PublicURL: pub, Settings: func() settings.MCP { return *e.settings.Load() },
 		MaxInflight: maxInflight, Version: "test", Log: log})

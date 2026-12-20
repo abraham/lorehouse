@@ -13,6 +13,7 @@ import (
 	"github.com/abraham/lorehouse/internal/auth"
 	"github.com/abraham/lorehouse/internal/config"
 	"github.com/abraham/lorehouse/internal/httpjson"
+	"github.com/abraham/lorehouse/internal/kiwix"
 	"github.com/abraham/lorehouse/internal/metrics"
 	"github.com/abraham/lorehouse/internal/ratelimit"
 	"github.com/abraham/lorehouse/internal/realip"
@@ -130,11 +131,12 @@ func New(o Options) http.Handler {
 
 	// kiwix-serve, through the allowlisting proxy. Search and suggestions
 	// share their buckets with the content API's.
-	rt.handle(groupKiwix, o.Kiwix, "/kiwix/")
-	rt.handle(groupKiwix, http.NotFoundHandler(), "/kiwix")
-	rt.handle(groupSearch, o.Kiwix, "/kiwix/search", "/kiwix/search/", "/kiwix/random", "/kiwix/random/")
-	rt.handle(groupSuggest, o.Kiwix, "/kiwix/suggest", "/kiwix/suggest/")
-	rt.handle(groupKiwixRaw, o.Kiwix, "/kiwix/raw/")
+	k := kiwix.Root
+	rt.handle(groupKiwix, o.Kiwix, k+"/")
+	rt.handle(groupKiwix, http.NotFoundHandler(), k)
+	rt.handle(groupSearch, o.Kiwix, k+"/search", k+"/search/", k+"/random", k+"/random/")
+	rt.handle(groupSuggest, o.Kiwix, k+"/suggest", k+"/suggest/")
+	rt.handle(groupKiwixRaw, o.Kiwix, k+"/raw/")
 
 	notFound := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		httpjson.WriteError(w, http.StatusNotFound, "not found")

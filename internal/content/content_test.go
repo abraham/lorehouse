@@ -115,7 +115,7 @@ func newEnv(t *testing.T) *env {
 	u, _ := url.Parse(kiwixSrv.URL)
 	public, _ := url.Parse("https://lore.example")
 	e.svc = New(Config{
-		PublicURL: public, KiwixAddr: u.Host, Ready: e.ready.Load,
+		PublicURL: public, Kiwix: kiwix.NewClient(u.Host, nil), Ready: e.ready.Load,
 		Catalog: func() *kiwix.Catalog { return cat }, Indexes: e, SearchLimit: 4,
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})
@@ -407,7 +407,7 @@ func TestArticleProcessingIsBounded(t *testing.T) {
 	}})
 	u, _ := url.Parse(kiwixSrv.URL)
 	svc := New(Config{
-		KiwixAddr: u.Host, Ready: func() bool { return true }, MaxProcessing: 2,
+		Kiwix: kiwix.NewClient(u.Host, nil), Ready: func() bool { return true }, MaxProcessing: 2,
 		Catalog: func() *kiwix.Catalog { return cat }, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})
 
