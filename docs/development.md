@@ -203,8 +203,9 @@ security), and a ruleset on `main` that requires `ci-required`.
   creates or deletes index files (the updater calls its `Build` and `Remove`).
 - `internal/content`: the `/api/v1` content API (books, suggest, search, article, random), article cleaning
   (MediaWiki and generic pages; bluemonday, html-to-markdown), its cache, the OpenAPI spec and `/opensearch.xml`.
-- `internal/realip`, `internal/ratelimit`, `internal/metrics`: trusted-proxy client IPs, per-IP token buckets, and
-  Prometheus collectors on a separate listener.
+- `internal/realip`, `internal/ratelimit`, `internal/metrics`: trusted-proxy client IPs, token buckets per key in a
+  bounded LRU (per IP, IPv6 by /64, for routes and MCP; per user for `/api/me`), and Prometheus collectors on a
+  separate listener.
 - `internal/me`: the signed-in user's API under `/api/me` (profile and CSRF token, bookmarks, reading list, history,
   preferences, signing out other devices, delete my data), a per-user rate limit, and the hourly purge of old history and inactive users. Every query is scoped by the
   session's user.

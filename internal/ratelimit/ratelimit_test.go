@@ -9,7 +9,7 @@ import (
 )
 
 func TestPerIPIsolation(t *testing.T) {
-	l := New(60, 2, 100)
+	l := NewIP(60, 2, 100)
 	a, b := netip.MustParseAddr("192.0.2.1"), netip.MustParseAddr("192.0.2.2")
 	for i := range 2 {
 		if ok, _ := l.Allow(a); !ok {
@@ -29,7 +29,7 @@ func TestPerIPIsolation(t *testing.T) {
 }
 
 func TestLRUBound(t *testing.T) {
-	l := New(60, 1, 2)
+	l := NewIP(60, 1, 2)
 	a, b, c := netip.MustParseAddr("192.0.2.1"), netip.MustParseAddr("192.0.2.2"), netip.MustParseAddr("192.0.2.3")
 	l.Allow(a)
 	l.Allow(b)
@@ -46,7 +46,7 @@ func TestLRUBound(t *testing.T) {
 }
 
 func TestIPv6GroupedBy64(t *testing.T) {
-	l := New(60, 1, 100)
+	l := NewIP(60, 1, 100)
 	if ok, _ := l.Allow(netip.MustParseAddr("2001:db8:1:2::1")); !ok {
 		t.Fatal("first request should pass")
 	}
@@ -61,5 +61,26 @@ func TestIPv6GroupedBy64(t *testing.T) {
 	}
 	if ok, _ := l.Allow(netip.MustParseAddr("192.0.2.7")); ok {
 		t.Error("192.0.2.7 and ::ffff:192.0.2.7 must share a bucket")
+	}
+}
+
+// Any comparable key works, such as a user ID.
+func TestKeysOfAnyType(t *testing.T) {
+	l := New[int64](60, 1, 2)
+	if ok, _ := l.Allow(1); !ok {
+		t.Fatal("first request from user 1 should pass")
+	}
+	if ok, _ := l.Allow(1); ok {
+		t.Error("user 1's bucket is empty")
+	}
+	if ok, _ := l.Allow(2); !ok {
+		t.Error("user 2 has its own bucket")
+	}
+	l.Allow(3) // evicts user 1, the least recently seen
+	if l.Len() != 2 {
+		t.Errorf("Len = %d, want 2", l.Len())
+	}
+	if ok, _ := l.Allow(1); !ok {
+		t.Error("evicted user 1 starts with a fresh bucket")
 	}
 }

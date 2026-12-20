@@ -212,3 +212,26 @@ func TestTruncateKeepsWholeRunes(t *testing.T) {
 		}
 	}
 }
+
+// Each user has their own bucket; a limited request says how long to wait.
+func TestRateLimitPerUser(t *testing.T) {
+	h := newHarness(t)
+	h.api = New(Config{Store: h.db, Catalog: h.api.cfg.Catalog, Now: h.api.cfg.Now, Log: h.api.cfg.Log, RatePerMinute: 30}) // burst 10
+	for i := range 10 {
+		if w := h.do("GET", "/api/me", ""); w.Code != http.StatusOK {
+			t.Fatalf("request %d = %d", i, w.Code)
+		}
+	}
+	w := h.do("GET", "/api/me", "")
+	if w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") != "2" {
+		t.Errorf("11th request = %d Retry-After %q, want 429 after 2 s at 30/min", w.Code, w.Header().Get("Retry-After"))
+	}
+	other, err := h.db.UpsertUser(t.Context(), "https://idp", "bob", "", "Bob", h.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.user = other
+	if w := h.do("GET", "/api/me", ""); w.Code != http.StatusOK {
+		t.Errorf("another user = %d, want their own bucket", w.Code)
+	}
+}

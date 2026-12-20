@@ -15,16 +15,14 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
-
-	"golang.org/x/time/rate"
 
 	"github.com/abraham/lorehouse/internal/auth"
 	"github.com/abraham/lorehouse/internal/content"
 	"github.com/abraham/lorehouse/internal/httpjson"
 	"github.com/abraham/lorehouse/internal/kiwix"
+	"github.com/abraham/lorehouse/internal/ratelimit"
 	"github.com/abraham/lorehouse/internal/store"
 	"github.com/abraham/lorehouse/internal/titleindex"
 )
@@ -71,8 +69,7 @@ type API struct {
 	cfg    Config
 	routes http.Handler
 
-	mu       sync.Mutex
-	limiters map[int64]*rate.Limiter
+	limiter *ratelimit.Limiter[int64] // by user ID
 }
 
 func New(cfg Config) *API {
@@ -82,7 +79,9 @@ func New(cfg Config) *API {
 	if cfg.RatePerMinute == 0 {
 		cfg.RatePerMinute = 300
 	}
-	a := &API{cfg: cfg, limiters: map[int64]*rate.Limiter{}}
+	// A burst of a third of the minute's allowance (at least 10) covers a page
+	// that loads several lists at once.
+	a := &API{cfg: cfg, limiter: ratelimit.New[int64](cfg.RatePerMinute, max(cfg.RatePerMinute/3, 10), 10_000)}
 	m := http.NewServeMux()
 	m.HandleFunc("GET /api/me", a.profile)
 	m.HandleFunc("DELETE /api/me", a.deleteMe)
@@ -111,27 +110,13 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		httpjson.WriteError(w, http.StatusUnauthorized, "unauthenticated")
 		return
 	}
-	if !a.allow(id.User.ID) {
-		w.Header().Set("Retry-After", "10")
+	if ok, wait := a.limiter.Allow(id.User.ID); !ok {
+		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(wait.Seconds()))))
 		httpjson.WriteError(w, http.StatusTooManyRequests, "too many requests")
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
 	a.routes.ServeHTTP(w, r)
-}
-
-func (a *API) allow(userID int64) bool {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	l := a.limiters[userID]
-	if l == nil {
-		if len(a.limiters) > 10_000 {
-			clear(a.limiters)
-		}
-		l = rate.NewLimiter(rate.Limit(float64(a.cfg.RatePerMinute)/60), max(a.cfg.RatePerMinute/3, 10))
-		a.limiters[userID] = l
-	}
-	return l.Allow()
 }
 
 func userID(r *http.Request) int64 { return auth.FromContext(r.Context()).User.ID }

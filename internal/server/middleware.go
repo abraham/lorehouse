@@ -142,7 +142,7 @@ const defaultDeadline = time.Minute
 // grouped serves h as part of group g: it labels the request's log line and
 // metrics, sets the group's write deadline, and applies its per-IP rate
 // limit, if it has one.
-func grouped(g string, h http.Handler, limits map[string]*ratelimit.Limiter, m *metrics.Metrics) http.Handler {
+func grouped(g string, h http.Handler, limits map[string]*ratelimit.IP, m *metrics.Metrics) http.Handler {
 	d, ok := deadlines[g]
 	if !ok {
 		d = defaultDeadline

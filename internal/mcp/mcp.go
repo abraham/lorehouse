@@ -54,7 +54,7 @@ type Handler struct {
 
 	mu       sync.Mutex
 	rate     int // the rate the limiter was built for
-	limiter  *ratelimit.Limiter
+	limiter  *ratelimit.IP
 	perIP    map[netip.Addr]int
 	inflight int
 }
@@ -110,11 +110,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // limiterFor returns the per-IP limiter, rebuilt when the rate setting changes.
-func (h *Handler) limiterFor(perMinute int) *ratelimit.Limiter {
+func (h *Handler) limiterFor(perMinute int) *ratelimit.IP {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.limiter == nil || h.rate != perMinute {
-		h.limiter = ratelimit.New(perMinute, max(5, perMinute/6), 100_000)
+		h.limiter = ratelimit.NewIP(perMinute, max(5, perMinute/6), 100_000)
 		h.rate = perMinute
 	}
 	return h.limiter

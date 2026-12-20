@@ -65,7 +65,7 @@ const (
 // router registers each route with its group.
 type router struct {
 	mux     *http.ServeMux
-	limits  map[string]*ratelimit.Limiter
+	limits  map[string]*ratelimit.IP
 	metrics *metrics.Metrics
 }
 
@@ -107,15 +107,15 @@ func (m methods) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // body limit → routes, each with its group's deadline and rate limit.
 func New(o Options) http.Handler {
 	cfg := o.Config
-	rt := &router{mux: http.NewServeMux(), metrics: o.Metrics, limits: map[string]*ratelimit.Limiter{
-		groupSearch:  ratelimit.New(cfg.SearchRate, burst(cfg.SearchRate), 100_000),
-		groupSuggest: ratelimit.New(cfg.SuggestRate, burst(cfg.SuggestRate), 100_000),
-		groupArticle: ratelimit.New(cfg.ArticleRate, burst(cfg.ArticleRate), 100_000),
+	rt := &router{mux: http.NewServeMux(), metrics: o.Metrics, limits: map[string]*ratelimit.IP{
+		groupSearch:  ratelimit.NewIP(cfg.SearchRate, burst(cfg.SearchRate), 100_000),
+		groupSuggest: ratelimit.NewIP(cfg.SuggestRate, burst(cfg.SuggestRate), 100_000),
+		groupArticle: ratelimit.NewIP(cfg.ArticleRate, burst(cfg.ArticleRate), 100_000),
 		// The reader's hover prefetches get their own bucket, so they can't use
 		// up the allowance a click needs. Sending the header only buys a client
 		// a second bucket of the same size.
-		groupPrefetch: ratelimit.New(cfg.ArticleRate, burst(cfg.ArticleRate), 100_000),
-		groupAuth:     ratelimit.New(cfg.AuthRate, burst(cfg.AuthRate), 100_000),
+		groupPrefetch: ratelimit.NewIP(cfg.ArticleRate, burst(cfg.ArticleRate), 100_000),
+		groupAuth:     ratelimit.NewIP(cfg.AuthRate, burst(cfg.AuthRate), 100_000),
 	}}
 
 	rt.handle(groupHealth, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
