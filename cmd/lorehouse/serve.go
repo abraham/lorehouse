@@ -42,7 +42,7 @@ func serve() error {
 	logs := admin.NewLogBuffer(hub)
 	log := newLogger(cfg.LogLevel, logs)
 	log.Info("starting", "version", version, "public_url", cfg.PublicURL.String(), "ui_embedded", ui.Embedded)
-	if err := checkDataDirs(cfg); err != nil {
+	if err := checkDataDirs(cfg.Basic); err != nil {
 		return err
 	}
 

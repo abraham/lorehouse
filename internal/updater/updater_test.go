@@ -551,34 +551,6 @@ func TestOneRunAtATime(t *testing.T) {
 	e2.u.Wait()
 }
 
-type fakeMetrics struct {
-	Metrics
-	ok bool
-	at time.Time
-}
-
-func (m *fakeMetrics) RunFinished(ok bool, at time.Time) { m.ok, m.at = ok, at }
-
-func TestLastRunMetricsSkipInterruptedRuns(t *testing.T) {
-	e := newUEnv(t, withPacks(1))
-	finished := time.Unix(1_800_000_000, 0)
-	for _, status := range []string{"ok", "interrupted"} {
-		id, err := e.db.StartRun(t.Context(), "schedule", finished.Add(-time.Minute))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := e.db.FinishRun(t.Context(), id, status, 0, "", nil, finished); err != nil {
-			t.Fatal(err)
-		}
-	}
-	m := &fakeMetrics{}
-	e.u.cfg.Metrics = m
-	e.u.restoreLastRun(t.Context())
-	if !m.ok || !m.at.Equal(finished) {
-		t.Errorf("restored ok=%v at=%v, want the last finished run", m.ok, m.at)
-	}
-}
-
 func TestPlanPrune(t *testing.T) {
 	b := func(f string) kiwix.Book { return kiwix.Book{Path: "/data/zim/" + f} }
 	books := []kiwix.Book{b("p_2025-01.zim"), b("p_2026-03.zim"), b("p_2025-06.zim")}

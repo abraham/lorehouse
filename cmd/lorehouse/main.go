@@ -75,7 +75,7 @@ func newLogger(level string, logs *admin.LogBuffer) *slog.Logger {
 
 // checkDataDirs creates the data layout and fails early, with the fix, when
 // the running user can't write to it (a bind mount owned by another uid).
-func checkDataDirs(cfg config.Config) error {
+func checkDataDirs(cfg config.Basic) error {
 	for _, dir := range []string{cfg.DataDir, cfg.ZimDir(), cfg.IndexDir(), cfg.IncomingDir()} {
 		err := os.MkdirAll(dir, 0o755)
 		if err == nil {

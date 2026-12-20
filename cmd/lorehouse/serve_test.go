@@ -27,7 +27,7 @@ func TestAppWiring(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := checkDataDirs(cfg); err != nil {
+	if err := checkDataDirs(cfg.Basic); err != nil {
 		t.Fatal(err)
 	}
 	hub := admin.NewHub()

@@ -86,8 +86,9 @@ type Config struct {
 }
 
 type API struct {
-	cfg    Config
-	routes http.Handler
+	cfg         Config
+	routes      http.Handler
+	eventsEvery time.Duration // how often RunEvents polls; 1 s
 
 	facetsMu sync.Mutex
 	facets   *opds.Facets
@@ -102,7 +103,7 @@ func New(cfg Config) *API {
 	if cfg.Hub == nil {
 		cfg.Hub = NewHub()
 	}
-	a := &API{cfg: cfg}
+	a := &API{cfg: cfg, eventsEvery: time.Second}
 	m := http.NewServeMux()
 	m.HandleFunc("GET /api/admin/status", a.status)
 	m.HandleFunc("GET /api/admin/whoami", a.whoami)
@@ -268,7 +269,7 @@ func (a *API) books(pins map[string]bool) []bookJSON {
 // start and end between two polls. Clients refetch the status on "run", "library" and
 // "reset".
 func (a *API) RunEvents(ctx context.Context) {
-	t := time.NewTicker(time.Second)
+	t := time.NewTicker(a.eventsEvery)
 	defer t.Stop()
 	var lastProgress string
 	lastBooks := -1
