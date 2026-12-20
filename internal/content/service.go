@@ -521,4 +521,5 @@ func etag(parts ...string) string {
 }
 
 // renderVersion changes whenever article processing changes its output.
-const renderVersion = "1"
+// 2: a mobile-format page's title heading is no longer repeated in the body.
+const renderVersion = "2"

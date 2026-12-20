@@ -102,11 +102,14 @@ func process(raw []byte, l links) (*Article, error) {
 		return nil, errNotHTML
 	}
 	clean(root, l)
-	if !mediaWiki {
-		// Generic pages repeat the title as their first heading.
-		if h := find(root, func(n *html.Node) bool { return n.DataAtom == atom.H1 }); h != nil {
+	// The title shows above the article. Generic pages repeat it as their first
+	// heading, and so do mwoffliner's mobile (Minerva) ZIMs, as a section-0 <h1>
+	// inside the content; on MediaWiki pages only a heading that is the title goes.
+	if h := find(root, func(n *html.Node) bool { return n.DataAtom == atom.H1 }); h != nil {
+		heading := strings.Join(strings.Fields(text(h)), " ")
+		if !mediaWiki || heading == strings.Join(strings.Fields(a.Title), " ") {
 			if a.Title == "" {
-				a.Title = text(h)
+				a.Title = heading
 			}
 			h.Parent.RemoveChild(h)
 		}

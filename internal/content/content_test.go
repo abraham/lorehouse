@@ -452,3 +452,36 @@ func TestArticleProcessingIsBounded(t *testing.T) {
 		t.Errorf("queued article after deadline: %v", err)
 	}
 }
+
+// The title shows above the article, so a heading in the content that repeats
+// it is dropped: mwoffliner's mobile (Minerva) ZIMs open their content with a
+// section-0 <h1> of the title, and generic pages repeat it too.
+func TestTitleHeadingIsNotRepeated(t *testing.T) {
+	for _, tc := range []struct{ name, page, title, want, gone string }{
+		{
+			name:  "mobile MediaWiki",
+			page:  `<title>Classes:HornRodFX1</title><div class="mw-parser-output"><h1 class="section-heading" data-section-id="0"><span class="mw-headline">Classes:HornRodFX1</span></h1><p>Body</p></div>`,
+			title: "Classes:HornRodFX1", want: "<p>Body</p>", gone: "<h1",
+		},
+		{
+			name:  "MediaWiki heading that isn't the title",
+			page:  `<h1 id="firstHeading">Knot</h1><div class="mw-parser-output"><h1>Knots in art</h1><p>Body</p></div>`,
+			title: "Knot", want: "<h1>Knots in art</h1>",
+		},
+		{
+			name:  "generic page",
+			page:  `<title>Page</title><body><main><h1>Page heading</h1><p>Body</p></main></body>`,
+			title: "Page", want: "<p>Body</p>", gone: "<h1",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, err := process([]byte(tc.page), links{book: "b", dated: "b_2026-01", path: "P"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if a.Title != tc.title || !strings.Contains(a.HTML, tc.want) || (tc.gone != "" && strings.Contains(a.HTML, tc.gone)) {
+				t.Errorf("title %q html %s", a.Title, a.HTML)
+			}
+		})
+	}
+}
