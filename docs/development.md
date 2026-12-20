@@ -190,7 +190,8 @@ security), and a ruleset on `main` that requires `ci-required`.
 - `internal/titleindex`: the title index. One file per ZIM holds a vellum FST over normalized titles and redirects,
   their postings, and the best entries for every 1–3 letter prefix; an external sort bounds memory while building.
   Queries try exact prefixes, then a Levenshtein prefix automaton (1 typo from 4 letters, 2 from 8), and read titles
-  back from the ZIM. `Manager` opens indexes as the library changes and builds missing ones.
+  back from the ZIM. `Manager` opens indexes as the library changes, builds missing ones, and is the only code that
+  creates or deletes index files (the updater calls its `Build` and `Remove`).
 - `internal/content`: the `/api/v1` content API (books, suggest, search, article, random), article cleaning
   (MediaWiki and generic pages; bluemonday, html-to-markdown), its cache, the OpenAPI spec and `/opensearch.xml`.
 - `internal/realip`, `internal/ratelimit`, `internal/metrics`: trusted-proxy client IPs, per-IP token buckets, and

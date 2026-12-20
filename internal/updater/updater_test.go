@@ -102,21 +102,22 @@ func (s *fakeServer) HasBook(_ context.Context, name string) (bool, error) {
 }
 
 type uenv struct {
-	t        *testing.T
-	u        *Updater
-	lib      *fakeLib
-	srv      *fakeServer
-	db       *store.Store
-	st       *settings.Runtime
-	zimDir   string
-	incoming string
-	free     uint64
-	files    map[string][]byte // served by the fake mirror
-	badSum   bool
-	catalog  map[string]string // pack name+flavour -> newest file
-	events   []notify.Event
-	indexed  []string
-	changes  int
+	t         *testing.T
+	u         *Updater
+	lib       *fakeLib
+	srv       *fakeServer
+	db        *store.Store
+	st        *settings.Runtime
+	zimDir    string
+	incoming  string
+	free      uint64
+	files     map[string][]byte // served by the fake mirror
+	badSum    bool
+	catalog   map[string]string // pack name+flavour -> newest file
+	events    []notify.Event
+	indexed   []string // Indexes.Build calls, by file name
+	unindexed []string // Indexes.Remove calls, by file name
+	changes   int
 	// srv.reloads at each library change: an add must reload before the alias moves.
 	reloadsAtChange []int
 	downloads       int
@@ -128,6 +129,19 @@ type uenv struct {
 	stalled   atomic.Bool
 	dbPath    string
 	mu        sync.Mutex
+}
+
+// fakeIndexes records the updater's title index calls on its uenv.
+type fakeIndexes uenv
+
+func (f *fakeIndexes) Build(_ context.Context, p string) error {
+	f.indexed = append(f.indexed, filepath.Base(p))
+	return nil
+}
+
+func (f *fakeIndexes) Remove(p string) error {
+	f.unindexed = append(f.unindexed, filepath.Base(p))
+	return nil
 }
 
 func newUEnv(t *testing.T, s settings.Settings) *uenv {
@@ -165,9 +179,9 @@ func newUEnv(t *testing.T, s settings.Settings) *uenv {
 	e.u = New(Config{
 		Settings: e.st, Store: e.db, Library: e.lib, Server: e.srv, Log: log,
 		Notifier: notify.New(func() settings.Notify { return e.st.Get().Notify }, log),
-		DataDir:  dir, ZimDir: e.zimDir, IncomingDir: e.incoming, IndexDir: filepath.Join(dir, "index"),
+		DataDir:  dir, ZimDir: e.zimDir, IncomingDir: e.incoming,
 		OnLibraryChange: func(*kiwix.Library) { e.changes++; e.reloadsAtChange = append(e.reloadsAtChange, e.srv.reloads) },
-		Index:           func(_ context.Context, p string) error { e.indexed = append(e.indexed, filepath.Base(p)); return nil },
+		Indexes:         (*fakeIndexes)(e),
 		FreeBytes:       func(string) (uint64, error) { return e.free, nil },
 	})
 	return e
@@ -304,6 +318,9 @@ func TestRunInstallsNewVersionAndPrunesOld(t *testing.T) {
 	}
 	if !slices.Equal(e.indexed, []string{"wikipedia_en_all_maxi_2026-03.zim"}) || e.changes != 2 || e.srv.reloads != 2 {
 		t.Errorf("indexed %v, library changes %d, reloads %d", e.indexed, e.changes, e.srv.reloads)
+	}
+	if !slices.Equal(e.unindexed, []string{"wikipedia_en_all_maxi_2026-01.zim"}) {
+		t.Errorf("indexes removed = %v, want the pruned version's", e.unindexed)
 	}
 	// The alias moves to the new book after kiwix-serve reloads it, and off the
 	// old book before kiwix-serve drops it.

@@ -152,12 +152,11 @@ func newApp(ctx context.Context, cfg config.Config, log *slog.Logger, hub *admin
 		DataDir:     cfg.DataDir,
 		ZimDir:      cfg.ZimDir(),
 		IncomingDir: cfg.IncomingDir(),
-		IndexDir:    cfg.IndexDir(),
 		OnLibraryChange: func(lib *kiwix.Library) {
 			catalog.Store(kiwix.NewCatalog(lib))
 			a.titles.Sync(lib)
 		},
-		Index: a.titles.Build,
+		Indexes: a.titles,
 		// Settings pages refetch the status when a run ends, however quick it was.
 		OnRunFinished: func() { hub.Publish("run", map[string]any{}) },
 	})

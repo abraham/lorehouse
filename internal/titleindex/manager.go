@@ -99,6 +99,30 @@ func (m *Manager) build(ctx context.Context, zimPath string) error {
 	return nil
 }
 
+// Remove deletes the index of a ZIM that's been removed: an open index
+// closes once its queries finish, and its file and any leftover temporary
+// file go. It doesn't wait for builds; an index another build writes for the
+// same ZIM meanwhile is deleted at the next start, as an orphan.
+func (m *Manager) Remove(zimPath string) error {
+	name := kiwix.Book{Path: zimPath}.URLName()
+	m.mu.Lock()
+	if x := m.open[name]; x != nil {
+		delete(m.open, name)
+		m.closeLater(x)
+		if m.Metrics != nil {
+			m.Metrics.IndexesLoaded(len(m.open))
+		}
+	}
+	m.mu.Unlock()
+	var errs []error
+	for _, p := range []string{m.Path(name), m.Path(name) + ".tmp"} {
+		if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
 // Run builds missing indexes (see Reconcile), then rebuilds the ones Rebuild
 // queues, one at a time, until ctx ends.
 func (m *Manager) Run(ctx context.Context) {

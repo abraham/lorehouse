@@ -129,3 +129,41 @@ func TestRunRebuildsQueuedIndexes(t *testing.T) {
 		t.Errorf("current index after Close: %v, want ErrClosed", err)
 	}
 }
+
+func TestRemoveDeletesAnIndex(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	zp := filepath.Join(dir, "a_2026-01.zim")
+	zimtest.Write(t, zp, entries(), zimtest.Options{UUID: [16]byte{1}})
+	m := &Manager{Dir: dir, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	defer m.Close()
+	m.Sync(&kiwix.Library{Books: []kiwix.Book{{Path: zp}}})
+	m.Reconcile(t.Context())
+	x := m.Get("a_2026-01")
+	if x == nil {
+		t.Fatal("not built")
+	}
+	tmp := m.Path("a_2026-01") + ".tmp" // left by an interrupted build
+	if err := os.WriteFile(tmp, []byte("partial"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := m.Remove(zp); err != nil {
+		t.Fatal(err)
+	}
+	if m.Get("a_2026-01") != nil {
+		t.Error("removed index still served")
+	}
+	for _, p := range []string{m.Path("a_2026-01"), tmp} {
+		if _, err := os.Stat(p); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s left behind: %v", filepath.Base(p), err)
+		}
+	}
+	m.Close() // waits for the background close
+	if _, err := x.Suggest("x", 1); !errors.Is(err, ErrClosed) {
+		t.Errorf("removed index: %v, want ErrClosed", err)
+	}
+	if err := m.Remove(filepath.Join(dir, "never_2026-01.zim")); err != nil {
+		t.Errorf("removing a book without an index: %v", err)
+	}
+}

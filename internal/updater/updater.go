@@ -45,6 +45,12 @@ type Store interface {
 	Unpin(ctx context.Context, file string) error
 }
 
+// Indexes are the title indexes, one per ZIM. *titleindex.Manager implements it.
+type Indexes interface {
+	Build(ctx context.Context, zimPath string) error
+	Remove(zimPath string) error
+}
+
 // Metrics receives updater measurements; nil disables them.
 type Metrics interface {
 	DownloadProgress(delta, done, total int64, bytesPerSec, etaSeconds float64)
@@ -63,14 +69,15 @@ type Config struct {
 	Log      *slog.Logger
 	Client   *http.Client // catalog, meta4 and downloads; nil uses a client with sensible timeouts
 
-	DataDir, ZimDir, IncomingDir, IndexDir string
+	DataDir, ZimDir, IncomingDir string
 
 	// OnRunFinished is called after each run is recorded, however it ended.
 	OnRunFinished func()
 	// OnLibraryChange is called with the new library after every add or remove.
 	OnLibraryChange func(*kiwix.Library)
-	// Index builds the title index for a new ZIM before it's registered; nil skips it.
-	Index func(ctx context.Context, zimPath string) error
+	// Indexes builds a new ZIM's title index before it's registered, and
+	// deletes a version's index with it; nil skips both.
+	Indexes Indexes
 
 	FreeBytes       func(path string) (uint64, error) // nil uses statfs
 	CheckpointEvery int64                             // downloader checkpoint interval; 0 = 1 GiB

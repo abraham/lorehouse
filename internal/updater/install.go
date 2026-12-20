@@ -133,9 +133,9 @@ func (u *Updater) registerExisting(ctx context.Context, rel Release, final strin
 
 // register indexes and adds a verified file, then reloads kiwix-serve.
 func (u *Updater) register(ctx context.Context, rel Release, final string, log *slog.Logger) error {
-	if u.cfg.Index != nil {
+	if u.cfg.Indexes != nil {
 		u.setStatus(func(st *Status) { st.Phase = "index" })
-		if err := u.cfg.Index(ctx, final); err != nil {
+		if err := u.cfg.Indexes.Build(ctx, final); err != nil {
 			// Suggestions fall back to kiwix-serve until the index exists.
 			log.Error("title index failed; registering anyway", "err", err)
 			u.cfg.Notifier.Send(ctx, notify.Event{Kind: notify.Failure, Title: "Title index failed",
@@ -197,9 +197,11 @@ func (u *Updater) removeBook(ctx context.Context, b kiwix.Book) error {
 			return err
 		}
 	}
-	idx, _ := filepath.Glob(filepath.Join(u.cfg.IndexDir, b.URLName()+".*"))
-	for _, f := range idx {
-		_ = os.Remove(f)
+	if u.cfg.Indexes != nil {
+		if err := u.cfg.Indexes.Remove(b.Path); err != nil {
+			// Left over, it's deleted at the next start, as an index without a book.
+			u.cfg.Log.Warn("deleting the title index of a removed version", "book", b.URLName(), "err", err)
+		}
 	}
 	return nil
 }
