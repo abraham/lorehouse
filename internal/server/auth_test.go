@@ -161,10 +161,11 @@ func newEnv(t *testing.T, opts ...envOpt) *env {
 	e.lib, e.hub = cat, admin.NewHub()
 	e.logs = admin.NewLogBuffer(e.hub)
 	e.h = New(Options{
-		Config: cfg, Log: log, Metrics: metrics.New(), Auth: a, Store: e.db, Ready: func() bool { return true },
+		Config: cfg, Log: log, Metrics: metrics.New(), Auth: a, Ready: func() bool { return true },
 		UI: testUI(),
 		Admin: admin.New(admin.Config{Store: e.db, Settings: e.settings, Updater: e.upd, Catalog: func() *kiwix.Catalog { return cat.catalog },
 			Indexes: cat, Logs: e.logs, Hub: e.hub, DataDir: cfg.DataDir, Log: log,
+			TrustedProxies: cfg.TrustedProxies, AdminGroup: cfg.AdminGroup,
 			Allowed: func(r *http.Request) bool { return a.StillAllowed(r, true) }}),
 		Me: me.New(me.Config{Store: e.db, Catalog: func() *kiwix.Catalog { return cat.catalog }, Indexes: cat, Log: log, Now: e.clock.Now}),
 		Kiwix: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -782,7 +783,7 @@ func TestProviderUnavailable(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	a, _ := auth.New(t.Context(), auth.Config{PublicURL: cfg.PublicURL, Issuer: issuer, ClientID: "x", ClientSecret: "y", Store: db, Log: log})
 	go a.Run(t.Context())
-	h := New(Options{Config: cfg, Log: log, Auth: a, Store: db, Ready: func() bool { return true },
+	h := New(Options{Config: cfg, Log: log, Auth: a, Ready: func() bool { return true },
 		UI: testUI(), Kiwix: http.NotFoundHandler()})
 	for target, want := range map[string]int{"/": 200, "/auth/login": 503, "/api/me": 503, "/me": 503, "/settings": 503, "/api/admin/whoami": 503} {
 		rec := httptest.NewRecorder()

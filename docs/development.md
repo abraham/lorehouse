@@ -152,10 +152,13 @@ security), and a ruleset on `main` that requires `ci-required`.
 
 ## How the pieces fit
 
-- `cmd/lorehouse`: `serve`, `migrate`, `healthcheck` and `version` subcommands.
+- `cmd/lorehouse`: `serve`, `migrate`, `backup`, `healthcheck` and `version` subcommands.
 - `internal/config`: environment configuration and validation.
 - `internal/server`: router and middleware (recover → real IP → log → security headers → rate limits and write
-  deadlines), the SPA handler, and `/healthz` and `/readyz`.
+  deadlines), the SPA handler, and `/healthz` and `/readyz`. It mounts each API behind its guard and serves none of
+  their routes itself.
+- `internal/httpjson`: JSON responses, request bodies and errors shared by every API, and `Routes`, which gives a
+  `ServeMux` JSON 404 and 405 answers.
 - `internal/kiwix`:
   - `Supervisor` runs `kiwix-serve` on `127.0.0.1:8081` under `/kiwix`, restarts it with backoff, and reloads it with SIGHUP.
   - `Manager` wraps `kiwix-manage` and reconciles `/data/zim` with `library.xml` at startup.
@@ -183,13 +186,12 @@ security), and a ruleset on `main` that requires `ci-required`.
   (MediaWiki and generic pages; bluemonday, html-to-markdown), its cache, the OpenAPI spec and `/opensearch.xml`.
 - `internal/realip`, `internal/ratelimit`, `internal/metrics`: trusted-proxy client IPs, per-IP token buckets, and
   Prometheus collectors on a separate listener.
-- `internal/me`: the signed-in user's API under `/api/me` (bookmarks, reading list, history, preferences, delete my
-  data), a per-user rate limit, and the hourly purge of old history and inactive users. Every query is scoped by the
+- `internal/me`: the signed-in user's API under `/api/me` (profile and CSRF token, bookmarks, reading list, history,
+  preferences, signing out other devices, delete my data), a per-user rate limit, and the hourly purge of old history and inactive users. Every query is scoped by the
   session's user.
 - `internal/admin`: the `/api/admin` API behind Settings (status, settings, upstream catalog, update and download
-  controls, versions, index rebuilds, notification tests, logs, audit), the SSE hub with its replay ring, and the log
-  buffer: a `slog` handler that keeps recent records and streams them. Whoami and sign-everyone-out stay in
-  `internal/server` with the other auth routes.
+  controls, versions, index rebuilds, notification tests, logs, audit, whoami, signing everyone out), the SSE hub
+  with its replay ring, and the log buffer: a `slog` handler that keeps recent records and streams them.
 - `internal/mcp`: the `/mcp` server (official Go SDK, stateless, JSON responses): seven read-only tools and a
   `lorehouse://` resource template over `internal/content`, with the Origin check, the on/off switch, per-IP rate and
   concurrency limits and a global in-flight cap, all read from the runtime settings on each request.

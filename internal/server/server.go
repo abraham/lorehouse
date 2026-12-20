@@ -16,7 +16,6 @@ import (
 	"github.com/abraham/lorehouse/internal/metrics"
 	"github.com/abraham/lorehouse/internal/ratelimit"
 	"github.com/abraham/lorehouse/internal/realip"
-	"github.com/abraham/lorehouse/internal/store"
 )
 
 type Options struct {
@@ -27,22 +26,15 @@ type Options struct {
 	Ready   func() bool  // kiwix-serve is up
 	UI      fs.FS        // SPA build: index.html, assets/, root files
 	Auth    *auth.Auth   // sign-in, sessions and guards; may have sign-in disabled
-	Store   *store.Store // nil only when sign-in is disabled
 	// Content serves /api/v1/ and OpenSearch /opensearch.xml; nil answers 404.
 	Content    http.Handler
 	OpenSearch http.HandlerFunc
-	// Me serves signed-in users' data under /api/me/; nil answers 404.
-	Me MeAPI
+	// Me serves /api/me and /api/me/* (behind the user guard); nil answers 404.
+	Me http.Handler
 	// MCP serves /mcp, with its own limits; nil answers 404.
 	MCP http.Handler
 	// Admin serves the rest of /api/admin/ (behind the admin guard); nil answers 404.
 	Admin http.Handler
-}
-
-// MeAPI is the user data API; DeleteMe serves DELETE /api/me.
-type MeAPI interface {
-	http.Handler
-	DeleteMe(http.ResponseWriter, *http.Request)
 }
 
 // Route groups label metrics, logs, rate limits and write deadlines.
@@ -158,23 +150,18 @@ func New(o Options) http.Handler {
 		mux.Handle("/opensearch.xml", methods{http.MethodGet: o.OpenSearch})
 	}
 
-	a, acc := o.Auth, &account{store: o.Store, cfg: o.Config, log: o.Log}
+	a := o.Auth
 	mux.Handle("/auth/login", methods{http.MethodGet: a.Login})
 	mux.Handle("/auth/callback", methods{http.MethodGet: a.Callback})
 	mux.Handle("/auth/logout", methods{http.MethodPost: a.Logout})
 	mux.Handle("/auth/backchannel-logout", methods{http.MethodPost: a.Backchannel})
 
-	meRoutes := methods{http.MethodGet: acc.me}
-	var meData http.Handler = notFound
+	var meAPI http.Handler = notFound
 	if o.Me != nil {
-		meRoutes[http.MethodDelete] = o.Me.DeleteMe
-		meData = o.Me
+		meAPI = o.Me
 	}
-	mux.Handle("/api/me", a.RequireUser(meRoutes, true))
-	mux.Handle("/api/me/sessions/revoke-others", a.RequireUser(methods{http.MethodPost: acc.revokeOthers}, true))
-	mux.Handle("/api/me/", a.RequireUser(meData, true))
-	mux.Handle("/api/admin/whoami", a.RequireAdmin(methods{http.MethodGet: acc.whoami}, true))
-	mux.Handle("/api/admin/sessions/revoke-all", a.RequireAdmin(methods{http.MethodPost: acc.revokeAll}, true))
+	mux.Handle("/api/me", a.RequireUser(meAPI, true))
+	mux.Handle("/api/me/", a.RequireUser(meAPI, true))
 	var adminAPI http.Handler = notFound
 	if o.Admin != nil {
 		adminAPI = o.Admin

@@ -94,3 +94,32 @@ func TestFail(t *testing.T) {
 		t.Errorf("answered a client that went away: %d %s", w.Code, w.Body)
 	}
 }
+
+func TestRoutes(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/x", func(w http.ResponseWriter, _ *http.Request) { Write(w, http.StatusOK, "x") })
+	mux.HandleFunc("DELETE /api/x", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	mux.HandleFunc("GET /api/x/{id}", func(w http.ResponseWriter, r *http.Request) { Write(w, http.StatusOK, r.PathValue("id")) })
+	h := Routes(mux)
+	for _, tc := range []struct {
+		method, target string
+		status         int
+		body, allow    string
+	}{
+		{http.MethodGet, "/api/x", 200, `"x"`, ""},
+		{http.MethodGet, "/api/x/7", 200, `"7"`, ""},
+		{http.MethodPost, "/api/x", 405, `{"error":"method not allowed"}`, "DELETE, GET, HEAD"},
+		{http.MethodPost, "/api/x/7", 405, `{"error":"method not allowed"}`, "GET, HEAD"},
+		{http.MethodGet, "/api/nope", 404, `{"error":"not found"}`, ""},
+	} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(tc.method, tc.target, nil))
+		if w.Code != tc.status || strings.TrimSpace(w.Body.String()) != tc.body || w.Header().Get("Allow") != tc.allow {
+			t.Errorf("%s %s = %d %s Allow=%q, want %d %s Allow=%q", tc.method, tc.target, w.Code, w.Body, w.Header().Get("Allow"),
+				tc.status, tc.body, tc.allow)
+		}
+		if tc.status >= 400 && w.Header().Get("Content-Type") != "application/json" {
+			t.Errorf("%s %s: Content-Type %q", tc.method, tc.target, w.Header().Get("Content-Type"))
+		}
+	}
+}

@@ -14,9 +14,11 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -59,13 +61,17 @@ type Config struct {
 	// ends once its session is gone or no longer a fresh admin's.
 	Allowed func(*http.Request) bool
 	DataDir string
-	Client  *http.Client // for the upstream catalog; nil: http.DefaultClient
-	Log     *slog.Logger
+	// TrustedProxies and AdminGroup are shown by whoami, for checking the
+	// proxy setup and the groups claim.
+	TrustedProxies []netip.Prefix
+	AdminGroup     string
+	Client         *http.Client // for the upstream catalog; nil: http.DefaultClient
+	Log            *slog.Logger
 }
 
 type API struct {
-	cfg Config
-	mux *http.ServeMux
+	cfg    Config
+	routes http.Handler
 
 	facetsMu sync.Mutex
 	facets   *updater.Facets
@@ -80,9 +86,11 @@ func New(cfg Config) *API {
 	if cfg.Hub == nil {
 		cfg.Hub = NewHub()
 	}
-	a := &API{cfg: cfg, mux: http.NewServeMux()}
-	m := a.mux
+	a := &API{cfg: cfg}
+	m := http.NewServeMux()
 	m.HandleFunc("GET /api/admin/status", a.status)
+	m.HandleFunc("GET /api/admin/whoami", a.whoami)
+	m.HandleFunc("POST /api/admin/sessions/revoke-all", a.revokeAll)
 	m.Handle("GET /api/admin/events", cfg.Hub.Stream(cfg.Allowed))
 	m.HandleFunc("GET /api/admin/settings", a.getSettings)
 	m.HandleFunc("PUT /api/admin/settings", a.putSettings)
@@ -98,6 +106,7 @@ func New(cfg Config) *API {
 	m.HandleFunc("GET /api/admin/logs", a.logs)
 	m.HandleFunc("GET /api/admin/audit", a.audit)
 	// Unmatched paths get the router's own 404, and known paths with the wrong method its 405 with Allow.
+	a.routes = httpjson.Routes(m)
 	return a
 }
 
@@ -106,7 +115,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
 	}
-	a.mux.ServeHTTP(w, r)
+	a.routes.ServeHTTP(w, r)
 }
 
 func (a *API) audit(w http.ResponseWriter, r *http.Request) {
@@ -485,4 +494,49 @@ func (a *API) logs(w http.ResponseWriter, r *http.Request) {
 		recs = a.cfg.Logs.Records(level)
 	}
 	httpjson.Write(w, http.StatusOK, map[string]any{"records": recs})
+}
+
+// whoami is GET /api/admin/whoami: identity, groups, and how the request
+// reached the server, for checking TRUSTED_PROXIES and the groups claim.
+func (a *API) whoami(w http.ResponseWriter, r *http.Request) {
+	id := auth.FromContext(r.Context())
+	forwarded := map[string]string{}
+	for _, h := range []string{"X-Forwarded-For", "X-Forwarded-Proto", "X-Forwarded-Host", "X-Real-Ip", "Forwarded"} {
+		if v := r.Header.Values(h); len(v) > 0 {
+			forwarded[h] = strings.Join(v, ", ")
+		}
+	}
+	proxies := make([]string, 0, len(a.cfg.TrustedProxies))
+	for _, p := range a.cfg.TrustedProxies {
+		proxies = append(proxies, p.String())
+	}
+	httpjson.Write(w, http.StatusOK, map[string]any{
+		"user": map[string]any{
+			"id": id.User.ID, "iss": id.User.Iss, "sub": id.User.Sub, "email": id.User.Email, "name": id.User.Name,
+		},
+		"groups":             id.Session.Groups,
+		"admin_group":        a.cfg.AdminGroup,
+		"is_admin":           id.IsAdmin,
+		"admin_fresh":        id.AdminFresh,
+		"authenticated_at":   id.Session.AuthenticatedAt.Unix(),
+		"auth_time_known":    id.Session.AuthTimeKnown,
+		"session_created_at": id.Session.CreatedAt.Unix(),
+		"client_ip":          realip.FromContext(r.Context()).String(),
+		"peer":               r.RemoteAddr,
+		"forwarded_headers":  forwarded,
+		"trusted_proxies":    proxies,
+	})
+}
+
+// revokeAll is POST /api/admin/sessions/revoke-all: sign out everyone,
+// including the caller.
+func (a *API) revokeAll(w http.ResponseWriter, r *http.Request) {
+	n, err := a.cfg.Store.DeleteAllSessions(r.Context())
+	if err != nil {
+		httpjson.Fail(w, r, a.cfg.Log, err)
+		return
+	}
+	a.record(r, "sessions.revoke_all", map[string]int64{"revoked": n})
+	a.cfg.Log.Info("all sessions revoked", "by_user_id", auth.FromContext(r.Context()).User.ID, "count", n)
+	httpjson.Write(w, http.StatusOK, map[string]any{"revoked": n})
 }

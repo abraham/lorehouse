@@ -46,8 +46,8 @@ type Config struct {
 }
 
 type API struct {
-	cfg Config
-	mux *http.ServeMux
+	cfg    Config
+	routes http.Handler
 
 	mu       sync.Mutex
 	limiters map[int64]*rate.Limiter
@@ -60,8 +60,11 @@ func New(cfg Config) *API {
 	if cfg.RatePerMinute == 0 {
 		cfg.RatePerMinute = 300
 	}
-	a := &API{cfg: cfg, mux: http.NewServeMux(), limiters: map[int64]*rate.Limiter{}}
-	m := a.mux
+	a := &API{cfg: cfg, limiters: map[int64]*rate.Limiter{}}
+	m := http.NewServeMux()
+	m.HandleFunc("GET /api/me", a.profile)
+	m.HandleFunc("DELETE /api/me", a.deleteMe)
+	m.HandleFunc("POST /api/me/sessions/revoke-others", a.revokeOthers)
 	m.HandleFunc("GET /api/me/bookmarks", a.listBookmarks)
 	m.HandleFunc("POST /api/me/bookmarks", a.addBookmark)
 	m.HandleFunc("GET /api/me/bookmarks/check", a.checkBookmark)
@@ -74,14 +77,12 @@ func New(cfg Config) *API {
 	m.HandleFunc("PUT /api/me/history/paused", a.setPaused)
 	m.HandleFunc("GET /api/me/preferences", a.getPreferences)
 	m.HandleFunc("PUT /api/me/preferences", a.putPreferences)
-	m.HandleFunc("/api/me/", func(w http.ResponseWriter, _ *http.Request) {
-		httpjson.WriteError(w, http.StatusNotFound, "not found")
-	})
+	a.routes = httpjson.Routes(m)
 	return a
 }
 
-// ServeHTTP serves /api/me/*. It must sit behind auth.RequireUser, which
-// supplies the identity and checks CSRF on writes.
+// ServeHTTP serves /api/me and /api/me/*. It must sit behind
+// auth.RequireUser, which supplies the identity and checks CSRF on writes.
 func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	id := auth.FromContext(r.Context())
 	if id == nil {
@@ -94,7 +95,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
-	a.mux.ServeHTTP(w, r)
+	a.routes.ServeHTTP(w, r)
 }
 
 func (a *API) allow(userID int64) bool {
@@ -537,9 +538,38 @@ func (a *API) putPreferences(w http.ResponseWriter, r *http.Request) {
 	httpjson.Write(w, http.StatusOK, p)
 }
 
-// DeleteMe is DELETE /api/me: the user's account, sessions, bookmarks,
+// profile is GET /api/me: who's signed in, with the CSRF token the SPA sends
+// on writes.
+func (a *API) profile(w http.ResponseWriter, r *http.Request) {
+	id := auth.FromContext(r.Context())
+	httpjson.Write(w, http.StatusOK, map[string]any{
+		"id":                 id.User.ID,
+		"email":              id.User.Email,
+		"name":               id.User.Name,
+		"is_admin":           id.IsAdmin,
+		"admin_fresh":        id.AdminFresh,
+		"history_paused":     id.User.HistoryPaused,
+		"csrf_token":         id.Session.CSRFToken,
+		"authenticated_at":   id.Session.AuthenticatedAt.Unix(),
+		"session_expires_at": id.Session.ExpiresAt.Unix(),
+	})
+}
+
+// revokeOthers is POST /api/me/sessions/revoke-others: sign out the user's
+// other devices.
+func (a *API) revokeOthers(w http.ResponseWriter, r *http.Request) {
+	id := auth.FromContext(r.Context())
+	n, err := a.cfg.Store.DeleteUserSessions(r.Context(), id.User.ID, id.Session.ID)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	httpjson.Write(w, http.StatusOK, map[string]any{"revoked": n})
+}
+
+// deleteMe is DELETE /api/me: the user's account, sessions, bookmarks,
 // history and preferences all go. The next sign-in starts afresh.
-func (a *API) DeleteMe(w http.ResponseWriter, r *http.Request) {
+func (a *API) deleteMe(w http.ResponseWriter, r *http.Request) {
 	id := auth.FromContext(r.Context())
 	if err := a.cfg.Store.DeleteUser(r.Context(), id.User.ID); err != nil {
 		a.fail(w, r, err)

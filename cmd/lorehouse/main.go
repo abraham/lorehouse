@@ -251,7 +251,10 @@ func serve() error {
 		Hub:      hub,
 		Allowed:  func(r *http.Request) bool { return authn.StillAllowed(r, true) },
 		DataDir:  cfg.DataDir,
-		Log:      log.With("component", "admin"),
+		// Shown by whoami.
+		TrustedProxies: cfg.TrustedProxies,
+		AdminGroup:     cfg.AdminGroup,
+		Log:            log.With("component", "admin"),
 	})
 	background.Go(func() { adminAPI.RunEvents(ctx) })
 
@@ -263,7 +266,6 @@ func serve() error {
 		Ready:   sup.Ready,
 		UI:      ui.FS(),
 		Auth:    authn,
-		Store:   db,
 		Admin:   adminAPI,
 
 		Content:    api.Handler(),

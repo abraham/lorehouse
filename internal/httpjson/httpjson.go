@@ -81,3 +81,36 @@ func Fail(w http.ResponseWriter, r *http.Request, log *slog.Logger, err error) {
 	log.Error("request failed", "method", r.Method, "path", r.URL.Path, "err", err)
 	WriteError(w, http.StatusInternalServerError, "internal")
 }
+
+// Routes serves mux, answering in JSON where ServeMux would answer in plain
+// text: 404 for a path it has no route for, and 405 (with Allow) for a known
+// path with the wrong method. Don't register a catch-all pattern in mux; it
+// would take wrong-method requests too, and answer them 404.
+func Routes(mux *http.ServeMux) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h, pattern := mux.Handler(r)
+		if pattern != "" { // a route, or a redirect to one
+			mux.ServeHTTP(w, r)
+			return
+		}
+		c := &statusOnly{header: http.Header{}}
+		h.ServeHTTP(c, r)
+		if c.status == http.StatusMethodNotAllowed {
+			w.Header().Set("Allow", c.header.Get("Allow"))
+			WriteError(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+		}
+		WriteError(w, http.StatusNotFound, "not found")
+	})
+}
+
+// statusOnly records the status and headers of ServeMux's own error
+// handlers, dropping their plain-text bodies.
+type statusOnly struct {
+	header http.Header
+	status int
+}
+
+func (s *statusOnly) Header() http.Header         { return s.header }
+func (s *statusOnly) Write(b []byte) (int, error) { return len(b), nil }
+func (s *statusOnly) WriteHeader(code int)        { s.status = code }
