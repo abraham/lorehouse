@@ -48,3 +48,12 @@ test('an "all" option and a custom label', async () => {
   await select.selectOptions('All books');
   expect(value()).toBe('');
 });
+
+// In a row of controls (Home: the picker beside "Random article"), the select
+// fills the row's height, as a button beside it does.
+test('the select fills the height of its row', async () => {
+  const screen = await setup().screen;
+  Object.assign(screen.container.style, { display: 'flex', height: '60px' });
+  const select = screen.getByRole('combobox', { name: 'Book' }).element();
+  expect(select.getBoundingClientRect().height).toBe(60);
+});

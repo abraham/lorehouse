@@ -19,13 +19,14 @@
 </label>
 
 <style>
+  /* The select fills the label, so in a row of controls it's as tall as the
+     buttons beside it (a select ignores line-height, so padding can't match). */
+  .picker {
+    display: flex;
+    max-width: 100%;
+  }
+
   select {
-    font: inherit;
-    padding: 0.4rem 0.6rem;
-    border-radius: 0.5rem;
-    border: 1px solid var(--border);
-    background: var(--card);
-    color: inherit;
     max-width: 100%;
   }
 </style>
