@@ -8,14 +8,9 @@
   import BookPicker from '../components/BookPicker.svelte';
   import SearchBox from '../components/SearchBox.svelte';
 
-  let book = $state(prefs.default_book);
   let recent = $state<HistoryEntry[]>([]);
   let error = $state('');
   let rolling = $state(false);
-
-  $effect(() => {
-    if (book !== prefs.default_book) savePrefs({ default_book: book });
-  });
 
   $effect(() => {
     if (session.status !== 'signed-in') return;
@@ -28,7 +23,7 @@
     rolling = true;
     error = '';
     try {
-      navigate((await content.random(book || undefined)).url);
+      navigate((await content.random(prefs.default_book || undefined)).url);
     } catch (err) {
       error = err instanceof Error ? err.message : String(err);
     } finally {
@@ -46,9 +41,15 @@
       {library.error ? `The library couldn’t be loaded: ${library.error}` : 'No books are installed yet. Admins add packs in Settings.'}
     </p>
   {:else}
-    <SearchBox large autofocus {book} />
+    <SearchBox large autofocus book={prefs.default_book} />
     <div class="row">
-      <BookPicker bind:value={book} label="Search in" all="All books" />
+      <!-- Shows the synced preference and saves only what the user picks, so
+           preferences arriving from the server are never written back over. -->
+      <BookPicker
+        bind:value={() => prefs.default_book, (book) => savePrefs({ default_book: book })}
+        label="Search in"
+        all="All books"
+      />
       <button class="secondary" onclick={random} disabled={rolling}>Random article</button>
     </div>
     {#if error}<p class="error" role="alert">{error}</p>{/if}

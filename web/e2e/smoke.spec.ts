@@ -185,3 +185,33 @@ test('hovering prefetches only the link the pointer rests on', async ({ page }) 
   await page.waitForTimeout(300);
   expect(prefetches).toHaveLength(1);
 });
+
+const serverDefaultBook = (p: Page) =>
+  p.evaluate(async () => {
+    const res = await fetch('/api/me/preferences', { cache: 'no-store' });
+    return ((await res.json()) as { default_book: string }).default_book;
+  });
+
+// Preferences sync across devices: a device with nothing stored yet takes the
+// default book from the server, and never writes its own empty one back.
+test('a new device keeps the default book chosen on another', async ({ page, browser }) => {
+  await page.goto('/');
+  await signIn(page, 'bob');
+  await page.getByLabel('Search in').selectOption(book);
+  await expect.poll(() => serverDefaultBook(page)).toBe(book);
+
+  // A second browser: empty localStorage, so Home renders before the
+  // server's preferences arrive.
+  const other = await browser.newContext();
+  const second = await other.newPage();
+  await second.goto(new URL('/', page.url()).href);
+  await signIn(second, 'bob');
+  await expect(second.getByLabel('Account menu')).toBeVisible();
+  await second.waitForTimeout(500); // room for a stray write to land
+  expect(await serverDefaultBook(second)).toBe(book);
+  await expect(second.getByLabel('Search in')).toHaveValue(book);
+
+  await second.getByLabel('Search in').selectOption('');
+  await expect.poll(() => serverDefaultBook(second)).toBe('');
+  await other.close();
+});
