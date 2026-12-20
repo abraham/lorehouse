@@ -3,11 +3,13 @@
 package titleindex
 
 import (
+	"context"
 	"errors"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -70,34 +72,60 @@ func TestManager(t *testing.T) {
 	_ = old.Close() // idempotent with the manager's background close
 }
 
-func TestRebuild(t *testing.T) {
+func TestRunRebuildsQueuedIndexes(t *testing.T) {
 	dir := t.TempDir()
 	zp := filepath.Join(dir, "a_2026-01.zim")
 	zimtest.Write(t, zp, entries(), zimtest.Options{UUID: [16]byte{1}})
 	m := &Manager{Dir: dir, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	defer m.Close()
 	m.Sync(&kiwix.Library{Books: []kiwix.Book{{Path: zp}}})
-	m.Reconcile(t.Context())
-	before := m.Get("a_2026-01")
+
+	ctx, cancel := context.WithCancel(t.Context())
+	var run sync.WaitGroup
+	run.Go(func() { m.Run(ctx) }) // builds the missing index first
+	var before *Index
+	for range 500 {
+		if before = m.Get("a_2026-01"); before != nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	if before == nil {
 		t.Fatal("not built")
 	}
-	if err := m.Rebuild(t.Context(), zp); err != nil {
-		t.Fatal(err)
+
+	before.mu.RLock() // a query in flight on the old index
+	m.Rebuild(zp)
+	m.Rebuild(zp) // already queued
+	var after *Index
+	for range 500 {
+		if after = m.Get("a_2026-01"); after != nil && after != before {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
-	after := m.Get("a_2026-01")
 	if after == nil || after == before {
 		t.Fatal("index not reopened after the rebuild")
 	}
 	if got, err := after.Suggest("beatles", 1); err != nil || len(got) != 1 {
 		t.Errorf("suggest after rebuild = %v, %v", got, err)
 	}
-	// The old index closes once queries in flight are done.
-	for range 100 {
-		if _, err := before.Suggest("x", 1); errors.Is(err, ErrClosed) {
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
+
+	cancel()
+	run.Wait() // Run returns once ctx ends
+	closed := make(chan struct{})
+	go func() { m.Close(); close(closed) }()
+	select {
+	case <-closed:
+		t.Fatal("Close returned while the old index still had a query in flight")
+	case <-time.After(50 * time.Millisecond):
 	}
-	t.Error("old index left open")
+	before.mu.RUnlock()
+	<-closed
+	if _, err := before.Suggest("x", 1); !errors.Is(err, ErrClosed) {
+		t.Errorf("old index after Close: %v, want ErrClosed", err)
+	}
+	if _, err := after.Suggest("x", 1); !errors.Is(err, ErrClosed) {
+		t.Errorf("current index after Close: %v, want ErrClosed", err)
+	}
 }

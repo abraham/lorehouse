@@ -140,9 +140,12 @@ func (a *Auth) Callback(w http.ResponseWriter, r *http.Request) {
 		page(w, http.StatusInternalServerError, "Couldn't save the sign-in.", retry)
 		return
 	}
-	// Never reuse a session across sign-ins.
+	// Never reuse a session across sign-ins. If the old one can't be deleted,
+	// this browser still moves to the new one; the old one expires on its own.
 	if old, err := r.Cookie(sessionCookie); err == nil {
-		_ = a.cfg.Store.DeleteSession(ctx, hashToken(old.Value))
+		if err := a.cfg.Store.DeleteSession(ctx, hashToken(old.Value)); err != nil {
+			a.cfg.Log.Warn("deleting the previous session at sign-in", "err", err)
+		}
 	}
 	token := randomToken()
 	err = a.cfg.Store.CreateSession(ctx, store.Session{

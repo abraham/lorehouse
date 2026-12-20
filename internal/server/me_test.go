@@ -3,7 +3,6 @@
 package server
 
 import (
-	"context"
 	"fmt"
 	"net/http"
 	"path/filepath"
@@ -35,11 +34,10 @@ type library struct {
 
 func (l *library) Get(name string) *titleindex.Index { return l.indexes[name] }
 func (l *library) Building() (string, float64)       { return "", 0 }
-func (l *library) Rebuild(_ context.Context, zimPath string) error {
+func (l *library) Rebuild(zimPath string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.rebuilds = append(l.rebuilds, filepath.Base(zimPath))
-	return nil
 }
 
 func testLibrary(t *testing.T) *library {

@@ -16,7 +16,7 @@ import (
 // events reads n events (skipping comments) from the stream with Last-Event-ID last.
 func events(t *testing.T, h *Hub, last string, n int) []string {
 	t.Helper()
-	srv := httptest.NewServer(h)
+	srv := httptest.NewServer(h.Stream(nil))
 	defer srv.Close()
 	req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL, nil)
 	if last != "" {
@@ -109,7 +109,7 @@ func TestResetAfterRestart(t *testing.T) {
 }
 
 // stream opens the event stream and returns when it ends.
-func stream(t *testing.T, h *Hub) time.Duration {
+func stream(t *testing.T, h http.Handler) time.Duration {
 	t.Helper()
 	srv := httptest.NewServer(h)
 	defer srv.Close()
@@ -137,16 +137,20 @@ func TestStreamsEnd(t *testing.T) {
 	t.Run("after MaxAge", func(t *testing.T) {
 		h := NewHub()
 		h.MaxAge = 100 * time.Millisecond
-		stream(t, h)
+		stream(t, h.Stream(nil))
 	})
 	t.Run("when the session is no longer allowed", func(t *testing.T) {
 		var checks atomic.Int32
 		h := NewHub()
 		h.PingEvery = 20 * time.Millisecond
-		h.Allowed = func(*http.Request) bool { return checks.Add(1) < 3 } // signed out after two pings
-		stream(t, h)
+		stream(t, h.Stream(func(*http.Request) bool { return checks.Add(1) < 3 })) // signed out after two pings
 		if checks.Load() != 3 {
 			t.Errorf("%d checks", checks.Load())
 		}
+	})
+	t.Run("when the hub closes for shutdown", func(t *testing.T) {
+		h := NewHub()
+		time.AfterFunc(50*time.Millisecond, h.Close)
+		stream(t, h.Stream(nil))
 	})
 }

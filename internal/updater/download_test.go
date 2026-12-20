@@ -274,6 +274,28 @@ func TestFetchCancelCheckpointsThenResumes(t *testing.T) {
 	}
 }
 
+func TestFetchLogsAFailedCheckpointOnStop(t *testing.T) {
+	data, sum := testData(t, 1<<20)
+	d := newDownloader(t)
+	var logs bytes.Buffer
+	d.Log = slog.New(slog.NewTextHandler(&logs, nil))
+	d.Limit = func() float64 { return 1 << 20 }
+	d.CheckpointEvery = 1 << 30 // only the checkpoint on stop
+	// A directory where the checkpoint's temporary file goes makes saving it fail.
+	if err := os.MkdirAll(filepath.Join(d.Dir, "f.zim.part.state.tmp"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tg := Target{Name: "f.zim", Size: int64(len(data)), SHA256: sum, Mirrors: []string{serve(t, &mirror{data: data})}}
+	ctx, cancel := context.WithCancel(t.Context())
+	time.AfterFunc(200*time.Millisecond, cancel)
+	if _, err := d.Fetch(ctx, tg); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	if !strings.Contains(logs.String(), "saving the download checkpoint failed") {
+		t.Errorf("no warning logged:\n%s", logs.String())
+	}
+}
+
 func TestFetchGivesUp(t *testing.T) {
 	d := newDownloader(t)
 	bad := &mirror{status: http.StatusInternalServerError}

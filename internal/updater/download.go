@@ -112,7 +112,7 @@ func (d *Downloader) Fetch(ctx context.Context, t Target) (string, error) {
 	failures, mirror := 0, 0
 	for x.off < t.Size {
 		if err := x.waitQuiet(ctx); err != nil {
-			_ = x.checkpoint()
+			x.checkpointOnStop()
 			return "", err
 		}
 		before := x.off
@@ -121,7 +121,7 @@ func (d *Downloader) Fetch(ctx context.Context, t Target) (string, error) {
 			continue
 		}
 		if ctx.Err() != nil {
-			_ = x.checkpoint()
+			x.checkpointOnStop()
 			return "", ctx.Err()
 		}
 		if errors.Is(err, errQuiet) {
@@ -222,6 +222,16 @@ func (x *dl) restart() error {
 
 // checkpoint makes the data durable before recording how far it got, so the
 // saved state is never ahead of what's on disk.
+// checkpointOnStop saves a checkpoint as the download stops. If that fails,
+// the next run resumes from the previous checkpoint instead, so it's logged
+// rather than returned over the reason for stopping.
+func (x *dl) checkpointOnStop() {
+	if err := x.checkpoint(); err != nil {
+		x.Log.Warn("saving the download checkpoint failed; the next run resumes from the previous one",
+			"file", x.t.Name, "offset", x.off, "err", err)
+	}
+}
+
 func (x *dl) checkpoint() error {
 	if x.off == 0 {
 		return nil

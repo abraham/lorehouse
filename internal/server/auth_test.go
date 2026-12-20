@@ -103,6 +103,9 @@ type env struct {
 	db       *store.Store
 	clock    *clock
 	kiwix    int
+
+	authDone chan struct{} // closed when auth.Run returns
+	stopAuth func()
 }
 
 type envOpt func(*authtest.Provider)
@@ -139,7 +142,10 @@ func newEnv(t *testing.T, opts ...envOpt) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	go a.Run(t.Context())
+	ctx, cancel := context.WithCancel(t.Context())
+	e.authDone, e.stopAuth = make(chan struct{}), cancel
+	go func() { a.Run(ctx); close(e.authDone) }()
+	t.Cleanup(func() { cancel(); <-e.authDone }) // before the database closes
 	deadline := time.Now().Add(5 * time.Second)
 	for !a.Available() {
 		if time.Now().After(deadline) {
@@ -153,13 +159,13 @@ func newEnv(t *testing.T, opts ...envOpt) *env {
 		t.Fatal(err)
 	}
 	e.lib, e.hub = cat, admin.NewHub()
-	e.hub.Allowed = func(r *http.Request) bool { return a.StillAllowed(r, true) }
 	e.logs = admin.NewLogBuffer(e.hub)
 	e.h = New(Options{
 		Config: cfg, Log: log, Metrics: metrics.New(), Auth: a, Store: e.db, Ready: func() bool { return true },
 		UI: testUI(),
 		Admin: admin.New(admin.Config{Store: e.db, Settings: e.settings, Updater: e.upd, Catalog: func() *kiwix.Catalog { return cat.catalog },
-			Indexes: cat, Logs: e.logs, Hub: e.hub, DataDir: cfg.DataDir, Log: log, Base: t.Context()}),
+			Indexes: cat, Logs: e.logs, Hub: e.hub, DataDir: cfg.DataDir, Log: log,
+			Allowed: func(r *http.Request) bool { return a.StillAllowed(r, true) }}),
 		Me: me.New(me.Config{Store: e.db, Catalog: func() *kiwix.Catalog { return cat.catalog }, Indexes: cat, Log: log, Now: e.clock.Now}),
 		Kiwix: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			e.kiwix++
@@ -741,6 +747,23 @@ func TestBackchannelNotAdvertised(t *testing.T) {
 	b := e.browser()
 	if r := b.do("POST", "/auth/backchannel-logout"); r.Code != 404 {
 		t.Errorf("back-channel logout without provider support = %d", r.Code)
+	}
+}
+
+// Run keeps expiring sessions after discovery, and returns when its context
+// ends, so shutdown can wait for it before closing the database.
+func TestAuthRunLastsUntilItsContextEnds(t *testing.T) {
+	e := newEnv(t)
+	select {
+	case <-e.authDone:
+		t.Fatal("Run returned while its context was live")
+	case <-time.After(50 * time.Millisecond):
+	}
+	e.stopAuth()
+	select {
+	case <-e.authDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run didn't return after its context ended")
 	}
 }
 

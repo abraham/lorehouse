@@ -42,7 +42,7 @@ type Updater interface {
 type Indexes interface {
 	Get(urlName string) *titleindex.Index
 	Building() (string, float64)
-	Rebuild(ctx context.Context, zimPath string) error
+	Rebuild(zimPath string) // queued; the index manager builds it in the background
 }
 
 type Config struct {
@@ -54,12 +54,12 @@ type Config struct {
 	Notifier *notify.Notifier
 	Logs     *LogBuffer
 	Hub      *Hub
-	DataDir  string
-	Client   *http.Client // for the upstream catalog; nil: http.DefaultClient
-	Log      *slog.Logger
-	// Base outlives requests: background work (index rebuilds) and the event
-	// producer stop with it.
-	Base context.Context
+	// Allowed rechecks an event stream's session at every ping, so a stream
+	// ends once its session is gone or no longer a fresh admin's.
+	Allowed func(*http.Request) bool
+	DataDir string
+	Client  *http.Client // for the upstream catalog; nil: http.DefaultClient
+	Log     *slog.Logger
 }
 
 type API struct {
@@ -76,16 +76,13 @@ func New(cfg Config) *API {
 	if cfg.Client == nil {
 		cfg.Client = &http.Client{Timeout: 30 * time.Second}
 	}
-	if cfg.Base == nil {
-		cfg.Base = context.Background()
-	}
 	if cfg.Hub == nil {
 		cfg.Hub = NewHub()
 	}
 	a := &API{cfg: cfg, mux: http.NewServeMux()}
 	m := a.mux
 	m.HandleFunc("GET /api/admin/status", a.status)
-	m.Handle("GET /api/admin/events", cfg.Hub)
+	m.Handle("GET /api/admin/events", cfg.Hub.Stream(cfg.Allowed))
 	m.HandleFunc("GET /api/admin/settings", a.getSettings)
 	m.HandleFunc("PUT /api/admin/settings", a.putSettings)
 	m.HandleFunc("GET /api/admin/catalog", a.catalog)
@@ -240,18 +237,18 @@ func (a *API) books(pins map[string]bool) []bookJSON {
 }
 
 // RunEvents publishes "progress" (updater and index builds, when they
-// change) and "library" (books changed) until the base context ends. "run"
+// change) and "library" (books changed) until ctx ends. "run"
 // is published by the updater's OnRunFinished callback instead, as a run can
 // start and end between two polls. Clients refetch the status on "run", "library" and
 // "reset".
-func (a *API) RunEvents() {
+func (a *API) RunEvents(ctx context.Context) {
 	t := time.NewTicker(time.Second)
 	defer t.Stop()
 	var lastProgress string
 	lastBooks := -1
 	for {
 		select {
-		case <-a.cfg.Base.Done():
+		case <-ctx.Done():
 			return
 		case <-t.C:
 		}
@@ -453,7 +450,7 @@ func (a *API) deleteVersion(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// rebuildIndex starts rebuilding a version's title index in the background.
+// rebuildIndex queues a version's title index to be rebuilt in the background.
 func (a *API) rebuildIndex(w http.ResponseWriter, r *http.Request) {
 	if a.cfg.Indexes == nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "title indexes unavailable"})
@@ -465,11 +462,7 @@ func (a *API) rebuildIndex(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no such version installed"})
 		return
 	}
-	go func() {
-		if err := a.cfg.Indexes.Rebuild(a.cfg.Base, b.Path); err != nil && a.cfg.Base.Err() == nil {
-			a.cfg.Log.Error("rebuilding title index failed", "book", b.URLName(), "err", err)
-		}
-	}()
+	a.cfg.Indexes.Rebuild(b.Path)
 	a.record(r, "index.rebuild", map[string]string{"file": file})
 	writeJSON(w, http.StatusAccepted, map[string]bool{"started": true})
 }

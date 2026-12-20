@@ -27,7 +27,8 @@ type Metrics interface {
 }
 
 // Manager keeps one open index per library book, builds missing ones one at
-// a time, and swaps indexes as the library changes.
+// a time, and swaps indexes as the library changes. Run does its background
+// work; Close waits for that to have stopped.
 type Manager struct {
 	Dir     string
 	ZimDir  string // an index whose ZIM is here is kept even before the ZIM is registered
@@ -41,6 +42,10 @@ type Manager struct {
 	lib      *kiwix.Library
 	building string
 	progress float64
+	rebuilds []string      // ZIM paths queued by Rebuild, for Run
+	wake     chan struct{} // tells Run there's something in rebuilds
+
+	closing sync.WaitGroup // indexes being closed once their queries finish
 }
 
 func (m *Manager) Path(urlName string) string { return filepath.Join(m.Dir, urlName+fileExt) }
@@ -94,16 +99,67 @@ func (m *Manager) build(ctx context.Context, zimPath string) error {
 	return nil
 }
 
-// Rebuild deletes a book's index and builds it again; suggestions fall back
-// to kiwix-serve meanwhile. It waits for any build in progress.
-func (m *Manager) Rebuild(ctx context.Context, zimPath string) error {
+// Run builds missing indexes (see Reconcile), then rebuilds the ones Rebuild
+// queues, one at a time, until ctx ends.
+func (m *Manager) Run(ctx context.Context) {
+	m.Reconcile(ctx)
+	wake := m.wakeChan()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-wake:
+		}
+		m.mu.Lock()
+		queued := m.rebuilds
+		m.rebuilds = nil
+		m.mu.Unlock()
+		for _, zimPath := range queued {
+			if ctx.Err() != nil {
+				return
+			}
+			if err := m.rebuild(ctx, zimPath); err != nil && ctx.Err() == nil {
+				m.Log.Error("rebuilding title index failed", "book", kiwix.Book{Path: zimPath}.URLName(), "err", err)
+			}
+		}
+	}
+}
+
+func (m *Manager) wakeChan() chan struct{} {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.wake == nil {
+		m.wake = make(chan struct{}, 1)
+	}
+	return m.wake
+}
+
+// Rebuild queues a book's index to be deleted and built again by Run;
+// suggestions fall back to kiwix-serve meanwhile. A book already queued
+// isn't queued twice.
+func (m *Manager) Rebuild(zimPath string) {
+	wake := m.wakeChan()
+	m.mu.Lock()
+	if !slices.Contains(m.rebuilds, zimPath) {
+		m.rebuilds = append(m.rebuilds, zimPath)
+	}
+	m.mu.Unlock()
+	select {
+	case wake <- struct{}{}:
+	default: // Run is already due to look
+	}
+}
+
+// rebuild deletes a book's index and builds it again. It waits for any
+// build in progress.
+func (m *Manager) rebuild(ctx context.Context, zimPath string) error {
 	m.buildMu.Lock()
 	defer m.buildMu.Unlock()
 	name := kiwix.Book{Path: zimPath}.URLName()
 	m.mu.Lock()
 	if x := m.open[name]; x != nil {
 		delete(m.open, name)
-		go func() { _ = x.Close() }() // waits for queries in flight
+		m.closeLater(x)
 	}
 	m.mu.Unlock()
 	if err := os.Remove(m.Path(name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -146,8 +202,7 @@ func (m *Manager) syncLocked() {
 	for name, x := range m.open {
 		if _, ok := want[name]; !ok {
 			delete(m.open, name)
-			// Queries in flight hold the index's read lock; Close waits for them.
-			go func() { _ = x.Close() }()
+			m.closeLater(x)
 		}
 	}
 	for name, zp := range want {
@@ -238,12 +293,20 @@ func (m *Manager) zimExists(urlName string) bool {
 	return err == nil
 }
 
-// Close closes every open index.
+// closeLater closes an index that's no longer served once the queries in
+// flight, which hold its read lock, are done. Call it with m.mu held.
+func (m *Manager) closeLater(x *Index) {
+	m.closing.Go(func() { _ = x.Close() })
+}
+
+// Close closes every open index and waits for those already being closed.
+// Stop Run first.
 func (m *Manager) Close() {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	for name, x := range m.open {
 		_ = x.Close()
 		delete(m.open, name)
 	}
+	m.mu.Unlock()
+	m.closing.Wait()
 }

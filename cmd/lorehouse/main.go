@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -113,6 +114,9 @@ func serve() error {
 		return fmt.Errorf("open %s: %w", cfg.DatabasePath(), err)
 	}
 	defer func() { _ = db.Close() }()
+	// Background services stop with ctx; shutdown waits for them before the
+	// deferred closes of the title indexes and the database run.
+	var background sync.WaitGroup
 	authn, err := auth.New(ctx, auth.Config{
 		PublicURL:    cfg.PublicURL,
 		Issuer:       cfg.OIDCIssuer,
@@ -127,7 +131,7 @@ func serve() error {
 		return fmt.Errorf("auth: %w", err)
 	}
 	if authn.Enabled() {
-		go authn.Run(ctx)
+		background.Go(func() { authn.Run(ctx) })
 	} else {
 		log.Info("sign-in disabled: OIDC_ISSUER_URL is not set")
 	}
@@ -177,7 +181,9 @@ func serve() error {
 	supDone := make(chan struct{})
 	go func() {
 		defer close(supDone)
-		_ = sup.Run(supCtx)
+		if err := sup.Run(supCtx); err != nil {
+			log.Error("kiwix-serve supervisor stopped", "err", err)
+		}
 	}()
 
 	notifier := notify.New(func() settings.Notify { return runtime.Get().Notify }, log.With("component", "notify"))
@@ -208,9 +214,9 @@ func serve() error {
 		log.Info("updater scheduled", "packs", n, "schedule", runtime.Get().Schedule, "next_run", upd.Status().NextRun)
 	}
 
-	// Build missing title indexes in the background; suggestions fall back
-	// to kiwix-serve until each is ready.
-	go titles.Reconcile(ctx)
+	// Build missing title indexes, then any rebuilds Settings asks for;
+	// suggestions fall back to kiwix-serve until each is ready.
+	background.Go(func() { titles.Run(ctx) })
 	api := content.New(content.Config{
 		PublicURL:   cfg.PublicURL,
 		KiwixAddr:   sup.Addr(),
@@ -227,9 +233,11 @@ func serve() error {
 		Indexes: titles,
 		Log:     log.With("component", "me"),
 	})
-	go userData.RunPurge(ctx, func() me.Retention {
-		u := runtime.Get().Users
-		return me.Retention{HistoryDays: u.HistoryRetentionDays, InactiveUserDays: u.InactiveUserDays}
+	background.Go(func() {
+		userData.RunPurge(ctx, func() me.Retention {
+			u := runtime.Get().Users
+			return me.Retention{HistoryDays: u.HistoryRetentionDays, InactiveUserDays: u.InactiveUserDays}
+		})
 	})
 
 	adminAPI := admin.New(admin.Config{
@@ -241,13 +249,11 @@ func serve() error {
 		Notifier: notifier,
 		Logs:     logs,
 		Hub:      hub,
+		Allowed:  func(r *http.Request) bool { return authn.StillAllowed(r, true) },
 		DataDir:  cfg.DataDir,
 		Log:      log.With("component", "admin"),
-		Base:     ctx,
 	})
-	go adminAPI.RunEvents()
-	// Settings streams end once their session is gone or no longer a fresh admin's.
-	hub.Allowed = func(r *http.Request) bool { return authn.StillAllowed(r, true) }
+	background.Go(func() { adminAPI.RunEvents(ctx) })
 
 	handler := server.New(server.Options{
 		Config:  cfg,
@@ -282,6 +288,8 @@ func serve() error {
 		MaxHeaderBytes:    64 << 10, // cookies and forwarding headers fit easily
 		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
 	}
+	// Settings event streams never go idle; end them so Shutdown doesn't wait them out.
+	srv.RegisterOnShutdown(hub.Close)
 	errc := make(chan error, 2)
 	go func() { errc <- srv.ListenAndServe() }()
 	log.Info("listening", "addr", cfg.ListenAddr)
@@ -314,11 +322,19 @@ func serve() error {
 	stop() // a listener failure must also cancel a running update, or Wait blocks until it finishes
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	_ = srv.Shutdown(shutdownCtx)
-	if msrv != nil {
-		_ = msrv.Shutdown(shutdownCtx)
+	for _, s := range []*http.Server{srv, msrv} {
+		if s == nil {
+			continue
+		}
+		if err := s.Shutdown(shutdownCtx); err != nil {
+			// Requests still running (a long /kiwix/raw download) are cut off,
+			// so none outlives the database.
+			log.Warn("closing connections still open after the shutdown timeout", "addr", s.Addr, "err", err)
+			_ = s.Close()
+		}
 	}
 	upd.Wait()
+	background.Wait()
 	stopSup()
 	<-supDone
 	if runErr != nil && !errors.Is(runErr, http.ErrServerClosed) {

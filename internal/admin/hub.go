@@ -31,15 +31,15 @@ const (
 // Hub fans events out to Settings pages over SSE. A ring buffer of recent
 // events lets a reconnecting client catch up from its Last-Event-ID.
 type Hub struct {
-	// Allowed rechecks a stream's session on every ping; a stream that's no
-	// longer allowed ends. Set it before serving.
-	Allowed func(*http.Request) bool
 	// MaxAge ends every stream after a while, so the browser reconnects
 	// through the admin guard; replay covers the gap. Default 2 minutes.
 	MaxAge time.Duration
-	// PingEvery is how often idle streams get a comment (and the Allowed
+	// PingEvery is how often idle streams get a comment (and the session
 	// recheck). Default 15 s.
 	PingEvery time.Duration
+
+	done      chan struct{} // closed by Close: every stream ends
+	closeOnce sync.Once
 
 	boot string // event IDs are boot-n, so IDs from before a restart are recognized
 	mu   sync.Mutex
@@ -51,8 +51,13 @@ type Hub struct {
 func NewHub() *Hub {
 	b := make([]byte, 4)
 	_, _ = rand.Read(b)
-	return &Hub{subs: map[chan Event]struct{}{}, boot: hex.EncodeToString(b), MaxAge: 2 * time.Minute, PingEvery: 15 * time.Second}
+	return &Hub{subs: map[chan Event]struct{}{}, boot: hex.EncodeToString(b), MaxAge: 2 * time.Minute, PingEvery: 15 * time.Second,
+		done: make(chan struct{})}
 }
+
+// Close ends every open stream, for server shutdown (http.Server.RegisterOnShutdown):
+// streams never go idle, so Shutdown would otherwise wait for its timeout.
+func (h *Hub) Close() { h.closeOnce.Do(func() { close(h.done) }) }
 
 // lastID parses a Last-Event-ID; ok is false for an ID from another boot
 // or one this hub never issued.
@@ -118,12 +123,17 @@ func (h *Hub) subscribe(lastID uint64) ([]Event, bool, chan Event, func()) {
 	}
 }
 
-// ServeHTTP streams events. It works through buffering proxies: no gzip,
-// X-Accel-Buffering: no, a flush after every event and a ping every 15 s.
-// When it can't replay everything since Last-Event-ID (too old, or from
-// before a restart), it sends "reset" so the client refetches the status.
-// Streams end after MaxAge, or at a ping when Allowed says no.
-func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+// Stream serves the event stream. It works through buffering proxies: no
+// gzip, X-Accel-Buffering: no, a flush after every event and a ping every
+// 15 s. When it can't replay everything since Last-Event-ID (too old, or
+// from before a restart), it sends "reset" so the client refetches the
+// status. allowed, when not nil, rechecks the request's session at every
+// ping; streams end when it says no, after MaxAge, or when the hub closes.
+func (h *Hub) Stream(allowed func(*http.Request) bool) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { h.serve(w, r, allowed) })
+}
+
+func (h *Hub) serve(w http.ResponseWriter, r *http.Request, allowed func(*http.Request) bool) {
 	rc := http.NewResponseController(w)
 	hdr := w.Header()
 	hdr.Set("Content-Type", "text/event-stream")
@@ -171,6 +181,8 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-r.Context().Done():
 			return
+		case <-h.done:
+			return
 		case <-maxAge.C:
 			return
 		case ev, ok := <-ch:
@@ -178,7 +190,7 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return // dropped for being slow: the client reconnects
 			}
 		case <-ping.C:
-			if h.Allowed != nil && !h.Allowed(r) {
+			if allowed != nil && !allowed(r) {
 				return // signed out, or no longer a fresh admin: the reconnect hits the guard
 			}
 			if !write(nil, "ping") {

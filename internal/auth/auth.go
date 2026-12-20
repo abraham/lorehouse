@@ -114,12 +114,18 @@ func (a *Auth) now() time.Time { return a.cfg.Now() }
 
 // Run discovers the provider, retrying with backoff while it's unreachable
 // (public routes keep working meanwhile), and expires old sessions hourly
-// whether or not the provider is reachable.
+// whether or not the provider is reachable. It returns once ctx ends.
 func (a *Auth) Run(ctx context.Context) {
 	if !a.Enabled() {
 		return
 	}
-	go a.expireSessions(ctx)
+	var wg sync.WaitGroup
+	wg.Go(func() { a.expireSessions(ctx) })
+	a.discoverUntilFound(ctx)
+	wg.Wait()
+}
+
+func (a *Auth) discoverUntilFound(ctx context.Context) {
 	backoff := time.Second
 	for a.provider() == nil {
 		p, err := a.discover(ctx)
