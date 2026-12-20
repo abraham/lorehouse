@@ -23,9 +23,11 @@ import (
 	"time"
 
 	"github.com/abraham/lorehouse/internal/auth"
+	"github.com/abraham/lorehouse/internal/disk"
 	"github.com/abraham/lorehouse/internal/httpjson"
 	"github.com/abraham/lorehouse/internal/kiwix"
 	"github.com/abraham/lorehouse/internal/notify"
+	"github.com/abraham/lorehouse/internal/opds"
 	"github.com/abraham/lorehouse/internal/realip"
 	"github.com/abraham/lorehouse/internal/settings"
 	"github.com/abraham/lorehouse/internal/store"
@@ -40,6 +42,8 @@ type Updater interface {
 	Resume(file string) error
 	Cancel(file string) error
 	DeleteVersion(ctx context.Context, file string) error
+	Pin(ctx context.Context, file string) error
+	Unpin(ctx context.Context, file string) error
 }
 
 type Indexes interface {
@@ -49,14 +53,13 @@ type Indexes interface {
 }
 
 // Store is what the admin API needs from the database: the audit log, update
-// runs, pins, user counts and signing everyone out. *store.Store implements it.
+// runs, pins (to show them; the updater sets them), user counts and signing
+// everyone out. *store.Store implements it.
 type Store interface {
 	Audit(ctx context.Context, userID int64, action, ip string, detail any, now time.Time) error
 	AuditLog(ctx context.Context, limit int) ([]store.AuditEntry, error)
 	Runs(ctx context.Context, limit int) ([]store.Run, error)
 	Pins(ctx context.Context) (map[string]bool, error)
-	Pin(ctx context.Context, file string, now time.Time) error
-	Unpin(ctx context.Context, file string) error
 	UserStats(ctx context.Context) (store.UserStats, error)
 	DeleteAllSessions(ctx context.Context) (int64, error)
 }
@@ -87,7 +90,7 @@ type API struct {
 	routes http.Handler
 
 	facetsMu sync.Mutex
-	facets   *updater.Facets
+	facets   *opds.Facets
 	facetsAt time.Time
 	facetsOf string
 }
@@ -210,15 +213,15 @@ func (a *API) status(w http.ResponseWriter, r *http.Request) {
 	if a.cfg.Updater != nil {
 		out["updater"] = a.cfg.Updater.Status()
 	}
-	disk := map[string]uint64{}
-	if free, err := updater.FreeBytes(a.cfg.DataDir); err == nil {
-		disk["free_bytes"] = free
+	space := map[string]uint64{}
+	if free, err := disk.Free(a.cfg.DataDir); err == nil {
+		space["free_bytes"] = free
 		out["disk_free_bytes"] = free
 	}
-	if total, err := updater.DiskSize(a.cfg.DataDir); err == nil {
-		disk["total_bytes"] = total
+	if total, err := disk.Size(a.cfg.DataDir); err == nil {
+		space["total_bytes"] = total
 	}
-	out["disk"] = disk
+	out["disk"] = space
 	httpjson.Write(w, http.StatusOK, out)
 }
 
@@ -341,8 +344,8 @@ func (a *API) catalog(w http.ResponseWriter, r *http.Request) {
 	if count == 0 {
 		count = 50
 	}
-	page, err := updater.Browse(r.Context(), a.cfg.Client, a.cfg.Settings.Get().Catalog,
-		updater.BrowseQuery{Query: q.Get("q"), Lang: q.Get("lang"), Category: q.Get("category"), Start: start, Count: count})
+	page, err := opds.Browse(r.Context(), a.cfg.Client, a.cfg.Settings.Get().Catalog,
+		opds.BrowseQuery{Query: q.Get("q"), Lang: q.Get("lang"), Category: q.Get("category"), Start: start, Count: count})
 	if err != nil {
 		a.upstream(w, err)
 		return
@@ -356,7 +359,7 @@ func (a *API) catalogFacets(w http.ResponseWriter, r *http.Request) {
 	a.facetsMu.Lock()
 	defer a.facetsMu.Unlock()
 	if a.facets == nil || a.facetsOf != catalog || time.Since(a.facetsAt) > time.Hour {
-		f, err := updater.CatalogFacets(r.Context(), a.cfg.Client, catalog)
+		f, err := opds.CatalogFacets(r.Context(), a.cfg.Client, catalog)
 		if err != nil {
 			a.upstream(w, err)
 			return
@@ -425,19 +428,23 @@ func (a *API) installed(file string) (kiwix.Book, bool) {
 }
 
 func (a *API) pin(w http.ResponseWriter, r *http.Request) {
-	file := r.PathValue("file")
-	if _, ok := a.installed(file); !ok {
-		httpjson.WriteError(w, http.StatusNotFound, "no such version installed")
+	if a.cfg.Updater == nil {
+		httpjson.WriteError(w, http.StatusServiceUnavailable, "updater_unavailable")
 		return
 	}
+	file := r.PathValue("file")
 	pin := filepath.Base(r.URL.Path) == "pin"
 	var err error
 	if pin {
-		err = a.cfg.Store.Pin(r.Context(), file, time.Now())
+		err = a.cfg.Updater.Pin(r.Context(), file)
 	} else {
-		err = a.cfg.Store.Unpin(r.Context(), file)
+		err = a.cfg.Updater.Unpin(r.Context(), file)
 	}
-	if err != nil {
+	switch {
+	case errors.Is(err, updater.ErrNotInstalled):
+		httpjson.WriteError(w, http.StatusNotFound, err.Error())
+		return
+	case err != nil:
 		httpjson.Fail(w, r, a.cfg.Log, err)
 		return
 	}

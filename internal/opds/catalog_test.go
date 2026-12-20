@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-package updater
+package opds
 
 import (
 	"encoding/hex"
@@ -9,8 +9,6 @@ import (
 	"os"
 	"strings"
 	"testing"
-
-	"github.com/abraham/lorehouse/internal/settings"
 )
 
 func TestParseCatalog(t *testing.T) {
@@ -20,7 +18,7 @@ func TestParseCatalog(t *testing.T) {
 	}
 	defer func() { _ = f.Close() }()
 	base, _ := url.Parse("https://library.kiwix.org/catalog/v2/entries")
-	r, err := parseCatalog(f, base, settings.Pack{Name: "wikipedia_en_knots", Flavour: "maxi"})
+	r, err := parseCatalog(f, base, "wikipedia_en_knots", "maxi")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,7 +27,7 @@ func TestParseCatalog(t *testing.T) {
 		t.Errorf("release = %+v", r)
 	}
 	_, _ = f.Seek(0, 0)
-	if _, err := parseCatalog(f, base, settings.Pack{Name: "wikipedia_en_knots", Flavour: "nopic"}); !errors.Is(err, ErrNotInCatalog) {
+	if _, err := parseCatalog(f, base, "wikipedia_en_knots", "nopic"); !errors.Is(err, ErrNotInCatalog) {
 		t.Errorf("missing flavour err = %v", err)
 	}
 }
@@ -44,7 +42,7 @@ func TestParseCatalogPicksNewestAndResolvesRelative(t *testing.T) {
 	  <link rel="http://opds-spec.org/acquisition/open-access" type="application/x-zim" href="/zim/x_maxi_2026-09.zim.meta4" length="90"/></entry>
 	</feed>`
 	base, _ := url.Parse("https://catalog.example/catalog/v2/entries")
-	r, err := parseCatalog(strings.NewReader(feed), base, settings.Pack{Name: "x", Flavour: "mini"})
+	r, err := parseCatalog(strings.NewReader(feed), base, "x", "mini")
 	if err != nil || r.File != "x_mini_2026-03.zim" || r.Meta4 != "https://catalog.example/zim/x_mini_2026-03.zim.meta4" {
 		t.Errorf("release = %+v, %v", r, err)
 	}

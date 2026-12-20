@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-package updater
+package opds
 
 import (
 	"context"

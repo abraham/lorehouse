@@ -16,6 +16,7 @@ import (
 
 	"github.com/robfig/cron/v3"
 
+	"github.com/abraham/lorehouse/internal/disk"
 	"github.com/abraham/lorehouse/internal/kiwix"
 	"github.com/abraham/lorehouse/internal/notify"
 	"github.com/abraham/lorehouse/internal/settings"
@@ -42,6 +43,7 @@ type Store interface {
 	FinishRun(ctx context.Context, id int64, status string, bytes int64, runErr string, detail any, now time.Time) error
 	Runs(ctx context.Context, limit int) ([]store.Run, error)
 	Pins(ctx context.Context) (map[string]bool, error)
+	Pin(ctx context.Context, file string, now time.Time) error
 	Unpin(ctx context.Context, file string) error
 }
 
@@ -79,7 +81,7 @@ type Config struct {
 	// deletes a version's index with it; nil skips both.
 	Indexes Indexes
 
-	FreeBytes       func(path string) (uint64, error) // nil uses statfs
+	FreeBytes       func(path string) (uint64, error) // nil uses disk.Free
 	CheckpointEvery int64                             // downloader checkpoint interval; 0 = 1 GiB
 	ReloadTimeout   time.Duration                     // wait for kiwix-serve to show a change; 0 = 60 s
 	Now             func() time.Time
@@ -155,7 +157,7 @@ func New(cfg Config) *Updater {
 		}}
 	}
 	if cfg.FreeBytes == nil {
-		cfg.FreeBytes = FreeBytes
+		cfg.FreeBytes = disk.Free
 	}
 	if cfg.ReloadTimeout == 0 {
 		cfg.ReloadTimeout = 60 * time.Second

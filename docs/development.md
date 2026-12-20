@@ -181,9 +181,13 @@ security), and a ruleset on `main` that requires `ci-required`.
   and update runs.
 - `internal/settings`: runtime settings stored in SQLite, seeded once from `config.yaml`, validated, with change
   listeners.
-- `internal/updater`: the scheduled updater. Reads the OPDS catalog and metalinks, downloads with resumable SHA-256
+- `internal/updater`: the scheduled updater. Finds each pack's newest release, downloads with resumable SHA-256
   checkpoints, mirror failover, a bandwidth cap and quiet hours, registers the new version, reloads kiwix-serve and
-  prunes old versions. A file lock keeps runs exclusive.
+  prunes old versions. It owns pins (`Pin`/`Unpin`), which protect versions from pruning. A file lock keeps runs
+  exclusive.
+- `internal/opds`: the Kiwix online library (library.kiwix.org): the newest release of a pack, the metalinks that
+  list its size, checksum and mirrors, and catalog browsing for Settings → Packs.
+- `internal/disk`: free and total space of a filesystem (`statfs`).
 - `internal/notify`: ntfy, webhook and Healthchecks.io notifications.
 - `internal/zim`: a minimal reader of ZIM directories (header, MIME types, paths, titles, redirects); it never
   decompresses content. `internal/zim/zimtest` writes small ZIMs for tests.

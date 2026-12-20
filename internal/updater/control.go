@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/abraham/lorehouse/internal/kiwix"
+	"github.com/abraham/lorehouse/internal/opds"
 )
 
 // Pause holds the download of file, keeping its progress, until Resume.
@@ -49,6 +50,34 @@ func (u *Updater) downloading(file string) bool {
 	return file != "" && u.dlFile == file
 }
 
+// Pin keeps an installed version from being pruned, whatever the retention.
+func (u *Updater) Pin(ctx context.Context, file string) error {
+	if err := u.checkInstalled(file); err != nil {
+		return err
+	}
+	return u.cfg.Store.Pin(ctx, file, u.cfg.Now())
+}
+
+// Unpin lets a version be pruned again, from the next run.
+func (u *Updater) Unpin(ctx context.Context, file string) error {
+	if err := u.checkInstalled(file); err != nil {
+		return err
+	}
+	return u.cfg.Store.Unpin(ctx, file)
+}
+
+// checkInstalled returns ErrNotInstalled unless the library has the file.
+func (u *Updater) checkInstalled(file string) error {
+	lib, err := u.cfg.Library.Read()
+	if err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(lib.Books, func(b kiwix.Book) bool { return filepath.Base(b.Path) == file }) {
+		return ErrNotInstalled
+	}
+	return nil
+}
+
 // DeleteVersion removes an installed version and its index. It refuses the
 // newest installed version of a configured pack (the next update would only
 // download it again) and waits for no run: it fails with ErrBusy during one.
@@ -75,7 +104,7 @@ func (u *Updater) DeleteVersion(ctx context.Context, file string) error {
 		if p.Name != b.Name || p.Flavour != b.Flavour {
 			continue
 		}
-		versions := packBooks(lib, Release{Pack: p, Lang: b.Language})
+		versions := packBooks(lib, opds.Release{Name: p.Name, Flavour: p.Flavour, Lang: b.Language})
 		newest := slices.MaxFunc(versions, func(x, y kiwix.Book) int { return strings.Compare(versionKey(x), versionKey(y)) })
 		if newest.Path == b.Path {
 			return ErrNewest

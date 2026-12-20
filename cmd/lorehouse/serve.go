@@ -19,6 +19,7 @@ import (
 	"github.com/abraham/lorehouse/internal/auth"
 	"github.com/abraham/lorehouse/internal/config"
 	"github.com/abraham/lorehouse/internal/content"
+	"github.com/abraham/lorehouse/internal/disk"
 	"github.com/abraham/lorehouse/internal/kiwix"
 	"github.com/abraham/lorehouse/internal/mcp"
 	"github.com/abraham/lorehouse/internal/me"
@@ -124,7 +125,7 @@ func newApp(ctx context.Context, cfg config.Config, log *slog.Logger, hub *admin
 	catalog.Store(kiwix.NewCatalog(lib))
 	log.Info("library loaded", "books", catalog.Load().Len())
 	a.metrics.BooksInstalled(len(lib.Books))
-	if free, err := updater.FreeBytes(cfg.DataDir); err == nil {
+	if free, err := disk.Free(cfg.DataDir); err == nil {
 		a.metrics.DiskFree(free)
 	}
 	a.titles = &titleindex.Manager{Dir: cfg.IndexDir(), ZimDir: cfg.ZimDir(), Log: log.With("component", "titleindex"), Metrics: a.metrics}

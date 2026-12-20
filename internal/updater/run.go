@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/abraham/lorehouse/internal/notify"
+	"github.com/abraham/lorehouse/internal/opds"
 	"github.com/abraham/lorehouse/internal/settings"
 )
 
@@ -143,7 +144,7 @@ func (u *Updater) updatePack(ctx context.Context, s settings.Settings, p setting
 	}
 	u.setStatus(func(st *Status) { st.Pack, st.File, st.Phase, st.Done, st.Total = p.String(), "", "catalog", 0, 0 })
 
-	rel, err := fetchRelease(ctx, u.cfg.Client, s.Catalog, p)
+	rel, err := opds.FetchRelease(ctx, u.cfg.Client, s.Catalog, p.Name, p.Flavour)
 	if err != nil {
 		return fail(err)
 	}

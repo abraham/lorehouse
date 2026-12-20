@@ -773,3 +773,30 @@ func TestStalePauseDoesNotHoldTheNextDownload(t *testing.T) {
 		t.Fatal("the download started paused")
 	}
 }
+
+func TestPinsNeedAnInstalledVersion(t *testing.T) {
+	e := newUEnv(t, withPacks(1, pack("wikipedia_en_all", "maxi")))
+	file := "wikipedia_en_all_maxi_2026-01.zim"
+	e.installed(file)
+	ctx := t.Context()
+	if err := e.u.Pin(ctx, file); err != nil {
+		t.Fatal(err)
+	}
+	if pins, _ := e.db.Pins(ctx); !pins[file] {
+		t.Error("not pinned")
+	}
+	if err := e.u.Unpin(ctx, file); err != nil {
+		t.Fatal(err)
+	}
+	if pins, _ := e.db.Pins(ctx); pins[file] {
+		t.Error("still pinned")
+	}
+	for name, call := range map[string]func(context.Context, string) error{"Pin": e.u.Pin, "Unpin": e.u.Unpin} {
+		if err := call(ctx, "wikipedia_en_all_maxi_1999-01.zim"); !errors.Is(err, ErrNotInstalled) {
+			t.Errorf("%s of a version that isn't installed = %v, want ErrNotInstalled", name, err)
+		}
+	}
+	if pins, _ := e.db.Pins(ctx); len(pins) != 0 {
+		t.Errorf("pins = %v", pins)
+	}
+}

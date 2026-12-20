@@ -14,12 +14,13 @@ import (
 
 	"github.com/abraham/lorehouse/internal/kiwix"
 	"github.com/abraham/lorehouse/internal/notify"
+	"github.com/abraham/lorehouse/internal/opds"
 	"github.com/abraham/lorehouse/internal/settings"
 )
 
 // install downloads, verifies and registers rel. A non-empty skip reason
 // means there wasn't enough space and nothing was changed.
-func (u *Updater) install(ctx context.Context, s settings.Settings, rel Release, log *slog.Logger) (int64, string, error) {
+func (u *Updater) install(ctx context.Context, s settings.Settings, rel opds.Release, log *slog.Logger) (int64, string, error) {
 	final := filepath.Join(u.cfg.ZimDir, rel.File)
 	if _, err := os.Stat(final); err == nil {
 		// An earlier run verified and moved the file but failed to register it.
@@ -105,8 +106,8 @@ func (u *Updater) install(ctx context.Context, s settings.Settings, rel Release,
 	return m4.Size, "", nil
 }
 
-func (u *Updater) meta4(ctx context.Context, rel Release) (Meta4, error) {
-	m4, err := fetchMeta4(ctx, u.cfg.Client, rel.Meta4)
+func (u *Updater) meta4(ctx context.Context, rel opds.Release) (opds.Meta4, error) {
+	m4, err := opds.FetchMeta4(ctx, u.cfg.Client, rel.Meta4)
 	if err != nil {
 		return m4, err
 	}
@@ -118,7 +119,7 @@ func (u *Updater) meta4(ctx context.Context, rel Release) (Meta4, error) {
 
 // registerExisting checks a file already in the ZIM directory against the
 // catalog's size and SHA-256 and registers it, instead of downloading it again.
-func (u *Updater) registerExisting(ctx context.Context, rel Release, final string, log *slog.Logger) error {
+func (u *Updater) registerExisting(ctx context.Context, rel opds.Release, final string, log *slog.Logger) error {
 	m4, err := u.meta4(ctx, rel)
 	if err != nil {
 		return err
@@ -132,7 +133,7 @@ func (u *Updater) registerExisting(ctx context.Context, rel Release, final strin
 }
 
 // register indexes and adds a verified file, then reloads kiwix-serve.
-func (u *Updater) register(ctx context.Context, rel Release, final string, log *slog.Logger) error {
+func (u *Updater) register(ctx context.Context, rel opds.Release, final string, log *slog.Logger) error {
 	if u.cfg.Indexes != nil {
 		u.setStatus(func(st *Status) { st.Phase = "index" })
 		if err := u.cfg.Indexes.Build(ctx, final); err != nil {
@@ -157,7 +158,7 @@ func (u *Updater) register(ctx context.Context, rel Release, final string, log *
 	return rerr
 }
 
-func (u *Updater) prune(ctx context.Context, s settings.Settings, rel Release, pins map[string]bool, log *slog.Logger) ([]string, error) {
+func (u *Updater) prune(ctx context.Context, s settings.Settings, rel opds.Release, pins map[string]bool, log *slog.Logger) ([]string, error) {
 	lib, err := u.cfg.Library.Read()
 	if err != nil {
 		return nil, err

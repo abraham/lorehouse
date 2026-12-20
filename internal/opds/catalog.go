@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 
-package updater
+// Package opds reads the Kiwix online library (library.kiwix.org): its OPDS
+// catalog feeds, for the newest release of a pack and for browsing, and the
+// Metalink files that list a release's size, checksum and mirrors.
+package opds
 
 import (
 	"context"
@@ -12,24 +15,22 @@ import (
 	"net/http"
 	"net/url"
 	"path"
-	"regexp"
 	"slices"
 	"strings"
 
-	"github.com/abraham/lorehouse/internal/settings"
+	"github.com/abraham/lorehouse/internal/kiwix"
 )
 
-// Release is the newest catalog entry for a pack.
+// Release is the newest catalog entry for a pack (a name and flavour).
 type Release struct {
-	Pack   settings.Pack
-	Lang   string // ISO 639-3, as in the catalog and library.xml
-	File   string // wikipedia_en_all_maxi_2026-08.zim
-	Date   string // 2026-08, from the file name
-	Meta4  string // URL of the metalink
-	Length int64  // approximate size from the catalog, for the space check
+	Name    string // wikipedia_en_all
+	Flavour string // maxi
+	Lang    string // ISO 639-3, as in the catalog and library.xml
+	File    string // wikipedia_en_all_maxi_2026-08.zim
+	Date    string // 2026-08, from the file name
+	Meta4   string // URL of the metalink
+	Length  int64  // approximate size from the catalog, for the space check
 }
-
-var fileDate = regexp.MustCompile(`_(\d{4}-\d{2})\.zim$`)
 
 // ErrNotInCatalog means the catalog has no entry for the pack's name and flavour.
 var ErrNotInCatalog = errors.New("not in the catalog")
@@ -48,15 +49,15 @@ type opdsFeed struct {
 	} `xml:"entry"`
 }
 
-// parseCatalog picks the newest entry matching p from an OPDS acquisition feed.
-func parseCatalog(r io.Reader, base *url.URL, p settings.Pack) (Release, error) {
+// parseCatalog picks the newest entry for name and flavour from an OPDS acquisition feed.
+func parseCatalog(r io.Reader, base *url.URL, name, flavour string) (Release, error) {
 	var f opdsFeed
 	if err := xml.NewDecoder(r).Decode(&f); err != nil {
 		return Release{}, fmt.Errorf("catalog: %w", err)
 	}
 	var found []Release
 	for _, e := range f.Entries {
-		if e.Name != p.Name || e.Flavour != p.Flavour {
+		if e.Name != name || e.Flavour != flavour {
 			continue
 		}
 		for _, l := range e.Links {
@@ -68,11 +69,12 @@ func parseCatalog(r io.Reader, base *url.URL, p settings.Pack) (Release, error) 
 				continue
 			}
 			file := strings.TrimSuffix(path.Base(u.Path), ".meta4")
-			m := fileDate.FindStringSubmatch(file)
-			if m == nil {
+			stem, isZIM := strings.CutSuffix(file, ".zim")
+			_, date, dated := kiwix.SplitDated(stem)
+			if !isZIM || !dated {
 				continue
 			}
-			found = append(found, Release{Pack: p, Lang: e.Language, File: file, Date: m[1], Meta4: u.String(), Length: l.Length})
+			found = append(found, Release{Name: name, Flavour: flavour, Lang: e.Language, File: file, Date: date, Meta4: u.String(), Length: l.Length})
 		}
 	}
 	if len(found) == 0 {
@@ -81,13 +83,14 @@ func parseCatalog(r io.Reader, base *url.URL, p settings.Pack) (Release, error) 
 	return slices.MaxFunc(found, func(a, b Release) int { return strings.Compare(a.Date, b.Date) }), nil
 }
 
-func fetchRelease(ctx context.Context, client *http.Client, catalog string, p settings.Pack) (Release, error) {
+// FetchRelease asks the catalog for the newest release of name and flavour.
+func FetchRelease(ctx context.Context, client *http.Client, catalog, name, flavour string) (Release, error) {
 	base, err := url.Parse(catalog)
 	if err != nil {
 		return Release{}, err
 	}
 	q := base.Query()
-	q.Set("name", p.Name)
+	q.Set("name", name)
 	q.Set("count", "-1")
 	u := *base
 	u.RawQuery = q.Encode()
@@ -95,7 +98,7 @@ func fetchRelease(ctx context.Context, client *http.Client, catalog string, p se
 	if err != nil {
 		return Release{}, fmt.Errorf("catalog: %w", err)
 	}
-	return parseCatalog(strings.NewReader(string(body)), base, p)
+	return parseCatalog(strings.NewReader(string(body)), base, name, flavour)
 }
 
 // Meta4 is the parts of a metalink (RFC 5854) the downloader needs.
@@ -156,7 +159,8 @@ func parseMeta4(r io.Reader) (Meta4, error) {
 	return m, nil
 }
 
-func fetchMeta4(ctx context.Context, client *http.Client, u string) (Meta4, error) {
+// FetchMeta4 reads the metalink at u.
+func FetchMeta4(ctx context.Context, client *http.Client, u string) (Meta4, error) {
 	body, err := get(ctx, client, u, 4<<20)
 	if err != nil {
 		return Meta4{}, fmt.Errorf("meta4: %w", err)

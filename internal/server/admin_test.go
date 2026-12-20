@@ -76,6 +76,7 @@ func TestAdminVersionsAndDownloads(t *testing.T) {
 	if r := adm.write("POST", "/api/admin/versions/"+file+"/unpin"); r.Code != 200 {
 		t.Errorf("unpin = %d", r.Code)
 	}
+	e.upd.errs = map[string]error{"pin nope.zim": updater.ErrNotInstalled}
 	if r := adm.write("POST", "/api/admin/versions/nope.zim/pin"); r.Code != http.StatusNotFound {
 		t.Errorf("pin unknown = %d", r.Code)
 	}
@@ -102,7 +103,7 @@ func TestAdminVersionsAndDownloads(t *testing.T) {
 	if r := adm.write("POST", "/api/admin/downloads/x.zim/explode"); r.Code != http.StatusNotFound {
 		t.Errorf("unknown action = %d", r.Code)
 	}
-	if got := strings.Join(e.upd.calls, ","); got != "delete "+file+",pause x.zim,resume x.zim,cancel x.zim" {
+	if got := strings.Join(e.upd.calls, ","); got != "pin "+file+",unpin "+file+",delete "+file+",pause x.zim,resume x.zim,cancel x.zim" {
 		t.Errorf("updater calls = %s", got)
 	}
 
@@ -160,7 +161,7 @@ func TestAdminCatalog(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		file := map[string]string{"/catalog/v2/entries": "opds-browse.xml", "/catalog/v2/languages": "opds-languages.xml",
 			"/catalog/v2/categories": "opds-categories.xml"}[r.URL.Path]
-		http.ServeFile(w, r, "../updater/testdata/"+file)
+		http.ServeFile(w, r, "../opds/testdata/"+file)
 	}))
 	defer upstream.Close()
 	if r := adm.send("PUT", "/api/admin/settings", `{"catalog":"`+upstream.URL+`/catalog/v2/entries"}`); r.Code != 200 {

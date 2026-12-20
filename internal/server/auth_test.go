@@ -53,8 +53,9 @@ type fakeUpdater struct {
 	mu       sync.Mutex
 	triggers []string
 	busy     bool
-	calls    []string // pause, resume, cancel and delete calls: "action file"
+	calls    []string // pause, resume, cancel, delete and pin calls: "action file"
 	errs     map[string]error
+	db       *store.Store // where pins go, as the real updater's do
 }
 
 func (f *fakeUpdater) act(action, file string) error {
@@ -72,6 +73,20 @@ func (f *fakeUpdater) Resume(file string) error { return f.act("resume", file) }
 func (f *fakeUpdater) Cancel(file string) error { return f.act("cancel", file) }
 func (f *fakeUpdater) DeleteVersion(_ context.Context, file string) error {
 	return f.act("delete", file)
+}
+
+func (f *fakeUpdater) Pin(ctx context.Context, file string) error {
+	if err := f.act("pin", file); err != nil {
+		return err
+	}
+	return f.db.Pin(ctx, file, time.Now())
+}
+
+func (f *fakeUpdater) Unpin(ctx context.Context, file string) error {
+	if err := f.act("unpin", file); err != nil {
+		return err
+	}
+	return f.db.Unpin(ctx, file)
 }
 
 func (f *fakeUpdater) Trigger(trigger string) error {
@@ -133,6 +148,7 @@ func newEnv(t *testing.T, opts ...envOpt) *env {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = e.db.Close() })
+	e.upd.db = e.db
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	a, err := auth.New(t.Context(), auth.Config{
 		PublicURL: cfg.PublicURL, Issuer: cfg.OIDCIssuer, ClientID: cfg.OIDCClientID, ClientSecret: cfg.OIDCClientSecret,

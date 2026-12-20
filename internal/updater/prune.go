@@ -8,21 +8,22 @@ import (
 	"strings"
 
 	"github.com/abraham/lorehouse/internal/kiwix"
+	"github.com/abraham/lorehouse/internal/opds"
 )
 
 // versionKey orders books of one pack: the date in the file name, falling back to library.xml's date.
 func versionKey(b kiwix.Book) string {
-	if m := fileDate.FindStringSubmatch(filepath.Base(b.Path)); m != nil {
-		return m[1]
+	if _, date, ok := kiwix.SplitDated(b.URLName()); ok {
+		return date
 	}
 	return b.Date
 }
 
 // packBooks returns the library's books for rel's pack: same name, flavour and language.
-func packBooks(lib *kiwix.Library, rel Release) []kiwix.Book {
+func packBooks(lib *kiwix.Library, rel opds.Release) []kiwix.Book {
 	var out []kiwix.Book
 	for _, b := range lib.Books {
-		if b.Name == rel.Pack.Name && b.Flavour == rel.Pack.Flavour && b.Language == rel.Lang {
+		if b.Name == rel.Name && b.Flavour == rel.Flavour && b.Language == rel.Lang {
 			out = append(out, b)
 		}
 	}
