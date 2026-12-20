@@ -18,11 +18,11 @@
   let current: AbortController | undefined;
   let typing: ReturnType<typeof setTimeout> | undefined;
 
-  $effect(() => {
+  function onFilter() {
     const f = filter.trim();
     clearTimeout(typing);
     typing = setTimeout(() => (search = f), 200);
-  });
+  }
 
   $effect(() => {
     void [list, show, sort, search];
@@ -90,7 +90,7 @@
       <button class={{ on: show === 'read' }} aria-pressed={show === 'read'} onclick={() => (show = 'read')}>Read</button>
     </div>
   {/if}
-  <input type="search" placeholder="Filter" aria-label="Filter" bind:value={filter} />
+  <input type="search" placeholder="Filter" aria-label="Filter" bind:value={filter} oninput={onFilter} />
   <select aria-label="Sort" bind:value={sort}>
     <option value="newest">Newest first</option>
     <option value="oldest">Oldest first</option>

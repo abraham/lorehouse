@@ -2,19 +2,17 @@
   import { send } from '../../lib/session.svelte';
   import { admin, saveSettings } from './state.svelte';
 
-  let draft = $state<{ ntfy: string; webhook: string; healthchecks: string } | null>(null);
+  // Each field is the saved value until edited; saving brings back the server's.
+  let ntfy = $derived(admin.settings?.notify.ntfy ?? '');
+  let webhook = $derived(admin.settings?.notify.webhook ?? '');
+  let healthchecks = $derived(admin.settings?.notify.healthchecks ?? '');
   let notice = $state('');
   let results = $state<Record<string, string> | null>(null);
 
-  $effect(() => {
-    if (admin.settings && !draft) draft = { ...admin.settings.notify };
-  });
-
   async function save(event: SubmitEvent) {
     event.preventDefault();
-    if (!draft) return;
     try {
-      await saveSettings({ notify: { ...draft } });
+      await saveSettings({ notify: { ntfy, webhook, healthchecks } });
       notice = 'Saved.';
     } catch (err) {
       notice = err instanceof Error ? err.message : String(err);
@@ -31,21 +29,21 @@
   }
 </script>
 
-{#if draft}
+{#if admin.settings}
   <form class="form" onsubmit={save}>
     <p class="muted">Lorehouse tells you when a new version is installed, a pack is skipped for lack of space, or an update fails.</p>
     <label
       >ntfy topic URL
-      <input type="url" bind:value={draft.ntfy} placeholder="https://ntfy.sh/my-lorehouse" />
+      <input type="url" bind:value={ntfy} placeholder="https://ntfy.sh/my-lorehouse" />
     </label>
     <label
       >Webhook URL
-      <input type="url" bind:value={draft.webhook} placeholder="https://example.com/hooks/lorehouse" />
+      <input type="url" bind:value={webhook} placeholder="https://example.com/hooks/lorehouse" />
       <span class="hint">Receives a JSON POST: event, title, message and time.</span>
     </label>
     <label
       >Healthchecks.io ping URL
-      <input type="url" bind:value={draft.healthchecks} placeholder="https://hc-ping.com/…" />
+      <input type="url" bind:value={healthchecks} placeholder="https://hc-ping.com/…" />
       <span class="hint">Pinged after every update; /fail when one fails.</span>
     </label>
     <div class="row">

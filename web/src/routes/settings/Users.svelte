@@ -2,18 +2,15 @@
   import { send } from '../../lib/session.svelte';
   import { admin, saveSettings } from './state.svelte';
 
-  let draft = $state<{ history_retention_days: number; inactive_user_days: number } | null>(null);
+  // Each field is the saved value until edited; saving brings back the server's.
+  let historyDays = $derived(admin.settings?.users.history_retention_days ?? 0);
+  let inactiveDays = $derived(admin.settings?.users.inactive_user_days ?? 0);
   let notice = $state('');
-
-  $effect(() => {
-    if (admin.settings && !draft) draft = { ...admin.settings.users };
-  });
 
   async function save(event: SubmitEvent) {
     event.preventDefault();
-    if (!draft) return;
     try {
-      await saveSettings({ users: { ...draft } });
+      await saveSettings({ users: { history_retention_days: historyDays, inactive_user_days: inactiveDays } });
       notice = 'Saved.';
     } catch (err) {
       notice = err instanceof Error ? err.message : String(err);
@@ -42,18 +39,18 @@
   </section>
 {/if}
 
-{#if draft}
+{#if admin.settings}
   <section>
     <h2>Privacy</h2>
     <form class="form" onsubmit={save}>
       <label
         >Keep history for (days)
-        <input type="number" min="0" bind:value={draft.history_retention_days} />
+        <input type="number" min="0" bind:value={historyDays} />
         <span class="hint">0 keeps it forever. Users can also pause or clear their own history.</span>
       </label>
       <label
         >Delete users inactive for (days)
-        <input type="number" min="0" bind:value={draft.inactive_user_days} />
+        <input type="number" min="0" bind:value={inactiveDays} />
         <span class="hint">Users who haven’t signed in for this long are deleted with their data. 0 never.</span>
       </label>
       <div class="row"><button type="submit">Save</button></div>

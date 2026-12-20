@@ -12,7 +12,7 @@
     autofocus = false,
   }: { value?: string; book?: string; large?: boolean; autofocus?: boolean } = $props();
 
-  let q = $state(''); // set from value by the effect below
+  let q = $derived(value); // the typed text until value changes
   let items = $state<Suggestion[]>([]);
   let active = $state(-1);
   let open = $state(false);
@@ -20,10 +20,6 @@
   let timer: ReturnType<typeof setTimeout> | undefined;
   let inflight: AbortController | undefined;
   const id = `suggest-${Math.random().toString(36).slice(2)}`;
-
-  $effect(() => {
-    q = value;
-  });
 
   $effect(() => {
     if (autofocus) input.focus();

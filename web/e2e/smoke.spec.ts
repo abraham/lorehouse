@@ -211,6 +211,14 @@ test('a new device keeps the default book chosen on another', async ({ page, bro
   expect(await serverDefaultBook(second)).toBe(book);
   await expect(second.getByLabel('Search in')).toHaveValue(book);
 
+  // The same for the account page, opened directly with nothing stored.
+  await second.evaluate(() => localStorage.clear());
+  await second.goto(new URL('/me/account', page.url()).href);
+  await expect(second.getByLabel('Default book')).toHaveValue(book);
+  await second.waitForTimeout(500);
+  expect(await serverDefaultBook(second)).toBe(book);
+
+  await second.goto(new URL('/', page.url()).href);
   await second.getByLabel('Search in').selectOption('');
   await expect.poll(() => serverDefaultBook(second)).toBe('');
   await other.close();

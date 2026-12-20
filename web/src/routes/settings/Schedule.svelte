@@ -1,21 +1,24 @@
 <script lang="ts">
   import { admin, saveSettings } from './state.svelte';
 
-  let draft = $state<{ schedule: string; catalog: string; min_free_gb: number; bandwidth_limit_mbps: number; quiet_hours: string } | null>(null);
+  // Each field is the saved value until edited; saving brings back the server's.
+  let schedule = $derived(admin.settings?.schedule ?? '');
+  let catalog = $derived(admin.settings?.catalog ?? '');
+  let minFreeGB = $derived(admin.settings?.min_free_gb ?? 0);
+  let bandwidthMbps = $derived(admin.settings?.bandwidth_limit_mbps ?? 0);
+  let quietHours = $derived(admin.settings?.quiet_hours ?? '');
   let notice = $state('');
-
-  $effect(() => {
-    const s = admin.settings;
-    if (s && !draft) {
-      draft = { schedule: s.schedule, catalog: s.catalog, min_free_gb: s.min_free_gb, bandwidth_limit_mbps: s.bandwidth_limit_mbps, quiet_hours: s.quiet_hours };
-    }
-  });
 
   async function save(event: SubmitEvent) {
     event.preventDefault();
-    if (!draft) return;
     try {
-      await saveSettings({ ...draft });
+      await saveSettings({
+        schedule,
+        catalog,
+        min_free_gb: minFreeGB,
+        bandwidth_limit_mbps: bandwidthMbps,
+        quiet_hours: quietHours,
+      });
       notice = 'Saved.';
     } catch (err) {
       notice = err instanceof Error ? err.message : String(err);
@@ -23,31 +26,31 @@
   }
 </script>
 
-{#if draft}
+{#if admin.settings}
   <form class="form" onsubmit={save}>
     <label
       >Update schedule
-      <input bind:value={draft.schedule} required />
+      <input bind:value={schedule} required />
       <span class="hint">Cron, in the container’s time zone (TZ). 0 4 * * * is every day at 04:00.</span>
     </label>
     <label
       >Minimum free space (GB)
-      <input type="number" min="0" step="1" bind:value={draft.min_free_gb} />
+      <input type="number" min="0" step="1" bind:value={minFreeGB} />
       <span class="hint">A download only starts if this much space would be left after it.</span>
     </label>
     <label
       >Bandwidth limit (Mbit/s)
-      <input type="number" min="0" step="1" bind:value={draft.bandwidth_limit_mbps} />
+      <input type="number" min="0" step="1" bind:value={bandwidthMbps} />
       <span class="hint">0 for no limit. Applies at once, also to a download in progress.</span>
     </label>
     <label
       >Quiet hours
-      <input bind:value={draft.quiet_hours} placeholder="08:00-23:00" />
+      <input bind:value={quietHours} placeholder="08:00-23:00" />
       <span class="hint">Downloads pause in this daily window. Empty for none.</span>
     </label>
     <label
       >Catalog
-      <input type="url" bind:value={draft.catalog} required />
+      <input type="url" bind:value={catalog} required />
       <span class="hint">The Kiwix OPDS feed new versions come from.</span>
     </label>
     <div class="row"><button type="submit">Save</button></div>

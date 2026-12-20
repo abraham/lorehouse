@@ -5,11 +5,6 @@
   import BookPicker from '../../components/BookPicker.svelte';
 
   let notice = $state('');
-  let book = $state(prefs.default_book);
-
-  $effect(() => {
-    if (book !== prefs.default_book) savePrefs({ default_book: book });
-  });
 
   async function revokeOthers() {
     try {
@@ -66,7 +61,7 @@
       <option value="wide">Wide</option>
     </select>
   </label>
-  <label>Default book <BookPicker bind:value={book} label="Default book" all="The largest installed" /></label>
+  <label>Default book <BookPicker bind:value={() => prefs.default_book, (book) => savePrefs({ default_book: book })} label="Default book" all="The largest installed" /></label>
 </div>
 
 <h2>Sessions</h2>

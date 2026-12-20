@@ -3,11 +3,8 @@
   import { admin, bytes, loadStatus, saveSettings, type AdminBook } from './state.svelte';
 
   let notice = $state('');
-  let keep = $state(0);
-
-  $effect(() => {
-    if (admin.settings && !keep) keep = admin.settings.keep;
-  });
+  // The saved value until edited; a save brings back the server's.
+  let keep = $derived(admin.settings?.keep ?? 0);
 
   // Versions grouped by pack, newest first (the server sorts them).
   const groups = $derived.by(() => {
@@ -45,10 +42,12 @@
 
 <section>
   <h2>Retention</h2>
-  <form class="row" onsubmit={saveKeep}>
-    <label>Versions to keep per pack <input type="number" min="1" max="100" bind:value={keep} class="keep" /></label>
-    <button type="submit">Save</button>
-  </form>
+  {#if admin.settings}
+    <form class="row" onsubmit={saveKeep}>
+      <label>Versions to keep per pack <input type="number" min="1" max="100" bind:value={keep} class="keep" /></label>
+      <button type="submit">Save</button>
+    </form>
+  {/if}
   <p class="muted">
     Older versions are deleted once the newest is installed; pinned ones are always kept. A download needs room for one
     more version.

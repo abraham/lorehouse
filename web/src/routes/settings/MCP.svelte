@@ -1,18 +1,16 @@
 <script lang="ts">
   import { admin, saveSettings } from './state.svelte';
 
-  let draft = $state<{ enabled: boolean; rate_per_min: number; concurrency_per_ip: number } | null>(null);
+  // Each field is the saved value until edited; saving brings back the server's.
+  let enabled = $derived(admin.settings?.mcp.enabled ?? false);
+  let ratePerMin = $derived(admin.settings?.mcp.rate_per_min ?? 0);
+  let concurrencyPerIP = $derived(admin.settings?.mcp.concurrency_per_ip ?? 0);
   let notice = $state('');
-
-  $effect(() => {
-    if (admin.settings && !draft) draft = { ...admin.settings.mcp };
-  });
 
   async function save(event: SubmitEvent) {
     event.preventDefault();
-    if (!draft) return;
     try {
-      await saveSettings({ mcp: { ...draft } });
+      await saveSettings({ mcp: { enabled, rate_per_min: ratePerMin, concurrency_per_ip: concurrencyPerIP } });
       notice = 'MCP settings saved.';
     } catch (err) {
       notice = err instanceof Error ? err.message : String(err);
@@ -24,16 +22,16 @@
   <code>{location.origin}/mcp</code> lets AI tools search and read the library, anonymously and read-only. The MCP guide in
   docs/mcp.md shows how to connect clients.
 </p>
-{#if draft}
+{#if admin.settings}
   <form class="form" onsubmit={save}>
-    <label class="check"><input type="checkbox" bind:checked={draft.enabled} /> Enabled</label>
+    <label class="check"><input type="checkbox" bind:checked={enabled} /> Enabled</label>
     <label
       >Requests per minute, per IP
-      <input type="number" min="1" max="100000" bind:value={draft.rate_per_min} />
+      <input type="number" min="1" max="100000" bind:value={ratePerMin} />
     </label>
     <label
       >Requests at once, per IP
-      <input type="number" min="1" max="1000" bind:value={draft.concurrency_per_ip} />
+      <input type="number" min="1" max="1000" bind:value={concurrencyPerIP} />
     </label>
     <div class="row"><button type="submit">Save</button></div>
     {#if notice}<p role="status">{notice}</p>{/if}

@@ -9,17 +9,13 @@
   const pageSize = 20;
   const q = $derived((void route.search, param('q')));
   const urlBook = $derived((void route.search, param('book')));
-  let book = $state('');
+  const book = $derived(library.loaded ? urlBook || defaultBook() : '');
   let hits = $state<SearchHit[]>([]);
   let total = $state(0);
   let loading = $state(false);
   let error = $state('');
   let active = $state(-1);
   let list: HTMLOListElement | undefined = $state();
-
-  $effect(() => {
-    if (library.loaded) book = urlBook || defaultBook();
-  });
 
   // Each query (or book) cancels the previous one's requests, so a slow
   // answer to an earlier search can't replace the current results.
