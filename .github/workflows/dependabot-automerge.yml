@@ -1,0 +1,28 @@
+name: Dependabot auto-merge
+
+# Turns on auto-merge for grouped patch and minor updates; GitHub merges them
+# once ci-required passes. Majors, kiwix-tools and the sign-in modules (go-oidc,
+# go-jose, x/oauth2) are in no group, so they always wait for a person.
+on: pull_request
+
+permissions: {}
+
+jobs:
+  automerge:
+    # The PR author, not github.actor, which can be spoofed. fetch-metadata
+    # also fails if anyone else has pushed commits to the branch.
+    if: github.event.pull_request.user.login == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - id: meta
+        uses: dependabot/fetch-metadata@v3.1.0
+      - if: >-
+          contains(fromJSON('["go-minor-patch", "npm-dev", "npm-prod", "actions", "base-images"]'), steps.meta.outputs.dependency-group) &&
+          contains(fromJSON('["version-update:semver-patch", "version-update:semver-minor"]'), steps.meta.outputs.update-type)
+        run: gh pr merge --auto --squash "$PR_URL"
+        env:
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          GH_TOKEN: ${{ github.token }}

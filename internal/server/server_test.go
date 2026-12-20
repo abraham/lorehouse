@@ -3,6 +3,7 @@
 package server
 
 import (
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -194,6 +195,9 @@ func TestSecurityHeaders(t *testing.T) {
 		if h.Get("Content-Security-Policy") == "" {
 			t.Errorf("%s has no CSP", target)
 		}
+		if !strings.Contains(h.Get("Permissions-Policy"), "camera=()") || h.Get("Cross-Origin-Opener-Policy") != "same-origin" {
+			t.Errorf("%s missing Permissions-Policy or COOP: %v", target, h)
+		}
 	}
 	local := newFixture(t, map[string]string{"PUBLIC_URL": "http://localhost:5173"})
 	if local.do("GET", "/").Header().Get("Strict-Transport-Security") != "" {
@@ -229,6 +233,52 @@ func TestRateLimitPerClientIP(t *testing.T) {
 	}
 	if rec := f.do("GET", "/kiwix/search", "X-Forwarded-For", "10.9.9.9"); rec.Code != 429 {
 		t.Errorf("spoofed X-Forwarded-For from an untrusted peer = %d, want 429", rec.Code)
+	}
+}
+
+func TestArticleRateLimit(t *testing.T) {
+	f := newFixture(t, map[string]string{"ARTICLE_RATE": "6"}) // burst 5
+	for i := range 5 {
+		if rec := f.do("GET", "/api/v1/article/b/A"); rec.Code == http.StatusTooManyRequests {
+			t.Fatalf("article %d was rate limited", i)
+		}
+	}
+	if rec := f.do("GET", "/api/v1/article/b/A"); rec.Code != http.StatusTooManyRequests {
+		t.Errorf("6th article = %d, want 429", rec.Code)
+	}
+	// Hover prefetches have their own bucket: a reader who has hovered over many
+	// links can still open one, and prefetching goes on after a burst of clicks.
+	prefetch := []string{"Purpose", "prefetch"}
+	for i := range 5 {
+		if rec := f.do("GET", "/api/v1/article/b/P", prefetch...); rec.Code == http.StatusTooManyRequests {
+			t.Fatalf("prefetch %d was rate limited by clicks", i)
+		}
+	}
+	if rec := f.do("GET", "/api/v1/article/b/P", prefetch...); rec.Code != http.StatusTooManyRequests {
+		t.Errorf("6th prefetch = %d, want 429", rec.Code)
+	}
+	other := newFixture(t, map[string]string{"ARTICLE_RATE": "6"})
+	for range 6 {
+		other.do("GET", "/api/v1/article/b/P", prefetch...)
+	}
+	if rec := other.do("GET", "/api/v1/article/b/A"); rec.Code == http.StatusTooManyRequests {
+		t.Error("prefetches used up the allowance for clicks")
+	}
+	// The original view isn't cleaned by Lorehouse, so it isn't in this bucket.
+	if rec := f.do("GET", "/kiwix/content/b/A"); rec.Code == http.StatusTooManyRequests {
+		t.Errorf("original view shares the article limit")
+	}
+}
+
+func TestBodyLimit(t *testing.T) {
+	var read error
+	h := limitMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, read = io.Copy(io.Discard, r.Body)
+	}), nil, nil)
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/x", strings.NewReader(strings.Repeat("x", maxBody+1))))
+	var mbe *http.MaxBytesError
+	if !errors.As(read, &mbe) {
+		t.Errorf("reading an oversized body: %v, want MaxBytesError", read)
 	}
 }
 

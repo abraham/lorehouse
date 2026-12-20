@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path"
 	"sort"
 	"strconv"
@@ -52,6 +53,22 @@ func Open(ctx context.Context, path string) (*Store, error) {
 }
 
 func (s *Store) Close() error { return s.db.Close() }
+
+// Backup writes a consistent copy of the database to dst, which must not
+// exist. It runs while the server is serving: VACUUM INTO reads one snapshot
+// and writes a compact file with no WAL to carry along.
+func (s *Store) Backup(ctx context.Context, dst string) error {
+	f, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	_ = f.Close()
+	if _, err := s.db.ExecContext(ctx, `VACUUM INTO ?`, dst); err != nil {
+		_ = os.Remove(dst)
+		return fmt.Errorf("store: backup: %w", err)
+	}
+	return nil
+}
 
 // migrate applies every embedded NNNN_name.sql file newer than the recorded version, each in its own transaction.
 func (s *Store) migrate(ctx context.Context) error {

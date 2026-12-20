@@ -47,10 +47,11 @@ cleanup() {
 trap cleanup EXIT
 
 docker run -d --name "$name" \
+  --read-only --tmpfs /tmp:size=64m --cap-drop ALL --security-opt no-new-privileges \
   -p "127.0.0.1:$port:8080" -p "127.0.0.1:$idp_port:$idp_port" \
   -e PUBLIC_URL="http://localhost:$port" -e TRUSTED_PROXIES=127.0.0.1/32 \
   -e OIDC_ISSUER_URL="http://127.0.0.1:$idp_port" -e OIDC_CLIENT_ID=lorehouse -e OIDC_CLIENT_SECRET=test-secret \
-  -e AUTH_RATE=10000 -e SEARCH_RATE=10000 \
+  -e AUTH_RATE=10000 -e SEARCH_RATE=10000 -e ARTICLE_RATE=10000 \
   -v "$work/data:/data" \
   "$image" >/dev/null
 docker run -d --name "$name-idp" --network "container:$name" \

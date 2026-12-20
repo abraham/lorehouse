@@ -9,6 +9,8 @@ updates:
     groups:
       go-minor-patch:
         update-types: [minor, patch]
+        # Sign-in and token-signature modules get their own PRs, which auto-merge leaves for review.
+        exclude-patterns: ['github.com/coreos/go-oidc*', 'github.com/go-jose/go-jose*', 'golang.org/x/oauth2']
 
   - package-ecosystem: npm
     directory: /web

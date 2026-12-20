@@ -120,9 +120,30 @@ all their data themselves under **Account**. Admins never see other users' lists
 
 ## Backups
 
-Only `lorehouse.db` holds data you can't download again. The image has no shell, so back it up from the host while
-the container is stopped, or take a filesystem snapshot (ZFS, Btrfs) of the whole volume, which includes the WAL files
-next to the database. ZIM files and indexes can be skipped: the updater fetches them again.
+Only `lorehouse.db` holds data you can't download again: users, bookmarks, history and settings. ZIM files and
+indexes can be skipped; the updater fetches and rebuilds them.
+
+Back it up while the server runs:
+
+```sh
+docker compose exec lorehouse lorehouse backup
+```
+
+This writes a consistent copy to `/data/backups/lorehouse-<UTC time>.db` (readable only by the container user) and
+prints its path. Give a file name to write somewhere else in the container, such as another mounted volume. It never
+overwrites a file. Copy the backups off the host with your usual tools, and delete old ones; Lorehouse doesn't.
+
+A filesystem snapshot (ZFS, Btrfs) of the whole volume also works, since it includes the WAL files next to the
+database.
+
+To restore:
+
+1. `docker compose stop lorehouse`
+2. Replace `lorehouse.db` in the volume with the backup, and delete `lorehouse.db-wal` and `lorehouse.db-shm` next to it.
+   The file must be owned by uid 65532 (or the `user:` set in compose).
+3. `docker compose start lorehouse`. Migrations bring an older backup up to date.
+
+Signed-in sessions are in the database too, so a restore signs everyone out of sessions created since the backup.
 
 ## Upgrades
 

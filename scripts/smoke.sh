@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Smoke-tests a built Lorehouse image with a tiny ZIM: startup, health,
-# SPA, kiwix proxy allowlist and alias resolution, metrics, and /licenses.
+# SPA, kiwix proxy allowlist and alias resolution, metrics, online backup and
+# /licenses. The container runs as compose.yaml runs it: read-only, no capabilities.
 # Usage: scripts/smoke.sh IMAGE   (ZIM_DIR caches the downloaded ZIM)
 set -euo pipefail
 
@@ -37,6 +38,7 @@ cleanup() {
 trap cleanup EXIT
 
 docker run -d --name "$name" \
+  --read-only --tmpfs /tmp:size=64m --cap-drop ALL --security-opt no-new-privileges \
   -p "127.0.0.1:$port:8080" -p "127.0.0.1:$metrics_port:9090" \
   -e PUBLIC_URL="http://localhost:$port" -e TRUSTED_PROXIES=127.0.0.1/32 \
   -v "$data:/data" \
@@ -143,6 +145,13 @@ for i in $(seq 1 30); do
   sleep 1
 done
 pass "docker health: healthy"
+
+backup=$(docker exec "$name" lorehouse backup) || fail "lorehouse backup failed"
+[ -s "$data/${backup#/data/}" ] || fail "backup $backup is missing or empty"
+if docker exec "$name" lorehouse backup "$backup" >/dev/null 2>&1; then
+  fail "backup overwrote $backup"
+fi
+pass "online backup: $backup"
 
 notices=$(mktemp -d)
 docker cp -q "$name:/licenses" "$notices/licenses"

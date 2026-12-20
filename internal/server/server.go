@@ -50,6 +50,8 @@ const (
 	groupHealth      = "health"
 	groupSearch      = "search"  // full-text search and random, through the API or kiwix
 	groupSuggest     = "suggest" // title suggestions, through the API or kiwix
+	groupArticle     = "article" // cleaned articles; the original view under /kiwix isn't processed
+	groupPrefetch    = "article_prefetch"
 	groupKiwixRaw    = "kiwix_raw"
 	groupKiwix       = "kiwix"
 	groupAssets      = "assets"
@@ -72,6 +74,8 @@ func group(p string) string {
 		return groupSearch
 	case strings.HasPrefix(p, "/kiwix/suggest"), p == "/api/v1/suggest":
 		return groupSuggest
+	case strings.HasPrefix(p, "/api/v1/article/"):
+		return groupArticle
 	case strings.HasPrefix(p, "/kiwix/raw/"):
 		return groupKiwixRaw
 	case p == "/kiwix" || strings.HasPrefix(p, "/kiwix/"):
@@ -190,7 +194,12 @@ func New(o Options) http.Handler {
 	limits := map[string]*ratelimit.Limiter{
 		groupSearch:  ratelimit.New(cfg.SearchRate, burst(cfg.SearchRate), 100_000),
 		groupSuggest: ratelimit.New(cfg.SuggestRate, burst(cfg.SuggestRate), 100_000),
-		groupAuth:    ratelimit.New(cfg.AuthRate, burst(cfg.AuthRate), 100_000),
+		groupArticle: ratelimit.New(cfg.ArticleRate, burst(cfg.ArticleRate), 100_000),
+		// The reader's hover prefetches get their own bucket, so they can't use
+		// up the allowance a click needs. Sending the header only buys a client
+		// a second bucket of the same size.
+		groupPrefetch: ratelimit.New(cfg.ArticleRate, burst(cfg.ArticleRate), 100_000),
+		groupAuth:     ratelimit.New(cfg.AuthRate, burst(cfg.AuthRate), 100_000),
 	}
 	var h http.Handler = mux
 	h = limitMiddleware(h, limits, o.Metrics)

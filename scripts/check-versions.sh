@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Keeps toolchain versions in sync with their single sources of truth:
 # - the Dockerfile golang image must be >= the go.mod `go` directive (and toolchain, if set);
-# - the Dockerfile node image must match web/package.json engines.node.
+# - the Dockerfile node image must match web/package.json engines.node;
+# - KIWIX_BUILD_REF must be the kiwix-build tag that built the kiwix-tools image's version.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -32,6 +33,16 @@ if [ "$docker_node" = "$engines_node" ]; then
   echo "ok: Dockerfile node $docker_node = web/package.json engines.node $engines_node"
 else
   echo "FAIL: Dockerfile node $docker_node != web/package.json engines.node $engines_node"
+  fail=1
+fi
+kiwix_tools=$(sed -nE 's/^FROM .*kiwix-tools:([0-9.]+)@.* AS kiwix$/\1/p' Dockerfile)
+kiwix_build=$(sed -nE 's/^ARG KIWIX_BUILD_REF=(.+)$/\1/p' Dockerfile)
+versions=$(curl -fsSL --retry 3 "https://raw.githubusercontent.com/kiwix/kiwix-build/$kiwix_build/kiwixbuild/versions.py")
+if grep -qE "^ +\"kiwix-tools\": \"$kiwix_tools\"," <<<"$versions" && grep -qE '^ +"kiwix-tools": 0,' <<<"$versions"; then
+  echo "ok: kiwix-build $kiwix_build first released kiwix-tools $kiwix_tools"
+else
+  echo "FAIL: kiwix-build $kiwix_build didn't release kiwix-tools $kiwix_tools; set KIWIX_BUILD_REF in the Dockerfile to the"
+  echo "      tag whose kiwixbuild/versions.py has \"kiwix-tools\": \"$kiwix_tools\" and release_versions \"kiwix-tools\": 0"
   fail=1
 fi
 exit $fail

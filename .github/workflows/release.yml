@@ -1,0 +1,121 @@
+name: Release
+
+# A v* tag on a commit that passed CI builds both architectures, smoke-tests
+# amd64, and publishes the image together with a GitHub release that carries
+# the third-party licenses and the source of every library in the GPL
+# kiwix-tools binaries. The release is created as a draft before the image is
+# pushed and published after it, so the image is never public without its
+# source. No caches are restored: what's published is built from the tag alone.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  # The tagged commit must have passed ci-required (Go tests, e2e, arm64, ...).
+  # Tag a commit on main after its CI run; a run still in progress is awaited.
+  ci-passed:
+    runs-on: ubuntu-latest
+    permissions:
+      checks: read
+    steps:
+      - name: Wait for ci-required on ${{ github.sha }}
+        run: |
+          for i in $(seq 1 90); do
+            result=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?check_name=ci-required" \
+              --jq '.check_runs | sort_by(.started_at) | last | "\(.status // "missing") \(.conclusion // "")"')
+            case "$result" in
+              "completed success") echo "ci-required passed"; exit 0 ;;
+              completed*) echo "::error::ci-required is '$result' on this commit"; exit 1 ;;
+              missing*) [ "$i" -ge 10 ] && { echo "::error::CI never ran on this commit; tag a commit on main"; exit 1; } ;;
+            esac
+            echo "ci-required: $result; waiting"
+            sleep 30
+          done
+          echo "::error::ci-required didn't finish in 45 minutes"
+          exit 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  publish:
+    needs: ci-passed
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # the GitHub release and its assets
+      packages: write # push to ghcr.io
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    env:
+      TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v4.4.1
+      - id: meta
+        uses: docker/metadata-action@v6.2.0
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{major}}
+      - name: Build amd64 for the smoke test
+        uses: docker/build-push-action@v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64
+          build-args: VERSION=${{ steps.meta.outputs.version }}
+          tags: lorehouse:release
+          load: true
+      - run: scripts/smoke.sh lorehouse:release
+      - name: Release assets
+        run: |
+          mkdir -p dist
+          id=$(docker create lorehouse:release)
+          docker cp -q "$id:/licenses" dist/licenses
+          docker rm "$id" >/dev/null
+          tar -C dist -czf dist/third-party-licenses.tar.gz licenses
+          # kiwix-tools, libkiwix, libzim and kiwix-build (recipes and patches)
+          # at the exact versions in the image, as listed by the image itself.
+          grep -oE 'https://github.com/[^ ]+/archive/refs/tags/[^ ]+\.tar\.gz' dist/licenses/kiwix-tools/SOURCE.md |
+            while read -r url; do
+              repo=$(echo "$url" | cut -d/ -f5)
+              version=$(basename "$url" .tar.gz)
+              curl -fsSL --retry 3 -o "dist/$repo-$version-source.tar.gz" "$url"
+            done
+          # Every other library in the static binaries, as pinned by that kiwix-build tag.
+          python3 scripts/kiwix-sources.py dist/licenses/kiwix-tools/SOURCE.md dist
+          ls -l dist
+      - name: Create the release as a draft
+        run: |
+          # A draft left by a failed run is replaced; a published release is never touched.
+          if [ "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft -q .isDraft 2>/dev/null)" = true ]; then
+            gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes
+          fi
+          flags=()
+          case "$TAG" in *-*) flags+=(--prerelease) ;; esac
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --generate-notes "${flags[@]}" \
+            dist/*.tar.gz dist/*.tar
+      - uses: docker/login-action@v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Push linux/amd64 and linux/arm64
+        uses: docker/build-push-action@v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          build-args: VERSION=${{ steps.meta.outputs.version }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          push: true
+          provenance: mode=max
+          sbom: true
+      - name: Publish the release
+        run: gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false

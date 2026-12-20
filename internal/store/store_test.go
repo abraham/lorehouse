@@ -5,6 +5,8 @@ package store
 import (
 	"bytes"
 	"errors"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -164,5 +166,53 @@ func TestSettingsPinsRuns(t *testing.T) {
 	if err != nil || len(runs) != 2 || runs[0].ID != stale || runs[0].Status != "interrupted" ||
 		runs[1].Status != "ok" || runs[1].Bytes != 42 || string(runs[1].Detail) != `{"packs":1}` {
 		t.Fatalf("runs = %+v, %v", runs, err)
+	}
+}
+
+func TestBackup(t *testing.T) {
+	s := open(t)
+	ctx := t.Context()
+	if _, err := s.UpsertUser(ctx, "https://idp", "ada", "ada@example.com", "Ada", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	// A write in progress on the live database neither blocks the backup nor ends up in it.
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `INSERT INTO users (iss, sub, email, name, created_at, last_login_at) VALUES ('https://idp', 'bob', '', 'Bob', 0, 0)`); err != nil {
+		t.Fatal(err)
+	}
+
+	dst := filepath.Join(t.TempDir(), "backup.db")
+	if err := s.Backup(ctx, dst); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Stat(dst); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Errorf("backup file: %v %v, want mode 0600", fi.Mode(), err)
+	}
+	if err := s.Backup(ctx, dst); !errors.Is(err, fs.ErrExist) {
+		t.Errorf("backup over an existing file: %v, want ErrExist", err)
+	}
+
+	b, err := Open(ctx, dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = b.Close() }()
+	var names []string
+	rows, err := b.db.QueryContext(ctx, `SELECT name FROM users ORDER BY name`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var n string
+		_ = rows.Scan(&n)
+		names = append(names, n)
+	}
+	_ = rows.Close()
+	if len(names) != 1 || names[0] != "Ada" {
+		t.Errorf("users in the backup = %v, want [Ada]", names)
 	}
 }

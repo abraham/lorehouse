@@ -92,12 +92,22 @@ func logMiddleware(next http.Handler, log *slog.Logger, m *metrics.Metrics) http
 // JSON errors, 404s). The SPA and the kiwix proxy replace it.
 const defaultCSP = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'"
 
+// permissionsPolicy turns off device APIs that neither the app nor ZIM pages use.
+const permissionsPolicy = "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()"
+
+// maxBody caps every request body. Handlers that read one set tighter limits;
+// this is the backstop for any that don't.
+const maxBody = 1 << 20
+
 func headersMiddleware(next http.Handler, https bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "same-origin")
 		h.Set("Content-Security-Policy", defaultCSP)
+		h.Set("Permissions-Policy", permissionsPolicy)
+		// Pages opened from Lorehouse (such as external links in articles) get no handle on its window.
+		h.Set("Cross-Origin-Opener-Policy", "same-origin")
 		if https {
 			h.Set("Strict-Transport-Security", "max-age=31536000")
 		}
@@ -117,6 +127,9 @@ const defaultDeadline = time.Minute
 func limitMiddleware(next http.Handler, limits map[string]*ratelimit.Limiter, m *metrics.Metrics) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		g := group(r.URL.Path)
+		if g == groupArticle && r.Header.Get("Purpose") == "prefetch" {
+			g = groupPrefetch
+		}
 		d, ok := deadlines[g]
 		if !ok {
 			d = defaultDeadline
@@ -124,6 +137,9 @@ func limitMiddleware(next http.Handler, limits map[string]*ratelimit.Limiter, m 
 		if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(d)); err != nil && !errors.Is(err, http.ErrNotSupported) {
 			http.Error(w, "internal server error", http.StatusInternalServerError)
 			return
+		}
+		if r.Body != nil && r.Body != http.NoBody {
+			r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 		}
 		if l := limits[g]; l != nil {
 			if ok, wait := l.Allow(realip.FromContext(r.Context())); !ok {

@@ -34,6 +34,7 @@ type Config struct {
 
 	SearchRate  int // per IP per minute: full-text search and random
 	SuggestRate int // per IP per minute: typeahead
+	ArticleRate int // per IP per minute: cleaned articles from /api/v1/article
 	AuthRate    int // per IP per minute: /auth/* (sign-in, callback, logout)
 
 	// OIDC sign-in. Optional as a set: without OIDC_ISSUER_URL, reading and
@@ -89,6 +90,7 @@ func Load(getenv func(string) string) (Config, error) {
 		MCPMaxInflight: num("MCP_MAX_INFLIGHT", 32, 1, 10_000),
 		SearchRate:     num("SEARCH_RATE", 30, 1, 100000),
 		SuggestRate:    num("SUGGEST_RATE", 300, 1, 100000),
+		ArticleRate:    num("ARTICLE_RATE", 120, 1, 100000),
 		AuthRate:       num("AUTH_RATE", 30, 1, 100000),
 
 		// Kept exactly as given: discovery requires the issuer to match byte for

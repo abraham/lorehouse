@@ -5,10 +5,12 @@ package kiwix
 import (
 	"context"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
 	"strings"
+	"time"
 )
 
 // SandboxCSP is set on every proxied response, replacing kiwix-serve's own
@@ -49,6 +51,15 @@ func NewProxy(addr string, ready func() bool, catalog func() *Catalog, log *slog
 	target := &url.URL{Scheme: "http", Host: addr}
 	p := &Proxy{ready: ready, catalog: catalog, log: log}
 	p.rp = &httputil.ReverseProxy{
+		Transport: &http.Transport{
+			DialContext: (&net.Dialer{Timeout: 5 * time.Second}).DialContext,
+			// A page pulls dozens of images at once; reuse loopback connections
+			// instead of opening one per request (the default keeps 2).
+			MaxIdleConnsPerHost: 64,
+			IdleConnTimeout:     90 * time.Second,
+			// A wedged kiwix-serve answers 502 instead of holding requests open.
+			ResponseHeaderTimeout: time.Minute,
+		},
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(target)
 			pr.Out.Host = target.Host

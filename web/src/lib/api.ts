@@ -67,15 +67,35 @@ export const content = {
 };
 
 const prefetched = new Set<string>();
+const maxPrefetching = 2;
+let prefetching = 0;
+let prefetchPausedUntil = 0;
 
-/** Warms the HTTP cache for an article, e.g. when a link is hovered. */
+/**
+ * Warms the HTTP cache for an article when its link is hovered. At most two
+ * run at once, and a 429 pauses them for the Retry-After time. The Purpose
+ * header puts them in their own rate-limit bucket, so prefetching never uses
+ * up the allowance a click needs.
+ */
 export function prefetchArticle(href: string) {
+  if (prefetching >= maxPrefetching || Date.now() < prefetchPausedUntil) return;
   const parts = parseWikiPath(new URL(href, location.href).pathname);
   if (!parts) return;
   const url = articleURL(parts.book, parts.path);
   if (prefetched.has(url) || prefetched.size > 200) return;
   prefetched.add(url);
-  fetch(url, { priority: 'low' } as RequestInit).catch(() => prefetched.delete(url));
+  prefetching++;
+  fetch(url, { priority: 'low', headers: { Purpose: 'prefetch' } } as RequestInit)
+    .then(async (res) => {
+      if (res.ok) {
+        await res.arrayBuffer(); // read it all, so the browser caches the whole response
+        return;
+      }
+      prefetched.delete(url);
+      if (res.status === 429) prefetchPausedUntil = Date.now() + (Number(res.headers.get('Retry-After')) || 10) * 1000;
+    })
+    .catch(() => prefetched.delete(url))
+    .finally(() => prefetching--);
 }
 
 export function formatDate(unix: number): string {

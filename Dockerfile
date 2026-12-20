@@ -58,6 +58,10 @@ FROM ghcr.io/kiwix/kiwix-tools:3.8.2@sha256:2914a200ff64e0861c82733010eb7583d173
 
 # The same tag and digest on the build platform, so --version runs natively.
 FROM --platform=$BUILDPLATFORM ghcr.io/kiwix/kiwix-tools:3.8.2@sha256:2914a200ff64e0861c82733010eb7583d17334dde4d7248b9d9aa7b2f7b5a36d AS kiwix-meta
+# The kiwix-build tag that built these binaries: the one whose versions.py first
+# releases this kiwix-tools version (release_versions "kiwix-tools": 0). Update
+# it with the kiwix-tools image; scripts/check-versions.sh checks they match.
+ARG KIWIX_BUILD_REF=r_100
 RUN set -e; mkdir -p /licenses/kiwix-tools; \
     out=$(kiwix-serve --version); \
     v=$(echo "$out" | awk 'NR==1 { print $2 }'); \
@@ -76,9 +80,11 @@ RUN set -e; mkdir -p /licenses/kiwix-tools; \
       echo "- kiwix-tools $v: https://github.com/kiwix/kiwix-tools/archive/refs/tags/$v.tar.gz"; \
       echo "- libkiwix $(dep libkiwix): https://github.com/kiwix/libkiwix/archive/refs/tags/$(dep libkiwix).tar.gz"; \
       echo "- libzim $(dep libzim): https://github.com/openzim/libzim/archive/refs/tags/$(dep libzim).tar.gz"; \
-      echo "- Static build recipes and the other bundled libraries: https://github.com/kiwix/kiwix-build"; \
+      echo "- kiwix-build $KIWIX_BUILD_REF, the static build recipes and patches: https://github.com/kiwix/kiwix-build/archive/refs/tags/$KIWIX_BUILD_REF.tar.gz"; \
+      echo "- Every other bundled library (Xapian, ICU, curl, libmicrohttpd, pugixml, zstd, xz, zlib, ...), as pinned by"; \
+      echo "  kiwix-build $KIWIX_BUILD_REF: kiwix-tools-$v-dependency-sources.tar"; \
       echo; \
-      echo "Each Lorehouse release attaches the corresponding source archive: https://github.com/abraham/lorehouse/releases"; \
+      echo "Each Lorehouse release attaches all of these archives: https://github.com/abraham/lorehouse/releases"; \
     } > /licenses/kiwix-tools/SOURCE.md
 
 # 4. Runtime.

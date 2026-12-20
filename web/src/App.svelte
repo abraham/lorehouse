@@ -65,9 +65,20 @@
     navigate(url.pathname + url.search + url.hash);
   }
 
+  // Prefetch an article once the pointer rests on its link, not on every link
+  // it crosses on the way somewhere else.
+  const hoverDelay = 100;
+  let hovered: HTMLAnchorElement | null = null;
+  let hoverTimer: ReturnType<typeof setTimeout> | undefined;
+
   function onHover(event: MouseEvent) {
-    const link = (event.target as Element).closest?.('a');
-    if (link?.pathname.startsWith('/wiki/') && link.origin === location.origin) prefetchArticle(link.href);
+    const link = (event.target as Element).closest?.('a') ?? null;
+    if (link === hovered) return;
+    hovered = link;
+    clearTimeout(hoverTimer);
+    if (link?.pathname.startsWith('/wiki/') && link.origin === location.origin) {
+      hoverTimer = setTimeout(() => prefetchArticle(link.href), hoverDelay);
+    }
   }
 </script>
 

@@ -156,3 +156,32 @@ test('a slow answer to an earlier search never replaces the current results', as
   await page.waitForTimeout(2500); // the bowline answer would land now
   expect(await page.locator('.results a').allTextContents()).toEqual(titles);
 });
+
+test('hovering prefetches only the link the pointer rests on', async ({ page }) => {
+  await page.goto(`/wiki/${book}/Bowline`);
+  const links = page.locator('.article-body a[href^="/wiki/"]');
+  await expect(links.first()).toBeVisible();
+  const prefetches: string[] = [];
+  page.on('request', (req) => {
+    if (req.headers()['purpose'] === 'prefetch') prefetches.push(req.url());
+  });
+
+  // Sweep across every visible link without stopping, as on the way to something else.
+  const viewport = page.viewportSize()!;
+  const boxes = [];
+  for (const link of await links.all()) {
+    const box = await link.boundingBox();
+    if (box && box.y > 0 && box.y + box.height < viewport.height) boxes.push(box);
+  }
+  expect(boxes.length).toBeGreaterThan(5);
+  for (const box of boxes) await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.getByRole('heading', { level: 1 }).hover();
+  await page.waitForTimeout(300);
+  expect(prefetches).toEqual([]);
+
+  // Resting on a link prefetches it, once.
+  await links.first().hover();
+  await expect.poll(() => prefetches.length).toBe(1);
+  await page.waitForTimeout(300);
+  expect(prefetches).toHaveLength(1);
+});

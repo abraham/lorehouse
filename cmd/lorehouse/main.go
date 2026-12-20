@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
@@ -40,19 +41,23 @@ var version = "dev"
 const usage = `usage: lorehouse <command>
 
 commands:
-  serve        run the server (configured by environment variables)
-  migrate      apply database migrations and exit (DATA_DIR, default /data)
-  healthcheck  exit 0 if the local server answers /healthz (for container HEALTHCHECK)
-  version      print the version
+  serve          run the server (configured by environment variables)
+  migrate        apply database migrations and exit (DATA_DIR, default /data)
+  backup [file]  copy the database while the server runs; the default file is
+                 DATA_DIR/backups/lorehouse-<UTC time>.db
+  healthcheck    exit 0 if the local server answers /healthz (for container HEALTHCHECK)
+  version        print the version
 `
 
 func main() {
-	if len(os.Args) != 2 {
+	if len(os.Args) < 2 || len(os.Args) > 2 && os.Args[1] != "backup" || len(os.Args) > 3 {
 		fmt.Fprint(os.Stderr, usage)
 		os.Exit(2)
 	}
 	var err error
 	switch os.Args[1] {
+	case "backup":
+		err = backup(os.Args[2:], time.Now())
 	case "serve":
 		err = serve()
 	case "migrate":
@@ -274,6 +279,7 @@ func serve() error {
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		IdleTimeout:       2 * time.Minute,
+		MaxHeaderBytes:    64 << 10, // cookies and forwarding headers fit easily
 		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
 	}
 	errc := make(chan error, 2)
@@ -284,7 +290,16 @@ func serve() error {
 	if cfg.MetricsAddr != "" {
 		mux := http.NewServeMux()
 		mux.Handle("GET /metrics", m.Handler())
-		msrv = &http.Server{Addr: cfg.MetricsAddr, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+		msrv = &http.Server{
+			Addr:              cfg.MetricsAddr,
+			Handler:           mux,
+			ReadHeaderTimeout: 10 * time.Second,
+			ReadTimeout:       10 * time.Second,
+			WriteTimeout:      30 * time.Second,
+			IdleTimeout:       2 * time.Minute,
+			MaxHeaderBytes:    16 << 10,
+			ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
+		}
 		go func() { errc <- msrv.ListenAndServe() }()
 		log.Info("metrics listening", "addr", cfg.MetricsAddr)
 	}
@@ -335,12 +350,15 @@ func checkDataDirs(cfg config.Config) error {
 	return nil
 }
 
-func migrate() error {
-	dir := os.Getenv("DATA_DIR")
-	if dir == "" {
-		dir = "/data"
+func dataDir() string {
+	if dir := os.Getenv("DATA_DIR"); dir != "" {
+		return dir
 	}
-	path := filepath.Join(dir, "lorehouse.db")
+	return "/data"
+}
+
+func migrate() error {
+	path := filepath.Join(dataDir(), "lorehouse.db")
 	db, err := store.Open(context.Background(), path)
 	if err != nil {
 		return err
@@ -351,6 +369,38 @@ func migrate() error {
 		return err
 	}
 	fmt.Printf("%s is at schema version %d\n", path, v)
+	return nil
+}
+
+// backup copies the database to args[0], or to a new timestamped file under
+// DATA_DIR/backups. It never overwrites a file.
+func backup(args []string, now time.Time) error {
+	src := filepath.Join(dataDir(), "lorehouse.db")
+	if _, err := os.Stat(src); err != nil {
+		return fmt.Errorf("no database to back up: %w", err)
+	}
+	var dst string
+	if len(args) > 0 {
+		dst = args[0]
+	} else {
+		dir := filepath.Join(dataDir(), "backups")
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return err
+		}
+		dst = filepath.Join(dir, "lorehouse-"+now.UTC().Format("20060102-150405")+".db")
+	}
+	db, err := store.Open(context.Background(), src)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = db.Close() }()
+	if err := db.Backup(context.Background(), dst); err != nil {
+		if errors.Is(err, fs.ErrExist) {
+			return fmt.Errorf("%s already exists; choose another file", dst)
+		}
+		return err
+	}
+	fmt.Println(dst)
 	return nil
 }
 

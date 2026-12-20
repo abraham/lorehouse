@@ -85,14 +85,17 @@ after copying `web/dist` to `internal/ui/dist`); during development, Vite serves
 | Image smoke test        | `docker build -t lorehouse:dev . && scripts/smoke.sh lorehouse:dev`                                             |
 | Browser tests           | `cd web && npx playwright install chromium`, then `scripts/e2e.sh lorehouse:dev`                                |
 
-The smoke test starts the image with a tiny ZIM, then checks health, the UI, the kiwix proxy (allowlist, sandbox CSP,
-alias resolution, cache headers), the content API, metrics, the Docker health status and `/licenses/`.
+The smoke test starts the image with a tiny ZIM, read-only and without capabilities as `compose.yaml` runs it, then
+checks health, the UI, the kiwix proxy (allowlist, sandbox CSP, alias resolution, cache headers), the content API,
+metrics, the Docker health status, `lorehouse backup` and `/licenses/`.
 
 `scripts/e2e.sh` runs the Playwright suite in `web/e2e/` against the image with the knots ZIM and a fake OIDC provider
 (`internal/auth/authtest/fakeoidc`, built for the image's architecture and never shipped in it). The provider runs in
 the Lorehouse container's network namespace, so `http://127.0.0.1:18081` is the issuer for both the server and the
 browser; its sign-in page offers `ada` (in `admins`) and `bob`. The tests cover typeahead, search, the reader and its
-sandboxed original view, and signing in to bookmark an article and find it in My library. On a failure, Playwright
+sandboxed original view, signing in to bookmark an article and find it in My library, and Settings. `csp.spec.ts`
+visits every page as a visitor, a user and an admin and fails on any Content Security Policy violation or uncaught
+error, so a change that needs an inline style or script shows up there. On a failure, Playwright
 keeps a trace in `web/test-results/` (`npx playwright show-trace …`).
 
 On macOS with Colima, only the home directory is shared with the VM, so run both scripts with
@@ -106,7 +109,42 @@ On macOS with Colima, only the home directory is shared with the VM, so run both
   `.github/workflows/actions.lock`; the `lint` job runs `gh actions-lock --verify`.
 - **One required check.** The `ci-required` job in `ci.yml` needs every other CI job, and the repository ruleset
   requires only `ci-required`. Add each new CI job to its `needs` list in the same change.
+- **No inline styles or scripts in the UI.** The app's CSP is `style-src 'self'; script-src 'self'`: use classes,
+  and set dynamic values through the CSSOM (`element.style.setProperty`), which the policy allows.
 - **Never copy code** from libzim, libkiwix or kiwix-serve (GPL). Lorehouse only runs kiwix-tools as separate processes.
+
+## Releasing
+
+Push a `v*` tag on a commit of `main` (for example `git tag v1.2.0 && git push origin v1.2.0`). `release.yml`:
+
+1. waits for `ci-required` to pass on that commit, and stops if it failed or never ran;
+2. builds amd64 and runs the smoke test;
+3. collects the release assets from the image: `third-party-licenses.tar.gz`; the kiwix-tools, libkiwix, libzim and
+   kiwix-build (recipes and patches) source archives at the versions the image names in
+   `/licenses/kiwix-tools/SOURCE.md`; and `kiwix-tools-<version>-dependency-sources.tar`, with every other library in
+   the static binaries (Xapian, ICU, curl, …) as pinned by that kiwix-build tag, checked against its SHA-256s
+   (`scripts/kiwix-sources.py`);
+4. creates the GitHub release as a draft with generated notes and those assets;
+5. pushes `ghcr.io/abraham/lorehouse` for both architectures as `1.2.0`, `1.2` and `1` (and `latest` unless the tag
+   has a `-` suffix, which also marks a pre-release);
+6. publishes the release.
+
+So the image is never public without its source. A failed run leaves at most a draft, which a rerun replaces. Release
+builds restore no caches.
+
+When the kiwix-tools image is updated, also set `KIWIX_BUILD_REF` in the Dockerfile to the kiwix-build tag that
+first released that version (its `kiwixbuild/versions.py` has `"kiwix-tools": 0` in `release_versions`).
+`scripts/check-versions.sh` fails until they match.
+
+## Dependency updates
+
+Dependabot opens weekly grouped PRs for Go, npm, actions and base images (`.github/dependabot.yml`).
+`dependabot-automerge.yml` turns on auto-merge for grouped patch and minor updates, which merge once `ci-required`
+passes. Majors, kiwix-tools and the sign-in modules (`go-oidc`, `go-jose`, `x/oauth2`) get their own PRs and wait for review.
+Dependabot also updates `actions.lock` in its action PRs.
+
+It needs these repository settings: **Allow auto-merge** (General), Dependabot alerts and security updates (Code
+security), and a ruleset on `main` that requires `ci-required`.
 
 ## How the pieces fit
 

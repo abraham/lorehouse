@@ -46,7 +46,7 @@
 <section>
   <h2>Retention</h2>
   <form class="row" onsubmit={saveKeep}>
-    <label>Versions to keep per pack <input type="number" min="1" max="100" bind:value={keep} style="width: 5rem" /></label>
+    <label>Versions to keep per pack <input type="number" min="1" max="100" bind:value={keep} class="keep" /></label>
     <button type="submit">Save</button>
   </form>
   <p class="muted">
@@ -108,6 +108,9 @@
 {/each}
 
 <style>
+  .keep {
+    width: 5rem;
+  }
   .file {
     font-size: 0.8rem;
   }

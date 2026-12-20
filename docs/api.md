@@ -94,7 +94,8 @@ Responses carry an `ETag`; send it back in `If-None-Match` to get a 304, answere
 | Books                   | `no-cache`                            |
 | Random, errors          | `no-store`                            |
 
-Processed articles are also kept in memory (64 MiB), so repeated reads don't hit kiwix-serve.
+Processed articles are also kept in memory (64 MiB), so repeated reads don't hit kiwix-serve. At most one
+article per CPU is fetched and cleaned at a time; the rest wait their turn.
 
 ## Rate limits
 
@@ -104,8 +105,13 @@ Per client IP, with a burst of a sixth of the per-minute allowance:
 | -------------------------------------------------------------------- | ------------------------------- |
 | `/api/v1/search`, `/api/v1/random`, `/kiwix/search`, `/kiwix/random` | `SEARCH_RATE`, default 30/min   |
 | `/api/v1/suggest`, `/kiwix/suggest`                                  | `SUGGEST_RATE`, default 300/min |
+| `/api/v1/article`                                                    | `ARTICLE_RATE`, default 120/min |
 
 Over the limit, the answer is 429 with `Retry-After`.
+
+Article requests with `Purpose: prefetch` count against a separate bucket of the same size. The reader sends it when
+the pointer rests on a link (for 100 ms, at most two at a time), so prefetching never uses up the allowance for
+opening articles.
 
 ## Browser search
 

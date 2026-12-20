@@ -15,6 +15,7 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"net/url"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -36,14 +37,19 @@ type Config struct {
 	Indexes     Indexes
 	SearchLimit int // the most books one full-text search may cover (kiwix-serve -s)
 	CacheBytes  int // processed-article cache; default 64 MiB
-	Log         *slog.Logger
-	Client      *http.Client // nil: a client that doesn't follow redirects
+	// MaxProcessing caps articles fetched and cleaned at once; default
+	// GOMAXPROCS (at least 2). An article can be 32 MiB of HTML, parsed
+	// into a DOM several times that size, so this bounds memory too.
+	MaxProcessing int
+	Log           *slog.Logger
+	Client        *http.Client // nil: a client that doesn't follow redirects
 }
 
 type Service struct {
 	cfg   Config
 	kiwix *kiwixClient
 	cache *lru
+	work  chan struct{}
 }
 
 func New(cfg Config) *Service {
@@ -53,10 +59,14 @@ func New(cfg Config) *Service {
 	if cfg.SearchLimit == 0 {
 		cfg.SearchLimit = 4
 	}
+	if cfg.MaxProcessing == 0 {
+		cfg.MaxProcessing = max(2, runtime.GOMAXPROCS(0))
+	}
 	client := cfg.Client
 	if client == nil {
 		client = &http.Client{
 			Timeout:       30 * time.Second,
+			Transport:     &http.Transport{MaxIdleConnsPerHost: 32, IdleConnTimeout: 90 * time.Second},
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		}
 	}
@@ -64,6 +74,7 @@ func New(cfg Config) *Service {
 		cfg:   cfg,
 		kiwix: &kiwixClient{base: "http://" + cfg.KiwixAddr + "/kiwix", client: client},
 		cache: newLRU(cfg.CacheBytes),
+		work:  make(chan struct{}, cfg.MaxProcessing),
 	}
 }
 
@@ -372,6 +383,16 @@ func (s *Service) Article(ctx context.Context, book, path string) (ArticleResult
 		if !s.cfg.Ready() {
 			return ArticleResult{}, errUnavailable
 		}
+		select {
+		case s.work <- struct{}{}:
+			defer func() { <-s.work }()
+		case <-ctx.Done():
+			return ArticleResult{}, ctx.Err()
+		}
+		// Another request for the same article may have filled the cache while this one waited.
+		c, ok = s.cache.get(key)
+	}
+	if !ok {
 		raw, final, err := s.kiwix.raw(ctx, r.dated, path)
 		switch {
 		case errors.Is(err, errNotFound):
