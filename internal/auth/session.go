@@ -28,6 +28,12 @@ type Identity struct {
 
 type identityKey struct{}
 
+// WithIdentity returns ctx carrying id, as the guards do for the handlers
+// behind them. Tests use it to call those handlers directly.
+func WithIdentity(ctx context.Context, id *Identity) context.Context {
+	return context.WithValue(ctx, identityKey{}, id)
+}
+
 // FromContext returns the identity attached by RequireUser or RequireAdmin.
 func FromContext(ctx context.Context) *Identity {
 	id, _ := ctx.Value(identityKey{}).(*Identity)
@@ -145,7 +151,7 @@ func (a *Auth) guard(next http.Handler, api, admin bool) http.Handler {
 			httpjson.Write(w, http.StatusForbidden, map[string]any{"error": "csrf"})
 			return
 		}
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), identityKey{}, id)))
+		next.ServeHTTP(w, r.WithContext(WithIdentity(r.Context(), id)))
 	})
 }
 

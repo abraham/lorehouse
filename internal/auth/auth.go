@@ -38,6 +38,21 @@ const (
 // release the groups claim; other providers ignore unknown scopes.
 var scopes = []string{oidc.ScopeOpenID, "profile", "email", "groups"}
 
+// Store is what sign-in needs from the database: users, sessions and the
+// key for signed login cookies. *store.Store implements it.
+type Store interface {
+	Secret(ctx context.Context, name string, size int) ([]byte, error)
+	UpsertUser(ctx context.Context, iss, sub, email, name string, now time.Time) (store.User, error)
+	UserByID(ctx context.Context, id int64) (store.User, error)
+	CreateSession(ctx context.Context, x store.Session) error
+	Session(ctx context.Context, id string) (store.Session, error)
+	TouchSession(ctx context.Context, id string, now time.Time) error
+	DeleteSession(ctx context.Context, id string) error
+	DeleteSessionsBySID(ctx context.Context, iss, sid string) (int64, error)
+	DeleteSessionsBySubject(ctx context.Context, iss, sub string) (int64, error)
+	DeleteExpiredSessions(ctx context.Context, now time.Time, idle time.Duration) (int64, error)
+}
+
 type Config struct {
 	PublicURL    *url.URL
 	Issuer       string // empty disables sign-in
@@ -45,7 +60,7 @@ type Config struct {
 	ClientSecret string
 	GroupsClaim  string
 	AdminGroup   string
-	Store        *store.Store
+	Store        Store
 	Log          *slog.Logger
 	HTTPClient   *http.Client     // for calls to the provider; nil uses a 15 s timeout client
 	Now          func() time.Time // nil uses time.Now

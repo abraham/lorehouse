@@ -92,7 +92,7 @@ func (f *fakeUpdater) Status() updater.Status {
 }
 
 type env struct {
-	settings *settings.Store
+	settings *settings.Runtime
 	hub      *admin.Hub
 	logs     *admin.LogBuffer
 	lib      *library

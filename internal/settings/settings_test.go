@@ -129,7 +129,7 @@ func TestStoreCopiesSettings(t *testing.T) {
 	}
 }
 
-func newStore(t *testing.T) *Store {
+func newStore(t *testing.T) *Runtime {
 	t.Helper()
 	db, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "db"))
 	if err != nil {

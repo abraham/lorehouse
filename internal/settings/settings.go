@@ -186,9 +186,16 @@ func (q QuietHours) Active(now time.Time) (bool, time.Time) {
 	return false, time.Time{}
 }
 
-// Store keeps the current settings in memory, backed by SQLite.
-type Store struct {
-	db  *store.Store
+// Storage persists the settings document. *store.Store implements it; it
+// answers store.ErrNotFound before the first save.
+type Storage interface {
+	Settings(ctx context.Context) ([]byte, error)
+	SaveSettings(ctx context.Context, value []byte, now time.Time) error
+}
+
+// Runtime keeps the current settings in memory, backed by SQLite.
+type Runtime struct {
+	db  Storage
 	log *slog.Logger
 
 	mu        sync.RWMutex
@@ -198,8 +205,8 @@ type Store struct {
 
 // Load returns the stored settings. On first boot it seeds them from
 // seedPath (config.yaml) if that file exists, otherwise from the defaults.
-func Load(ctx context.Context, db *store.Store, seedPath string, log *slog.Logger) (*Store, error) {
-	st := &Store{db: db, log: log}
+func Load(ctx context.Context, db Storage, seedPath string, log *slog.Logger) (*Runtime, error) {
+	st := &Runtime{db: db, log: log}
 	b, err := db.Settings(ctx)
 	switch {
 	case err == nil:
@@ -235,7 +242,7 @@ func Load(ctx context.Context, db *store.Store, seedPath string, log *slog.Logge
 
 // Get returns a copy of the current settings, so callers can change it
 // (or decode JSON into it) without touching the live settings.
-func (st *Store) Get() Settings {
+func (st *Runtime) Get() Settings {
 	st.mu.RLock()
 	defer st.mu.RUnlock()
 	return st.cur.clone()
@@ -249,7 +256,7 @@ func (s Settings) clone() Settings {
 
 // Update validates, saves and applies new settings, then notifies listeners.
 // It keeps its own copy, so the caller's later changes don't leak in.
-func (st *Store) Update(ctx context.Context, s Settings) error {
+func (st *Runtime) Update(ctx context.Context, s Settings) error {
 	s = s.clone()
 	if err := s.Validate(); err != nil {
 		return err
@@ -268,13 +275,13 @@ func (st *Store) Update(ctx context.Context, s Settings) error {
 }
 
 // OnChange registers f to run after every successful Update.
-func (st *Store) OnChange(f func(Settings)) {
+func (st *Runtime) OnChange(f func(Settings)) {
 	st.mu.Lock()
 	st.listeners = append(st.listeners, f)
 	st.mu.Unlock()
 }
 
-func (st *Store) save(ctx context.Context, s Settings) error {
+func (st *Runtime) save(ctx context.Context, s Settings) error {
 	b, err := json.Marshal(s)
 	if err != nil {
 		return err

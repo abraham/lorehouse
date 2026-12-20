@@ -35,8 +35,30 @@ type Indexes interface {
 	Get(urlName string) *titleindex.Index
 }
 
+// Store is what the user API needs from the database. Every method is
+// scoped to one user, except the purges. *store.Store implements it.
+type Store interface {
+	Limits() store.Limits
+	Bookmarks(ctx context.Context, userID int64, q store.BookmarkQuery) ([]store.Bookmark, int, error)
+	AddBookmark(ctx context.Context, userID int64, b store.Bookmark, now time.Time) (store.Bookmark, error)
+	UpdateBookmark(ctx context.Context, userID, id int64, u store.BookmarkUpdate, now time.Time) (store.Bookmark, error)
+	DeleteBookmark(ctx context.Context, userID, id int64) error
+	History(ctx context.Context, userID int64, after store.HistoryCursor, limit int) ([]store.HistoryEntry, error)
+	AddHistory(ctx context.Context, userID int64, e store.HistoryEntry, now time.Time) error
+	DeleteHistory(ctx context.Context, userID int64, from, to time.Time) (int64, error)
+	DeleteHistoryEntry(ctx context.Context, userID, id int64) error
+	HistoryPaused(ctx context.Context, userID int64) (bool, error)
+	SetHistoryPaused(ctx context.Context, userID int64, paused bool) error
+	Preferences(ctx context.Context, userID int64) ([]byte, error)
+	SavePreferences(ctx context.Context, userID int64, doc []byte) error
+	DeleteUserSessions(ctx context.Context, userID int64, keep string) (int64, error)
+	DeleteUser(ctx context.Context, userID int64) error
+	PurgeHistory(ctx context.Context, before time.Time) (int64, error)
+	PurgeInactiveUsers(ctx context.Context, before time.Time) (int64, error)
+}
+
 type Config struct {
-	Store   *store.Store
+	Store   Store
 	Catalog func() *kiwix.Catalog
 	Indexes Indexes // nil: availability can't be checked and is assumed
 	Log     *slog.Logger

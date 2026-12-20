@@ -107,7 +107,7 @@ type uenv struct {
 	lib      *fakeLib
 	srv      *fakeServer
 	db       *store.Store
-	st       *settings.Store
+	st       *settings.Runtime
 	zimDir   string
 	incoming string
 	free     uint64

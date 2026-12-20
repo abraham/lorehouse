@@ -41,6 +41,16 @@ type Server interface {
 	HasBook(ctx context.Context, urlName string) (bool, error)
 }
 
+// Store is what the updater needs from the database: its run history and
+// the pinned versions. *store.Store implements it.
+type Store interface {
+	StartRun(ctx context.Context, trigger string, now time.Time) (int64, error)
+	FinishRun(ctx context.Context, id int64, status string, bytes int64, runErr string, detail any, now time.Time) error
+	Runs(ctx context.Context, limit int) ([]store.Run, error)
+	Pins(ctx context.Context) (map[string]bool, error)
+	Unpin(ctx context.Context, file string) error
+}
+
 // Metrics receives updater measurements; nil disables them.
 type Metrics interface {
 	DownloadProgress(delta, done, total int64, bytesPerSec, etaSeconds float64)
@@ -50,8 +60,8 @@ type Metrics interface {
 }
 
 type Config struct {
-	Settings *settings.Store
-	Store    *store.Store
+	Settings *settings.Runtime
+	Store    Store
 	Library  Library
 	Server   Server
 	Notifier *notify.Notifier

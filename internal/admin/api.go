@@ -48,9 +48,22 @@ type Indexes interface {
 	Rebuild(zimPath string) // queued; the index manager builds it in the background
 }
 
+// Store is what the admin API needs from the database: the audit log, update
+// runs, pins, user counts and signing everyone out. *store.Store implements it.
+type Store interface {
+	Audit(ctx context.Context, userID int64, action, ip string, detail any, now time.Time) error
+	AuditLog(ctx context.Context, limit int) ([]store.AuditEntry, error)
+	Runs(ctx context.Context, limit int) ([]store.Run, error)
+	Pins(ctx context.Context) (map[string]bool, error)
+	Pin(ctx context.Context, file string, now time.Time) error
+	Unpin(ctx context.Context, file string) error
+	UserStats(ctx context.Context) (store.UserStats, error)
+	DeleteAllSessions(ctx context.Context) (int64, error)
+}
+
 type Config struct {
-	Store    *store.Store
-	Settings *settings.Store
+	Store    Store
+	Settings *settings.Runtime
 	Updater  Updater // nil: update controls answer 503
 	Catalog  func() *kiwix.Catalog
 	Indexes  Indexes // nil: no index status or rebuilds

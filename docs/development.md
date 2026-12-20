@@ -109,6 +109,9 @@ On macOS with Colima, only the home directory is shared with the VM, so run both
   `.github/workflows/actions.lock`; the `lint` job runs `gh actions-lock --verify`.
 - **One required check.** The `ci-required` job in `ci.yml` needs every other CI job, and the repository ruleset
   requires only `ci-required`. Add each new CI job to its `needs` list in the same change.
+- **Depend on the database through small interfaces.** Each package that uses `internal/store` declares the methods it
+  calls as its own `Store` interface (`settings` calls it `Storage`), and `*store.Store` satisfies all of them. Tests
+  still use a real SQLite file; handlers behind the auth guards are tested directly with `auth.WithIdentity`.
 - **APIs answer through `internal/httpjson`.** `Write`/`WriteError` for responses, `Decode` for bodies (unknown
   fields are a 400, oversized bodies a 413), and `Fail` for errors: return an `httpjson.Errorf(status, …)` for
   anything the client should see; other errors become a logged 500. Errors are never cached, and the auth guard sets
