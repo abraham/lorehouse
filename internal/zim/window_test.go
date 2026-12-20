@@ -12,8 +12,7 @@ import (
 
 // A tiny window makes entries straddle its end, so Scan must refill at them.
 func TestScanAcrossWindowBoundaries(t *testing.T) {
-	defer func(n int) { windowSize = n }(windowSize)
-	windowSize = 16 // smaller than every entry, so the window also has to grow
+	t.Parallel()
 	var es []zimtest.Entry
 	for i := range 50 {
 		es = append(es, zimtest.Entry{Path: strings.Repeat("x", i) + "y"})
@@ -25,6 +24,7 @@ func TestScanAcrossWindowBoundaries(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = a.Close() }()
+	a.windowSize = 16 // smaller than every entry, so the window also has to grow
 	seen := map[string]bool{}
 	if err := a.Scan(func(e Entry) error {
 		seen[e.Path] = true

@@ -34,9 +34,9 @@ const (
 	touchEvery     = time.Minute
 )
 
-// Scopes requested from the provider. "groups" is what Authelia needs to
+// scopes are requested from the provider. "groups" is what Authelia needs to
 // release the groups claim; other providers ignore unknown scopes.
-var Scopes = []string{oidc.ScopeOpenID, "profile", "email", "groups"}
+var scopes = []string{oidc.ScopeOpenID, "profile", "email", "groups"}
 
 type Config struct {
 	PublicURL    *url.URL
@@ -185,7 +185,7 @@ func (a *Auth) discover(ctx context.Context) (*provider, error) {
 			ClientSecret: a.cfg.ClientSecret,
 			Endpoint:     endpoint,
 			RedirectURL:  a.cfg.PublicURL.String() + "/auth/callback",
-			Scopes:       Scopes,
+			Scopes:       scopes,
 		},
 		endSession:  meta.EndSession,
 		backchannel: meta.Backchannel,

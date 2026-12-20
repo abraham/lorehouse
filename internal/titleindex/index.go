@@ -17,9 +17,10 @@ import (
 	"github.com/abraham/lorehouse/internal/zim"
 )
 
-// scanBudget bounds the keys visited by one prefix scan, so a short or fuzzy
-// prefix matching millions of keys stays fast. Results are then best-effort.
-var scanBudget = 20_000
+// defaultScanBudget bounds the keys visited by one prefix scan, so a short or
+// fuzzy prefix matching millions of keys stays fast. Results are then
+// best-effort.
+const defaultScanBudget = 20_000
 
 var ErrClosed = errors.New("titleindex: index is closed")
 
@@ -33,6 +34,8 @@ type Index struct {
 	top    map[string][]uint32
 	zim    *zim.Archive
 	keys   uint64
+
+	scanBudget int // keys one prefix scan may visit
 }
 
 // Open maps the index at path and checks it was built from the ZIM at zimPath.
@@ -90,7 +93,8 @@ func load(data []byte, a *zim.Archive) (*Index, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Index{data: data, fst: fst, dat: data[h.DatOff : h.DatOff+h.DatLen], top: top, zim: a, keys: h.Keys}, nil
+	return &Index{data: data, fst: fst, dat: data[h.DatOff : h.DatOff+h.DatLen], top: top, zim: a, keys: h.Keys,
+		scanBudget: defaultScanBudget}, nil
 }
 
 // Check reports whether the index at path is current for the ZIM at zimPath.
@@ -206,7 +210,7 @@ func (x *Index) scan(aut vellum.Automaton, start, end []byte, k int, skip map[ui
 		it, err = x.fst.Iterator(start, end)
 	}
 	h := &groupHeap{}
-	for n := 0; err == nil && n < scanBudget; n++ {
+	for n := 0; err == nil && n < x.scanBudget; n++ {
 		key, v := it.Current()
 		g := group{off: uint32(v), rank: uint32(v >> 32), keyLen: len(key), fuzzy: aut != nil}
 		if !skip[g.off] {

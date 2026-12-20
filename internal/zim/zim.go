@@ -25,9 +25,9 @@ const (
 	maxDirent    = 64 << 10
 )
 
-// windowSize is the read-ahead used by Scan. Directory entries of recent ZIMs
-// are stored together in path order, so a scan reads sequentially.
-var windowSize = 1 << 20
+// defaultWindowSize is the read-ahead used by Scan. Directory entries of
+// recent ZIMs are stored together in path order, so a scan reads sequentially.
+const defaultWindowSize = 1 << 20
 
 var ErrFormat = errors.New("zim: not a valid ZIM file")
 
@@ -56,10 +56,11 @@ type Entry struct {
 }
 
 type Archive struct {
-	f     *os.File
-	size  int64
-	h     Header
-	mimes []string
+	f          *os.File
+	size       int64
+	h          Header
+	mimes      []string
+	windowSize int // Scan's read-ahead
 }
 
 func Open(path string) (*Archive, error) {
@@ -88,7 +89,7 @@ func newArchive(f *os.File) (*Archive, error) {
 	if le.Uint32(b[0:]) != magic {
 		return nil, ErrFormat
 	}
-	a := &Archive{f: f, size: fi.Size()}
+	a := &Archive{f: f, size: fi.Size(), windowSize: defaultWindowSize}
 	h := &a.h
 	h.Major, h.Minor = le.Uint16(b[4:]), le.Uint16(b[6:])
 	copy(h.UUID[:], b[8:24])
@@ -212,8 +213,8 @@ func (a *Archive) Resolve(e Entry, hops int) (Entry, error) {
 // read-ahead window, so a scan of a recent ZIM reads the directory once,
 // sequentially, with constant memory.
 func (a *Archive) Scan(fn func(Entry) error) error {
-	ptrs := &window{r: a.f, size: a.size, buf: make([]byte, windowSize)}
-	dirents := &window{r: a.f, size: a.size, buf: make([]byte, windowSize)}
+	ptrs := &window{r: a.f, size: a.size, buf: make([]byte, a.windowSize)}
+	dirents := &window{r: a.f, size: a.size, buf: make([]byte, a.windowSize)}
 	for i := range a.h.EntryCount {
 		pb, err := ptrs.at(int64(a.h.PathPtrPos)+8*int64(i), 8)
 		if err != nil {

@@ -280,7 +280,7 @@ func (a *API) addBookmark(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, store.ErrExists):
 		httpjson.Write(w, http.StatusOK, a.bookmarkJSON(b))
 	case errors.Is(err, store.ErrFull):
-		a.fail(w, r, httpjson.Errorf(http.StatusConflict, "you have reached the limit of %d bookmarks", store.MaxBookmarks))
+		a.fail(w, r, httpjson.Errorf(http.StatusConflict, "you have reached the limit of %d bookmarks", a.cfg.Store.Limits().Bookmarks))
 	case err != nil:
 		a.fail(w, r, err)
 	default:

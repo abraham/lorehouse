@@ -218,6 +218,7 @@ func TestFuzzyDistanceIsExact(t *testing.T) {
 }
 
 func TestScanBudgetCapsBroadQueries(t *testing.T) {
+	t.Parallel()
 	var es []zimtest.Entry
 	for i := range 50 {
 		es = append(es, zimtest.Entry{Path: fmt.Sprintf("Item_%02d", i), Title: fmt.Sprintf("Item %02d", i)})
@@ -229,8 +230,7 @@ func TestScanBudgetCapsBroadQueries(t *testing.T) {
 	if got, _ := x.Suggest("item", 1); len(got) != 1 || got[0].Title != "Item 49" {
 		t.Fatalf("full scan = %q", titles(got))
 	}
-	defer func(n int) { scanBudget = n }(scanBudget)
-	scanBudget = 10
+	x.scanBudget = 10
 	got, _ := x.Suggest("item", 1)
 	if len(got) != 1 || got[0].Title != "Item 00" {
 		t.Errorf("budget of 10 keys = %q, want the best of the first 10", titles(got))

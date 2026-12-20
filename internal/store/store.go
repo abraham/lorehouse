@@ -30,7 +30,8 @@ var migrations embed.FS
 var ErrNotFound = errors.New("store: not found")
 
 type Store struct {
-	db *sql.DB
+	db     *sql.DB
+	limits Limits
 }
 
 // Open opens (creating if needed) the database at path and applies pending migrations.
@@ -44,7 +45,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Store{db: db}
+	s := &Store{db: db, limits: defaultLimits}
 	if err := s.migrate(ctx); err != nil {
 		_ = db.Close()
 		return nil, err

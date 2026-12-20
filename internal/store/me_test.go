@@ -28,6 +28,7 @@ func twoUsers(t *testing.T) (*Store, User, User) {
 }
 
 func TestBookmarks(t *testing.T) {
+	t.Parallel()
 	s, a, b := twoUsers(t)
 	ctx, now := t.Context(), time.Unix(1_800_000_000, 0)
 	bm := Bookmark{Book: "wiki", Path: "Bowline", Title: "Bowline", VersionDate: "2026-10", List: "reading"}
@@ -76,8 +77,7 @@ func TestBookmarks(t *testing.T) {
 		t.Errorf("A delete = %v", err)
 	}
 
-	defer func(n int) { MaxBookmarks = n }(MaxBookmarks)
-	MaxBookmarks = 2
+	s.limits.Bookmarks = 2
 	if _, err := s.AddBookmark(ctx, a.ID, Bookmark{Book: "wiki", Path: "X", Title: "X", List: "bookmarks"}, now); err != nil {
 		t.Fatal(err)
 	}
@@ -87,6 +87,7 @@ func TestBookmarks(t *testing.T) {
 }
 
 func TestHistory(t *testing.T) {
+	t.Parallel()
 	s, a, b := twoUsers(t)
 	ctx, now := t.Context(), time.Unix(1_800_000_000, 0)
 	view := func(u User, path string, at time.Time) {
@@ -120,8 +121,7 @@ func TestHistory(t *testing.T) {
 		t.Error("clearing A's history touched B's")
 	}
 
-	defer func(n int) { MaxHistory = n }(MaxHistory)
-	MaxHistory = 3
+	s.limits.History = 3
 	for i, p := range []string{"p1", "p2", "p3", "p4", "p5"} {
 		view(a, p, now.Add(time.Duration(i)*time.Second))
 	}

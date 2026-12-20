@@ -10,11 +10,16 @@ import (
 	"time"
 )
 
-// Per-user caps (variables so tests can lower them).
-var (
-	MaxBookmarks = 10_000 // both lists together
-	MaxHistory   = 5_000
-)
+// Limits caps what each user can keep.
+type Limits struct {
+	Bookmarks int // both lists together; AddBookmark answers ErrFull beyond it
+	History   int // the oldest entries go first
+}
+
+var defaultLimits = Limits{Bookmarks: 10_000, History: 5_000}
+
+// Limits returns the per-user caps.
+func (s *Store) Limits() Limits { return s.limits }
 
 var (
 	ErrFull   = errors.New("store: limit reached")
@@ -69,7 +74,7 @@ func (s *Store) AddBookmark(ctx context.Context, userID int64, b Bookmark, now t
 	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM bookmarks WHERE user_id = ?`, userID).Scan(&n); err != nil {
 		return Bookmark{}, err
 	}
-	if n >= MaxBookmarks {
+	if n >= s.limits.Bookmarks {
 		return Bookmark{}, ErrFull
 	}
 	out, err := scanBookmark(tx.QueryRowContext(ctx, `
@@ -216,7 +221,7 @@ func (s *Store) AddHistory(ctx context.Context, userID int64, e HistoryEntry, no
 			VALUES (?, ?, ?, ?, ?, ?)`, userID, e.Book, e.VersionDate, e.Path, e.Title, now.Unix())
 		if err == nil {
 			_, err = tx.ExecContext(ctx, `DELETE FROM history WHERE user_id = ? AND id NOT IN (
-				SELECT id FROM history WHERE user_id = ? ORDER BY viewed_at DESC, id DESC LIMIT ?)`, userID, userID, MaxHistory)
+				SELECT id FROM history WHERE user_id = ? ORDER BY viewed_at DESC, id DESC LIMIT ?)`, userID, userID, s.limits.History)
 		}
 	}
 	if err != nil {
