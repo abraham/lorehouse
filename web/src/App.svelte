@@ -13,7 +13,7 @@
   // The signed-in pages and Settings are separate chunks, so the public
   // bundle stays small.
   const loadMe = () => import('./routes/me/MyLibrary.svelte');
-  const loadSettings = () => import('./routes/Settings.svelte');
+  const loadSettings = () => import('./routes/settings/Settings.svelte');
 
   const section = $derived.by(() => {
     const p = route.path;
@@ -43,8 +43,11 @@
     if (url.origin !== location.origin) return false;
     const p = url.pathname;
     if (p === '/' || p === '/search' || p.startsWith('/wiki/')) return true;
-    // /me needs a session; once signed in, its pages can switch client-side.
-    return session.status === 'signed-in' && (p === '/me' || p.startsWith('/me/'));
+    // /me and /settings need a session (and Settings the admin group); the
+    // server checks that on the first load, then their pages switch client-side.
+    if (session.status === 'signed-in' && (p === '/me' || p.startsWith('/me/'))) return true;
+    const inSettings = (path: string) => path === '/settings' || path.startsWith('/settings/');
+    return inSettings(p) && inSettings(location.pathname);
   }
 
   function onClick(event: MouseEvent) {

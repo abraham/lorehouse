@@ -16,9 +16,7 @@ import (
 	"github.com/abraham/lorehouse/internal/metrics"
 	"github.com/abraham/lorehouse/internal/ratelimit"
 	"github.com/abraham/lorehouse/internal/realip"
-	"github.com/abraham/lorehouse/internal/settings"
 	"github.com/abraham/lorehouse/internal/store"
-	"github.com/abraham/lorehouse/internal/updater"
 )
 
 type Options struct {
@@ -30,7 +28,6 @@ type Options struct {
 	UI      fs.FS        // SPA build: index.html, assets/, root files
 	Auth    *auth.Auth   // sign-in, sessions and guards; may have sign-in disabled
 	Store   *store.Store // nil only when sign-in is disabled
-	Updater Updater      // nil hides the update endpoints' data
 	// Content serves /api/v1/ and OpenSearch /opensearch.xml; nil answers 404.
 	Content    http.Handler
 	OpenSearch http.HandlerFunc
@@ -38,20 +35,14 @@ type Options struct {
 	Me MeAPI
 	// MCP serves /mcp, with its own limits; nil answers 404.
 	MCP http.Handler
-	// Settings are the runtime settings edited under /api/admin/settings.
-	Settings *settings.Store
+	// Admin serves the rest of /api/admin/ (behind the admin guard); nil answers 404.
+	Admin http.Handler
 }
 
 // MeAPI is the user data API; DeleteMe serves DELETE /api/me.
 type MeAPI interface {
 	http.Handler
 	DeleteMe(http.ResponseWriter, *http.Request)
-}
-
-// Updater is the part of the updater the admin API uses.
-type Updater interface {
-	Trigger(trigger string) error
-	Status() updater.Status
 }
 
 // Route groups label metrics, logs, rate limits and write deadlines.
@@ -163,7 +154,7 @@ func New(o Options) http.Handler {
 		mux.Handle("/opensearch.xml", methods{http.MethodGet: o.OpenSearch})
 	}
 
-	a, acc := o.Auth, &account{store: o.Store, cfg: o.Config, log: o.Log, updater: o.Updater, settings: o.Settings}
+	a, acc := o.Auth, &account{store: o.Store, cfg: o.Config, log: o.Log}
 	mux.Handle("/auth/login", methods{http.MethodGet: a.Login})
 	mux.Handle("/auth/callback", methods{http.MethodGet: a.Callback})
 	mux.Handle("/auth/logout", methods{http.MethodPost: a.Logout})
@@ -180,10 +171,11 @@ func New(o Options) http.Handler {
 	mux.Handle("/api/me/", a.RequireUser(meData, true))
 	mux.Handle("/api/admin/whoami", a.RequireAdmin(methods{http.MethodGet: acc.whoami}, true))
 	mux.Handle("/api/admin/sessions/revoke-all", a.RequireAdmin(methods{http.MethodPost: acc.revokeAll}, true))
-	mux.Handle("/api/admin/update", a.RequireAdmin(methods{http.MethodPost: acc.runUpdate}, true))
-	mux.Handle("/api/admin/status", a.RequireAdmin(methods{http.MethodGet: acc.status}, true))
-	mux.Handle("/api/admin/settings", a.RequireAdmin(methods{http.MethodGet: acc.getSettings, http.MethodPut: acc.putSettings}, true))
-	mux.Handle("/api/admin/", a.RequireAdmin(notFound, true))
+	var adminAPI http.Handler = notFound
+	if o.Admin != nil {
+		adminAPI = o.Admin
+	}
+	mux.Handle("/api/admin/", a.RequireAdmin(adminAPI, true))
 
 	app := newSPA(o.UI)
 	for _, p := range []string{"/me", "/me/"} {

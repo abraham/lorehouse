@@ -178,3 +178,15 @@ func page(w http.ResponseWriter, code int, msg, retry string) {
 	_, _ = fmt.Fprintf(w, `<!doctype html><html lang="en"><meta charset="utf-8"><title>Lorehouse</title><h1>%s</h1><p>%s</p><p>%s</p></html>`,
 		html.EscapeString(http.StatusText(code)), html.EscapeString(msg), link)
 }
+
+// StillAllowed rechecks a long-lived request (the Settings event stream):
+// whether its session still exists and, for admin, still belongs to an admin
+// whose sign-in is fresh. It turns false after signing everyone out, a
+// back-channel logout, or the step-up window passing.
+func (a *Auth) StillAllowed(r *http.Request, admin bool) bool {
+	id, err := a.identify(r)
+	if err != nil || id == nil {
+		return false
+	}
+	return !admin || (id.IsAdmin && id.AdminFresh)
+}

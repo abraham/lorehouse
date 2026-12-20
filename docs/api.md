@@ -137,3 +137,29 @@ Bookmarks remember the undated book name, so they open the newest version, and t
 bookmark's `availability` says where it can be read: `current` (in the newest version), `version` (only in the saved
 version, which `url` then opens) or `missing`. Bookmark lists take `list=bookmarks|reading`, `read=true|false` (reading list), `q` (in titles and notes), `sort=newest|oldest|title`, and `limit` (default 50, at most 200) with `offset`. Limits: 10,000 bookmarks and 5,000 history entries per user; the
 oldest history goes first.
+
+## Admin API (`/api/admin`)
+
+Settings uses these; they need an admin session under 12 hours old, and writes need the CSRF token. Every write is
+recorded in the audit trail.
+
+| Endpoint                                                  | Does                                                                       |
+| --------------------------------------------------------- | -------------------------------------------------------------------------- |
+| `GET /api/admin/status`                                   | Updater state, last 10 runs, disk, installed versions, user totals.        |
+| `GET /api/admin/events`                                   | Server-sent events: `progress`, `run`, `library`, `log`, `audit`, `reset`. |
+| `GET\|PUT /api/admin/settings`                            | The runtime settings; `PUT` merges a partial document.                     |
+| `GET /api/admin/catalog?q=&lang=&category=&start=&count=` | Search the upstream Kiwix catalog.                                         |
+| `GET /api/admin/catalog/facets`                           | Its languages and categories.                                              |
+| `POST /api/admin/update`                                  | Start an update now (409 if one is running).                               |
+| `POST /api/admin/downloads/{file}/pause\|resume\|cancel`  | Control the download in progress.                                          |
+| `POST /api/admin/versions/{file}/pin\|unpin`              | Keep a version regardless of `keep`.                                       |
+| `DELETE /api/admin/versions/{file}`                       | Delete a version and its index.                                            |
+| `POST /api/admin/index/{file}/rebuild`                    | Rebuild a version's title index in the background.                         |
+| `POST /api/admin/notify/test`                             | Send a test notification; returns each channel's result.                   |
+| `GET /api/admin/logs?level=`                              | Recent log lines (info and above, without per-request lines).              |
+| `GET /api/admin/audit?limit=`                             | The audit trail, newest first.                                             |
+| `GET /api/admin/whoami`                                   | Your identity, groups and how the request reached the server.              |
+| `POST /api/admin/sessions/revoke-all`                     | Sign everyone out.                                                         |
+
+Events carry an `id`; a client that reconnects with `Last-Event-ID` gets what it missed, or a `reset` event when that's
+too old, after which it should refetch the status.

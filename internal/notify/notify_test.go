@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 
@@ -62,5 +63,21 @@ func TestSendAndHeartbeat(t *testing.T) {
 	n.Heartbeat(t.Context(), true, "")
 	if len(hits) != before {
 		t.Error("nothing configured must send nothing")
+	}
+}
+
+func TestTestReportsEachChannel(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/hook" {
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+	}))
+	defer srv.Close()
+	n := New(func() settings.Notify {
+		return settings.Notify{Ntfy: srv.URL + "/topic", Webhook: srv.URL + "/hook"}
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	got := n.Test(t.Context())
+	if got["ntfy"] != "ok" || !strings.Contains(got["webhook"], "500") || len(got) != 2 {
+		t.Errorf("Test = %v", got)
 	}
 }

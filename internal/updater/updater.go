@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -60,6 +61,8 @@ type Config struct {
 
 	DataDir, ZimDir, IncomingDir, IndexDir string
 
+	// OnRunFinished is called after each run is recorded, however it ended.
+	OnRunFinished func()
 	// OnLibraryChange is called with the new library after every add or remove.
 	OnLibraryChange func(*kiwix.Library)
 	// Index builds the title index for a new ZIM before it's registered; nil skips it.
@@ -70,6 +73,17 @@ type Config struct {
 	ReloadTimeout   time.Duration                     // wait for kiwix-serve to show a change; 0 = 60 s
 	Now             func() time.Time
 }
+
+var (
+	// ErrNoDownload means no download of that file is in progress.
+	ErrNoDownload = errors.New("no such download in progress")
+	// ErrNotInstalled means no installed ZIM has that file name.
+	ErrNotInstalled = errors.New("no such version installed")
+	// ErrNewest refuses to delete what the next update would download again.
+	ErrNewest = errors.New("this is the newest version of a configured pack; remove the pack first")
+
+	errCancelled = errors.New("download cancelled")
+)
 
 // ErrBusy means a run is already in progress.
 var ErrBusy = errors.New("an update is already running")
@@ -86,6 +100,7 @@ type Status struct {
 	Total       int64     `json:"total,omitempty"`
 	BytesPerSec float64   `json:"bytes_per_sec,omitempty"`
 	ETASeconds  float64   `json:"eta_seconds,omitempty"`
+	Paused      bool      `json:"paused,omitempty"` // an admin paused the download
 	NextRun     time.Time `json:"next_run,omitzero"`
 }
 
@@ -103,6 +118,12 @@ type Updater struct {
 	cfg     Config
 	running atomic.Bool
 	wg      sync.WaitGroup
+	paused  atomic.Bool // the current download waits, as in quiet hours
+
+	dlMu      sync.Mutex
+	dlFile    string             // the file being downloaded, or ""
+	dlCancel  context.CancelFunc // stops it
+	cancelled bool               // an admin cancelled it
 
 	mu       sync.Mutex
 	status   Status
@@ -290,6 +311,11 @@ func (u *Updater) run(ctx context.Context, trigger string) ([]PackResult, error)
 	if err := u.cfg.Store.FinishRun(context.WithoutCancel(ctx), runID, status, total, errText, map[string]any{"packs": results}, u.cfg.Now()); err != nil {
 		u.cfg.Log.Error("recording update run", "err", err)
 	}
+	// Status() must say "not running" by the time listeners hear of it.
+	u.setStatus(func(st *Status) { *st = Status{} })
+	if u.cfg.OnRunFinished != nil {
+		u.cfg.OnRunFinished()
+	}
 	if status != "interrupted" {
 		if u.cfg.Metrics != nil {
 			u.cfg.Metrics.RunFinished(status == "ok", u.cfg.Now())
@@ -362,6 +388,10 @@ func (u *Updater) updatePack(ctx context.Context, s settings.Settings, p setting
 		res.Outcome = "current"
 	} else {
 		installed, skip, err := u.install(ctx, s, rel, log)
+		if errors.Is(err, errCancelled) {
+			res.Outcome = "cancelled" // an admin's choice, not a failure; nothing is pruned
+			return res
+		}
 		if err != nil {
 			return fail(err)
 		}
@@ -427,6 +457,9 @@ func (u *Updater) install(ctx context.Context, s settings.Settings, rel Release,
 		CheckpointEvery: u.cfg.CheckpointEvery,
 		Limit:           func() float64 { return u.cfg.Settings.Get().BandwidthLimitMbps * 125_000 },
 		Quiet: func(now time.Time) (bool, time.Time) {
+			if u.paused.Load() {
+				return true, now.Add(time.Second)
+			}
 			q, _ := settings.ParseQuietHours(u.cfg.Settings.Get().QuietHours)
 			return q.Active(now)
 		},
@@ -434,7 +467,27 @@ func (u *Updater) install(ctx context.Context, s settings.Settings, rel Release,
 		Log:      log,
 	}
 	log.Info("downloading", "file", rel.File, "size", m4.Size, "mirrors", len(m4.Mirrors))
-	part, err := d.Fetch(ctx, Target{Name: m4.Name, Size: m4.Size, SHA256: m4.SHA256, Mirrors: m4.Mirrors, Meta4: rel.Meta4})
+	dctx, cancel := context.WithCancel(ctx)
+	u.dlMu.Lock()
+	u.dlFile, u.dlCancel, u.cancelled = rel.File, cancel, false
+	u.paused.Store(false) // a pause belongs to one download, never the next
+	u.dlMu.Unlock()
+	u.setStatus(func(st *Status) { st.Paused = false })
+	part, err := d.Fetch(dctx, Target{Name: m4.Name, Size: m4.Size, SHA256: m4.SHA256, Mirrors: m4.Mirrors, Meta4: rel.Meta4})
+	u.dlMu.Lock()
+	cancelled := u.cancelled && ctx.Err() == nil
+	u.dlFile, u.dlCancel, u.cancelled = "", nil, false
+	u.paused.Store(false)
+	u.dlMu.Unlock()
+	cancel()
+	u.setStatus(func(st *Status) { st.Paused = false })
+	if cancelled {
+		for _, f := range []string{rel.File + ".part", rel.File + ".part.state"} {
+			_ = os.Remove(filepath.Join(u.cfg.IncomingDir, f))
+		}
+		log.Info("download cancelled; partial download deleted", "file", rel.File)
+		return 0, "", errCancelled
+	}
 	if err != nil {
 		return 0, "", err
 	}
@@ -512,30 +565,120 @@ func (u *Updater) prune(ctx context.Context, s settings.Settings, rel Release, p
 	u.setStatus(func(st *Status) { st.Phase = "prune" })
 	var pruned []string
 	for _, b := range doomed {
-		if err := u.cfg.Library.Remove(ctx, b.ID); err != nil {
+		if err := u.removeBook(ctx, b); err != nil {
 			return pruned, err
-		}
-		// Unlike an add, move the alias off the old book before kiwix-serve drops it.
-		if err := u.libraryChanged(); err != nil {
-			return pruned, err
-		}
-		if err := u.reload(ctx, b.URLName(), false); err != nil {
-			return pruned, err
-		}
-		// Only delete files Lorehouse manages; a book registered from elsewhere is just unlisted.
-		if filepath.Dir(filepath.Clean(b.Path)) == filepath.Clean(u.cfg.ZimDir) {
-			if err := os.Remove(b.Path); err != nil && !errors.Is(err, os.ErrNotExist) {
-				return pruned, err
-			}
-		}
-		idx, _ := filepath.Glob(filepath.Join(u.cfg.IndexDir, b.URLName()+".*"))
-		for _, f := range idx {
-			_ = os.Remove(f)
 		}
 		pruned = append(pruned, filepath.Base(b.Path))
 		log.Info("old version pruned", "file", b.Path)
 	}
 	return pruned, nil
+}
+
+// removeBook unregisters a book, then deletes its file (if Lorehouse manages
+// it) and its index.
+func (u *Updater) removeBook(ctx context.Context, b kiwix.Book) error {
+	if err := u.cfg.Library.Remove(ctx, b.ID); err != nil {
+		return err
+	}
+	// Unlike an add, move the alias off the old book before kiwix-serve drops it.
+	if err := u.libraryChanged(); err != nil {
+		return err
+	}
+	if err := u.reload(ctx, b.URLName(), false); err != nil {
+		return err
+	}
+	// Only delete files Lorehouse manages; a book registered from elsewhere is just unlisted.
+	if filepath.Dir(filepath.Clean(b.Path)) == filepath.Clean(u.cfg.ZimDir) {
+		if err := os.Remove(b.Path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	idx, _ := filepath.Glob(filepath.Join(u.cfg.IndexDir, b.URLName()+".*"))
+	for _, f := range idx {
+		_ = os.Remove(f)
+	}
+	return nil
+}
+
+// Pause holds the download of file, keeping its progress, until Resume.
+func (u *Updater) Pause(file string) error { return u.setPaused(file, true) }
+
+func (u *Updater) Resume(file string) error { return u.setPaused(file, false) }
+
+// setPaused checks the download and sets the flag under one lock, so a pause
+// can't land after its download ended and hold up the next one.
+func (u *Updater) setPaused(file string, paused bool) error {
+	u.dlMu.Lock()
+	if file == "" || u.dlFile != file {
+		u.dlMu.Unlock()
+		return ErrNoDownload
+	}
+	u.paused.Store(paused)
+	u.dlMu.Unlock()
+	u.setStatus(func(st *Status) { st.Paused = paused })
+	return nil
+}
+
+// Cancel stops the download of file and deletes what was downloaded. The
+// run goes on with the next pack; the next run starts the file afresh.
+func (u *Updater) Cancel(file string) error {
+	u.dlMu.Lock()
+	defer u.dlMu.Unlock()
+	if file == "" || u.dlFile != file || u.dlCancel == nil {
+		return ErrNoDownload
+	}
+	u.cancelled = true
+	u.dlCancel()
+	return nil
+}
+
+func (u *Updater) downloading(file string) bool {
+	u.dlMu.Lock()
+	defer u.dlMu.Unlock()
+	return file != "" && u.dlFile == file
+}
+
+// DeleteVersion removes an installed version and its index. It refuses the
+// newest installed version of a configured pack (the next update would only
+// download it again) and waits for no run: it fails with ErrBusy during one.
+func (u *Updater) DeleteVersion(ctx context.Context, file string) error {
+	if !u.running.CompareAndSwap(false, true) {
+		return ErrBusy
+	}
+	defer u.running.Store(false)
+	unlock, err := lockFile(filepath.Join(u.cfg.DataDir, ".lock"))
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	lib, err := u.cfg.Library.Read()
+	if err != nil {
+		return err
+	}
+	idx := slices.IndexFunc(lib.Books, func(b kiwix.Book) bool { return filepath.Base(b.Path) == file })
+	if idx < 0 {
+		return ErrNotInstalled
+	}
+	b := lib.Books[idx]
+	for _, p := range u.cfg.Settings.Get().Packs {
+		if p.Name != b.Name || p.Flavour != b.Flavour {
+			continue
+		}
+		versions := packBooks(lib, Release{Pack: p, Lang: b.Language})
+		newest := slices.MaxFunc(versions, func(x, y kiwix.Book) int { return strings.Compare(versionKey(x), versionKey(y)) })
+		if newest.Path == b.Path {
+			return ErrNewest
+		}
+	}
+	ctx = context.WithoutCancel(ctx) // finish once started: library.xml, reload and files go together
+	if err := u.removeBook(ctx, b); err != nil {
+		return err
+	}
+	if err := u.cfg.Store.Unpin(ctx, file); err != nil {
+		return err
+	}
+	u.cfg.Log.Info("version deleted", "file", b.Path)
+	return nil
 }
 
 func (u *Updater) libraryChanged() error {

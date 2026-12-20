@@ -30,12 +30,39 @@ Old versions are pruned only when the newest version is installed, so a failed d
 Lowering `keep` takes effect on the next run. Files you add to `zim/` by hand are pruned only if they belong to a
 configured pack (same name, flavour and language in the ZIM's metadata); pin a version to keep it.
 
-Admins can start a run now with **Settings → Update now** (`POST /api/admin/update`). Only one run happens at a time;
-the status, the current download and the last ten runs are at `GET /api/admin/status`.
+Admins watch and steer updates in **Settings**: **Update now**, and **Pause**, **Resume** or **Cancel** the download in
+progress (cancelling deletes what was downloaded; the next run starts that file afresh). Only one run happens at a time.
 
 `bandwidth_limit_mbps` caps the download speed, and downloads pause during `quiet_hours`. After a run, partial
 downloads untouched for seven days are deleted, except the one for a pack's newest version, which resumes whenever
 there's space.
+
+## Settings
+
+Members of the admin group find **Settings** in the account menu. An admin's sign-in must be under 12 hours old, or
+they're asked to sign in again.
+
+| Page              | What                                                                                                 |
+| ----------------- | ---------------------------------------------------------------------------------------------------- |
+| Dashboard         | The update in progress (live), last and next run, disk space, recent runs, totals of users and data. |
+| Library           | Every installed version: pin, delete, title index status and rebuild; how many versions to keep.     |
+| Packs             | The packs kept up to date, and the Kiwix catalog (search, language, category) to add more from.      |
+| Schedule & limits | Update schedule, minimum free space, bandwidth limit, quiet hours, catalog URL.                      |
+| Notifications     | ntfy, webhook and Healthchecks.io, with a test button that reports each channel.                     |
+| Users & privacy   | History retention, deleting inactive users, signing everyone out.                                    |
+| MCP               | The `/mcp` switch and its limits.                                                                    |
+| Logs & audit      | Recent log lines (live), the audit trail of admin actions, and what the server sees of your request. |
+
+Changes apply at once and are recorded in the audit trail (for settings, which sections changed, not their values).
+The newest version of a pack you keep can't be deleted, since the next update would download it again; remove the pack
+first. Pinned versions are never pruned.
+
+Live updates use server-sent events from `/api/admin/events`. They pass through nginx and Nginx Proxy Manager (the
+response turns buffering off with `X-Accel-Buffering: no`) and through proxies that close idle connections (a ping
+every 15 s). Each stream ends after two minutes, and within 15 seconds once its session is signed out or the admin's
+sign-in is over 12 hours old; the browser reconnects through the sign-in check and catches up on what it missed.
+Proxies that buffer whole responses delay them; the pages still work, as each event only refreshes data the
+page can reload.
 
 ## Title indexes
 

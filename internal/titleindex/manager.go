@@ -94,6 +94,30 @@ func (m *Manager) build(ctx context.Context, zimPath string) error {
 	return nil
 }
 
+// Rebuild deletes a book's index and builds it again; suggestions fall back
+// to kiwix-serve meanwhile. It waits for any build in progress.
+func (m *Manager) Rebuild(ctx context.Context, zimPath string) error {
+	m.buildMu.Lock()
+	defer m.buildMu.Unlock()
+	name := kiwix.Book{Path: zimPath}.URLName()
+	m.mu.Lock()
+	if x := m.open[name]; x != nil {
+		delete(m.open, name)
+		go func() { _ = x.Close() }() // waits for queries in flight
+	}
+	m.mu.Unlock()
+	if err := os.Remove(m.Path(name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err := m.build(ctx, zimPath); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	m.syncLocked()
+	m.mu.Unlock()
+	return nil
+}
+
 func (m *Manager) setBuilding(name string, f float64) {
 	m.mu.Lock()
 	m.building, m.progress = name, f

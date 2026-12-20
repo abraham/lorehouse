@@ -1,0 +1,185 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom"
+      xmlns:opds="https://specs.opds.io/opds-1.2">
+  <id>71ec9d4e-63d0-07bf-5052-74c16d3e7ab6</id>
+  <link rel="self"
+        href="/catalog/v2/categories"
+        type="application/atom+xml;profile=opds-catalog;kind=navigation"/>
+  <link rel="start"
+        href="/catalog/v2/root.xml"
+        type="application/atom+xml;profile=opds-catalog;kind=navigation"/>
+  <title>List of categories</title>
+  <updated>2026-12-19T23:43:23Z</updated>
+
+  <entry>
+    <title>books</title>
+    <link rel="subsection"
+          href="/catalog/v2/entries?category=books"
+          type="application/atom+xml;profile=opds-catalog;kind=acquisition"/>
+    <updated>2026-12-19T23:43:23Z</updated>
+    <id>fd2adfcb-9939-4306-04dd-b799777d1268</id>
+    <content type="text">All entries with category of 'books'.</content>
+  </entry>
+  <entry>
+    <title>education</title>
+    <link rel="subsection"
+          href="/catalog/v2/entries?category=education"
+          type="application/atom+xml;profile=opds-catalog;kind=acquisition"/>
+    <updated>2026-12-19T23:43:23Z</updated>
+    <id>afd7d59e-befc-85e7-67d2-67795a35e125</id>
+    <content type="text">All entries with category of 'education'.</content>
+  </entry>
+  <entry>
+    <title>gutenberg</title>
+    <link rel="subsection"
+          href="/catalog/v2/entries?category=gutenberg"
+          type="application/atom+xml;profile=opds-catalog;kind=acquisition"/>
+    <updated>2026-12-19T23:43:23Z</updated>
+    <id>e3e4074d-afea-5ee1-3bf7-4efc87257a9d</id>
+    <content type="text">All entries with category of 'gutenberg'.</content>
+  </entry>
+  <entry>
+    <title>iFixit</title>
+    <link rel="subsection"
+          href="/catalog/v2/entries?category=iFixit"
+          type="application/atom+xml;profile=opds-catalog;kind=acquisition"/>
+    <updated>2026-12-19T23:43:23Z</updated>
+    <id>ae758896-c7a8-eb36-2bca-f7b5dfb817a7</id>
+    <content type="text">All entries with category of 'iFixit'.</content>
+  </entry>
+  <entry>
+    <title>mooc</title>
+    <link rel="subsection"
+          href="/catalog/v2/entries?category=mooc"
+          type="application/atom+xml;profile=opds-catalog;kind=acquisition"/>
+    <updated>2026-12-19T23:43:23Z</updated>
+    <id>9e87e6c2-f2b1-5fcb-b0b2-dc6a6d8b394d</id>
+    <content type="text">All entries with category of 'mooc'.</content>
+  </entry>
+  <entry>
+    <title>other</title>
+    <link rel="subsection"
+          href="/catalog/v2/entries?category=other"
+          type="application/atom+xml;profile=opds-catalog;kind=acquisition"/>
+    <updated>2026-12-19T23:43:23Z</updated>
+    <id>7e9ba27a-fa94-1b1e-f511-4a367b8323ad</id>
+    <content type="text">All entries with category of 'other'.</content>
+  </entry>
+  <entry>
+    <title>phet</title>
+    <link rel="subsection"
+          href="/catalog/v2/entries?category=phet"
+          type="application/atom+xml;profile=opds-catalog;kind=acquisition"/>
+    <updated>2026-12-19T23:43:23Z</updated>
+    <id>056ddd91-8045-57e7-08db-93829bc98d03</id>
+    <content type="text">All entries with category of 'phet'.</content>
+  </entry>
+  <entry>
+    <title>psiram</title>
+    <link rel="subsection"
+          href="/catalog/v2/entries?category=psiram"
+          type="application/atom+xml;profile=opds-catalog;kind=acquisition"/>
+    <updated>2026-12-19T23:43:23Z</updated>
+    <id>956bd1a4-d1d9-46ca-2b8a-f25e9dcccd37</id>
+    <content type="text">All entries with category of 'psiram'.</content>
+  </entry>
+  <entry>
+    <title>stack_exchange</title>
+    <link rel="subsection"
+          href="/catalog/v2/entries?category=stack_exchange"
+          type="application/atom+xml;profile=opds-catalog;kind=acquisition"/>
+    <updated>2026-12-19T23:43:23Z</updated>
+    <id>03b7db5d-4285-f803-8143-ad06d057406a</id>
+    <content type="text">All entries with category of 'stack_exchange'.</content>
+  </entry>
+  <entry>
+    <title>ted</title>
+    <link rel="subsection"
+          href="/catalog/v2/entries?category=ted"
+          type="application/atom+xml;profile=opds-catalog;kind=acquisition"/>
+    <updated>2026-12-19T23:43:23Z</updated>
+    <id>57144e47-ba1b-e4e2-9468-f89579a71661</id>
+    <content type="text">All entries with category of 'ted'.</content>
+  </entry>
+  <entry>
+    <title>usaiddec</title>
+    <link rel="subsection"
+          href="/catalog/v2/entries?category=usaiddec"
+          type="application/atom+xml;profile=opds-catalog;kind=acquisition"/>
+    <updated>2026-12-19T23:43:23Z</updated>
+    <id>7e2c653f-a146-0d4a-f942-9ae4989c8e39</id>
+    <content type="text">All entries with category of 'usaiddec'.</content>
+  </entry>
+  <entry>
+    <title>vikidia</title>
+    <link rel="subsection"
+          href="/catalog/v2/entries?category=vikidia"
+          type="application/atom+xml;profile=opds-catalog;kind=acquisition"/>
+    <updated>2026-12-19T23:43:23Z</updated>
+    <id>122785ad-4420-ae5f-780c-82befbf45423</id>
+    <content type="text">All entries with category of 'vikidia'.</content>
+  </entry>
+  <entry>
+    <title>wikibooks</title>
+    <link rel="subsection"
+          href="/catalog/v2/entries?category=wikibooks"
+          type="application/atom+xml;profile=opds-catalog;kind=acquisition"/>
+    <updated>2026-12-19T23:43:23Z</updated>
+    <id>ac0cc60f-2e2b-aeb3-8e6c-d6be3f32b56f</id>
+    <content type="text">All entries with category of 'wikibooks'.</content>
+  </entry>
+  <entry>
+    <title>wikipedia</title>
+    <link rel="subsection"
+          href="/catalog/v2/entries?category=wikipedia"
+          type="application/atom+xml;profile=opds-catalog;kind=acquisition"/>
+    <updated>2026-12-19T23:43:23Z</updated>
+    <id>2a8f762f-5051-14ec-6163-797922f8d1b1</id>
+    <content type="text">All entries with category of 'wikipedia'.</content>
+  </entry>
+  <entry>
+    <title>wikiquote</title>
+    <link rel="subsection"
+          href="/catalog/v2/entries?category=wikiquote"
+          type="application/atom+xml;profile=opds-catalog;kind=acquisition"/>
+    <updated>2026-12-19T23:43:23Z</updated>
+    <id>79299a11-f241-79b6-2a5a-1956e5cb2087</id>
+    <content type="text">All entries with category of 'wikiquote'.</content>
+  </entry>
+  <entry>
+    <title>wikisource</title>
+    <link rel="subsection"
+          href="/catalog/v2/entries?category=wikisource"
+          type="application/atom+xml;profile=opds-catalog;kind=acquisition"/>
+    <updated>2026-12-19T23:43:23Z</updated>
+    <id>defc5952-16ee-5c6c-a8c9-7a598ff2e88c</id>
+    <content type="text">All entries with category of 'wikisource'.</content>
+  </entry>
+  <entry>
+    <title>wikiversity</title>
+    <link rel="subsection"
+          href="/catalog/v2/entries?category=wikiversity"
+          type="application/atom+xml;profile=opds-catalog;kind=acquisition"/>
+    <updated>2026-12-19T23:43:23Z</updated>
+    <id>ed7f2eb7-b477-cb32-8121-5b8b55488343</id>
+    <content type="text">All entries with category of 'wikiversity'.</content>
+  </entry>
+  <entry>
+    <title>wikivoyage</title>
+    <link rel="subsection"
+          href="/catalog/v2/entries?category=wikivoyage"
+          type="application/atom+xml;profile=opds-catalog;kind=acquisition"/>
+    <updated>2026-12-19T23:43:23Z</updated>
+    <id>d90966d0-a4bd-5d39-adfd-5f14034e8c96</id>
+    <content type="text">All entries with category of 'wikivoyage'.</content>
+  </entry>
+  <entry>
+    <title>wiktionary</title>
+    <link rel="subsection"
+          href="/catalog/v2/entries?category=wiktionary"
+          type="application/atom+xml;profile=opds-catalog;kind=acquisition"/>
+    <updated>2026-12-19T23:43:23Z</updated>
+    <id>4b41d3d7-5b7f-d644-2f44-5533ea8d04ae</id>
+    <content type="text">All entries with category of 'wiktionary'.</content>
+  </entry>
+</feed>

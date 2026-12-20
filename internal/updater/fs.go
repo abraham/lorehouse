@@ -50,6 +50,15 @@ func FreeBytes(path string) (uint64, error) {
 	return uint64(st.Bavail) * uint64(st.Bsize), nil //nolint:unconvert // Bsize's type differs between platforms
 }
 
+// DiskSize returns the size of the filesystem holding path.
+func DiskSize(path string) (uint64, error) {
+	var st unix.Statfs_t
+	if err := unix.Statfs(path, &st); err != nil {
+		return 0, err
+	}
+	return uint64(st.Blocks) * uint64(st.Bsize), nil //nolint:unconvert // Bsize's type differs between platforms
+}
+
 // moveFile renames src to dst, copying when they're on different filesystems,
 // and makes the result durable.
 func moveFile(src, dst string) error {

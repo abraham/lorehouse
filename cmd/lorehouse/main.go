@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/abraham/lorehouse/internal/admin"
 	"github.com/abraham/lorehouse/internal/auth"
 	"github.com/abraham/lorehouse/internal/config"
 	"github.com/abraham/lorehouse/internal/content"
@@ -70,10 +71,16 @@ func main() {
 	}
 }
 
-func newLogger(level string) *slog.Logger {
+// newLogger logs JSON to stderr and, when logs isn't nil, keeps recent
+// records for Settings → Logs.
+func newLogger(level string, logs *admin.LogBuffer) *slog.Logger {
 	var l slog.Level
 	_ = l.UnmarshalText([]byte(level))
-	return slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: l}))
+	var h slog.Handler = slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: l})
+	if logs != nil {
+		h = logs.Wrap(h)
+	}
+	return slog.New(h)
 }
 
 func serve() error {
@@ -81,7 +88,9 @@ func serve() error {
 	if err != nil {
 		return fmt.Errorf("invalid configuration:\n%w", err)
 	}
-	log := newLogger(cfg.LogLevel)
+	hub := admin.NewHub()
+	logs := admin.NewLogBuffer(hub)
+	log := newLogger(cfg.LogLevel, logs)
 	log.Info("starting", "version", version, "public_url", cfg.PublicURL.String(), "ui_embedded", ui.Embedded)
 
 	if err := checkDataDirs(cfg); err != nil {
@@ -166,12 +175,13 @@ func serve() error {
 		_ = sup.Run(supCtx)
 	}()
 
+	notifier := notify.New(func() settings.Notify { return runtime.Get().Notify }, log.With("component", "notify"))
 	upd := updater.New(updater.Config{
 		Settings:    runtime,
 		Store:       db,
 		Library:     mgr,
 		Server:      sup,
-		Notifier:    notify.New(func() settings.Notify { return runtime.Get().Notify }, log.With("component", "notify")),
+		Notifier:    notifier,
 		Metrics:     m,
 		Log:         log.With("component", "updater"),
 		DataDir:     cfg.DataDir,
@@ -183,6 +193,8 @@ func serve() error {
 			titles.Sync(lib)
 		},
 		Index: titles.Build,
+		// Settings pages refetch the status when a run ends, however quick it was.
+		OnRunFinished: func() { hub.Publish("run", map[string]any{}) },
 	})
 	upd.Start(ctx)
 	if n := len(runtime.Get().Packs); n == 0 {
@@ -215,6 +227,23 @@ func serve() error {
 		return me.Retention{HistoryDays: u.HistoryRetentionDays, InactiveUserDays: u.InactiveUserDays}
 	})
 
+	adminAPI := admin.New(admin.Config{
+		Store:    db,
+		Settings: runtime,
+		Updater:  upd,
+		Catalog:  catalog.Load,
+		Indexes:  titles,
+		Notifier: notifier,
+		Logs:     logs,
+		Hub:      hub,
+		DataDir:  cfg.DataDir,
+		Log:      log.With("component", "admin"),
+		Base:     ctx,
+	})
+	go adminAPI.RunEvents()
+	// Settings streams end once their session is gone or no longer a fresh admin's.
+	hub.Allowed = func(r *http.Request) bool { return authn.StillAllowed(r, true) }
+
 	handler := server.New(server.Options{
 		Config:  cfg,
 		Log:     log,
@@ -224,12 +253,11 @@ func serve() error {
 		UI:      ui.FS(),
 		Auth:    authn,
 		Store:   db,
-		Updater: upd,
+		Admin:   adminAPI,
 
 		Content:    api.Handler(),
 		OpenSearch: api.OpenSearch,
 		Me:         userData,
-		Settings:   runtime,
 		MCP: mcp.New(mcp.Config{
 			Content:     api,
 			PublicURL:   cfg.PublicURL,

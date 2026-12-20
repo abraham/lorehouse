@@ -23,6 +23,7 @@ const (
 	NewVersion Kind = "new_version"
 	Failure    Kind = "failure"
 	LowDisk    Kind = "low_disk"
+	Test       Kind = "test"
 )
 
 type Event struct {
@@ -41,7 +42,7 @@ func New(cfg func() settings.Notify, log *slog.Logger) *Notifier {
 	return &Notifier{Client: &http.Client{Timeout: 15 * time.Second}, Config: cfg, Log: log}
 }
 
-var ntfyTags = map[Kind]string{NewVersion: "books", Failure: "warning", LowDisk: "floppy_disk"}
+var ntfyTags = map[Kind]string{NewVersion: "books", Failure: "warning", LowDisk: "floppy_disk", Test: "wave"}
 
 // Send delivers ev to every configured channel. A nil Notifier does nothing.
 func (n *Notifier) Send(ctx context.Context, ev Event) {
@@ -81,22 +82,58 @@ func (n *Notifier) Heartbeat(ctx context.Context, ok bool, summary string) {
 }
 
 func (n *Notifier) post(ctx context.Context, channel, url string, h http.Header, body []byte) {
+	if err := n.do(ctx, url, h, body); err != nil {
+		n.Log.Warn("notification not sent", "channel", channel, "err", err)
+	}
+}
+
+func (n *Notifier) do(ctx context.Context, url string, h http.Header, body []byte) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
-		n.Log.Warn("notification not sent", "channel", channel, "err", err)
-		return
+		return err
 	}
 	for k, v := range h {
 		req.Header[k] = v
 	}
 	resp, err := n.Client.Do(req)
-	if err == nil {
-		_ = resp.Body.Close()
-		if resp.StatusCode >= 300 {
-			err = fmt.Errorf("status %s", resp.Status)
-		}
-	}
 	if err != nil {
-		n.Log.Warn("notification not sent", "channel", channel, "err", err)
+		return err
 	}
+	_ = resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		return fmt.Errorf("status %s", resp.Status)
+	}
+	return nil
+}
+
+// Test sends a test message to every configured channel, ntfy and webhook
+// as an event and Healthchecks.io as a success ping, and reports each
+// channel's result. Settings use it for their "send a test" button.
+func (n *Notifier) Test(ctx context.Context) map[string]string {
+	out := map[string]string{}
+	if n == nil {
+		return out
+	}
+	c := n.Config()
+	result := func(err error) string {
+		if err != nil {
+			return err.Error()
+		}
+		return "ok"
+	}
+	ev := Event{Kind: Test, Title: "Lorehouse test", Message: "Notifications from Lorehouse reach you."}
+	if c.Ntfy != "" {
+		out["ntfy"] = result(n.do(ctx, c.Ntfy, http.Header{"Title": {ev.Title}, "Tags": {ntfyTags[Test]}}, []byte(ev.Message)))
+	}
+	if c.Webhook != "" {
+		body, _ := json.Marshal(struct {
+			Event
+			Time time.Time `json:"time"`
+		}{ev, time.Now().UTC()})
+		out["webhook"] = result(n.do(ctx, c.Webhook, http.Header{"Content-Type": {"application/json"}}, body))
+	}
+	if c.Healthchecks != "" {
+		out["healthchecks"] = result(n.do(ctx, c.Healthchecks, http.Header{"Content-Type": {"text/plain"}}, []byte("test")))
+	}
+	return out
 }

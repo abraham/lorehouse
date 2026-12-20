@@ -73,21 +73,42 @@ test('a user bookmarks an article and finds it in their library; Settings is for
   expect(settings?.status()).toBe(403);
 });
 
-test('an admin opens Settings', async ({ page }) => {
+test('an admin manages the library in Settings', async ({ page }) => {
   await page.goto('/');
   await signIn(page, 'ada');
   await page.getByLabel('Account menu').click();
   await page.getByRole('link', { name: 'Settings' }).click();
   await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
-  await expect(page.locator('pre').first()).toContainText('runs');
+  await expect(page.getByText('Live', { exact: true })).toBeVisible(); // the event stream is connected
+  await expect(page.getByRole('button', { name: 'Update now' })).toBeVisible();
+
+  // With no packs configured, a run is over in milliseconds; the dashboard
+  // still hears of it and shows the run.
+  await page.getByRole('button', { name: 'Update now' }).click();
+  await expect(page.getByRole('cell', { name: 'manual' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Update now' })).toBeVisible();
+
+  // Library: pin a version; the action shows up in the audit trail.
+  await page.getByRole('link', { name: 'Library' }).click();
+  const row = page.getByRole('row', { name: /wikipedia_en_knots_maxi_2026-10\.zim/ });
+  await expect(row.getByText('ready')).toBeVisible(); // title index
+  await row.getByRole('button', { name: 'Pin', exact: true }).click();
+  await expect(row.getByText('pinned', { exact: true })).toBeVisible();
+  await page.getByRole('link', { name: 'Logs & audit' }).click();
+  await expect(page.getByRole('cell', { name: 'version.pin' }).first()).toBeVisible();
+  await expect(page.getByRole('log')).toContainText('library'); // startup log lines
+  await page.getByRole('link', { name: 'Library' }).click();
+  await row.getByRole('button', { name: 'Unpin' }).click();
+  await expect(row.getByText('pinned', { exact: true })).toHaveCount(0);
 
   // The MCP switch takes effect at once.
-  const mcp = (origin?: string) =>
+  const mcp = () =>
     page.request.post('/mcp', {
-      headers: { Accept: 'application/json, text/event-stream', ...(origin ? { Origin: origin } : {}) },
+      headers: { Accept: 'application/json, text/event-stream' },
       data: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'list_books', arguments: {} } },
     });
   expect((await mcp()).status()).toBe(200);
+  await page.getByRole('link', { name: 'MCP', exact: true }).click();
   await page.getByLabel('Enabled').uncheck();
   await page.getByRole('button', { name: 'Save' }).click();
   await expect(page.getByText('MCP settings saved.')).toBeVisible();

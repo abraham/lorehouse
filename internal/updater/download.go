@@ -265,23 +265,31 @@ func (x *dl) checkpoint() error {
 	return syncDir(filepath.Dir(x.statePath))
 }
 
+// waitQuiet waits while Quiet says so (quiet hours, or an admin's pause),
+// rechecking at least every minute so a change applies soon.
 func (x *dl) waitQuiet(ctx context.Context) error {
 	if x.Quiet == nil {
 		return nil
 	}
-	quiet, until := x.Quiet(x.now())
-	if !quiet {
-		return nil
-	}
-	if err := x.checkpoint(); err != nil {
-		return err
-	}
-	x.Log.Info("quiet hours: download paused", "file", x.t.Name, "until", until)
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-time.After(time.Until(until)):
-		return nil
+	for first := true; ; first = false {
+		quiet, until := x.Quiet(x.now())
+		if !quiet {
+			if !first {
+				x.Log.Info("download resumed", "file", x.t.Name)
+			}
+			return nil
+		}
+		if first {
+			if err := x.checkpoint(); err != nil {
+				return err
+			}
+			x.Log.Info("download paused", "file", x.t.Name, "until", until)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(min(max(time.Until(until), 10*time.Millisecond), time.Minute)):
+		}
 	}
 }
 

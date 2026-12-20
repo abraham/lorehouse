@@ -1,0 +1,513 @@
+// SPDX-License-Identifier: MIT
+
+// Package admin serves /api/admin/*, the admins' API behind Settings: the
+// dashboard status, live events (SSE), settings, the upstream catalog,
+// update and download controls, versions, title indexes, notifications, logs
+// and the audit trail. Every write is audited. Whoami and signing everyone
+// out stay with the auth routes in package server.
+package admin
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/abraham/lorehouse/internal/auth"
+	"github.com/abraham/lorehouse/internal/kiwix"
+	"github.com/abraham/lorehouse/internal/notify"
+	"github.com/abraham/lorehouse/internal/realip"
+	"github.com/abraham/lorehouse/internal/settings"
+	"github.com/abraham/lorehouse/internal/store"
+	"github.com/abraham/lorehouse/internal/titleindex"
+	"github.com/abraham/lorehouse/internal/updater"
+)
+
+type Updater interface {
+	Trigger(trigger string) error
+	Status() updater.Status
+	Pause(file string) error
+	Resume(file string) error
+	Cancel(file string) error
+	DeleteVersion(ctx context.Context, file string) error
+}
+
+type Indexes interface {
+	Get(urlName string) *titleindex.Index
+	Building() (string, float64)
+	Rebuild(ctx context.Context, zimPath string) error
+}
+
+type Config struct {
+	Store    *store.Store
+	Settings *settings.Store
+	Updater  Updater // nil: update controls answer 503
+	Catalog  func() *kiwix.Catalog
+	Indexes  Indexes // nil: no index status or rebuilds
+	Notifier *notify.Notifier
+	Logs     *LogBuffer
+	Hub      *Hub
+	DataDir  string
+	Client   *http.Client // for the upstream catalog; nil: http.DefaultClient
+	Log      *slog.Logger
+	// Base outlives requests: background work (index rebuilds) and the event
+	// producer stop with it.
+	Base context.Context
+}
+
+type API struct {
+	cfg Config
+	mux *http.ServeMux
+
+	facetsMu sync.Mutex
+	facets   *updater.Facets
+	facetsAt time.Time
+	facetsOf string
+}
+
+func New(cfg Config) *API {
+	if cfg.Client == nil {
+		cfg.Client = &http.Client{Timeout: 30 * time.Second}
+	}
+	if cfg.Base == nil {
+		cfg.Base = context.Background()
+	}
+	if cfg.Hub == nil {
+		cfg.Hub = NewHub()
+	}
+	a := &API{cfg: cfg, mux: http.NewServeMux()}
+	m := a.mux
+	m.HandleFunc("GET /api/admin/status", a.status)
+	m.Handle("GET /api/admin/events", cfg.Hub)
+	m.HandleFunc("GET /api/admin/settings", a.getSettings)
+	m.HandleFunc("PUT /api/admin/settings", a.putSettings)
+	m.HandleFunc("GET /api/admin/catalog", a.catalog)
+	m.HandleFunc("GET /api/admin/catalog/facets", a.catalogFacets)
+	m.HandleFunc("POST /api/admin/update", a.update)
+	m.HandleFunc("POST /api/admin/downloads/{file}/{action}", a.download)
+	m.HandleFunc("POST /api/admin/versions/{file}/pin", a.pin)
+	m.HandleFunc("POST /api/admin/versions/{file}/unpin", a.pin)
+	m.HandleFunc("DELETE /api/admin/versions/{file}", a.deleteVersion)
+	m.HandleFunc("POST /api/admin/index/{file}/rebuild", a.rebuildIndex)
+	m.HandleFunc("POST /api/admin/notify/test", a.notifyTest)
+	m.HandleFunc("GET /api/admin/logs", a.logs)
+	m.HandleFunc("GET /api/admin/audit", a.audit)
+	// Unmatched paths get the router's own 404, and known paths with the wrong method its 405 with Allow.
+	return a
+}
+
+// ServeHTTP serves /api/admin/*. It must sit behind auth.RequireAdmin.
+func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+	}
+	a.mux.ServeHTTP(w, r)
+}
+
+func (a *API) audit(w http.ResponseWriter, r *http.Request) {
+	limit := 200
+	if v, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil {
+		limit = min(max(v, 1), 1000)
+	}
+	entries, err := a.cfg.Store.AuditLog(r.Context(), limit)
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	type entry struct {
+		At     time.Time       `json:"at"`
+		User   string          `json:"user"`
+		Action string          `json:"action"`
+		Detail json.RawMessage `json:"detail"`
+		IP     string          `json:"ip"`
+	}
+	out := []entry{}
+	for _, e := range entries {
+		out = append(out, entry{At: e.At, User: e.User, Action: e.Action, Detail: json.RawMessage(e.Detail), IP: e.IP})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"entries": out})
+}
+
+// record writes an audit entry for an admin action.
+func (a *API) record(r *http.Request, action string, detail any) {
+	id := auth.FromContext(r.Context())
+	var uid int64
+	if id != nil {
+		uid = id.User.ID
+	}
+	if err := a.cfg.Store.Audit(r.Context(), uid, action, realip.FromContext(r.Context()).String(), detail, time.Now()); err != nil {
+		a.cfg.Log.Error("audit", "err", err)
+	}
+	a.cfg.Hub.Publish("audit", map[string]string{"action": action})
+}
+
+type bookJSON struct {
+	Book          string  `json:"book"`
+	File          string  `json:"file"`
+	Alias         string  `json:"alias"`
+	Name          string  `json:"name"`
+	Title         string  `json:"title"`
+	Language      string  `json:"language"`
+	Flavour       string  `json:"flavour"`
+	Date          string  `json:"date"`
+	SizeBytes     int64   `json:"size_bytes"`
+	ArticleCount  int64   `json:"article_count"`
+	Latest        bool    `json:"latest"`
+	Pinned        bool    `json:"pinned"`
+	Configured    bool    `json:"configured"` // a pack in the settings
+	Index         string  `json:"index"`      // ready, building or missing
+	IndexProgress float64 `json:"index_progress,omitempty"`
+}
+
+// status is the dashboard: updater, recent runs, disk, books, users.
+func (a *API) status(w http.ResponseWriter, r *http.Request) {
+	runs, err := a.cfg.Store.Runs(r.Context(), 10)
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	pins, err := a.cfg.Store.Pins(r.Context())
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	users, err := a.cfg.Store.UserStats(r.Context())
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	if runs == nil {
+		runs = []store.Run{} // an empty list, not null, before the first run
+	}
+	out := map[string]any{"runs": runs, "users": users, "books": a.books(pins)}
+	if a.cfg.Updater != nil {
+		out["updater"] = a.cfg.Updater.Status()
+	}
+	disk := map[string]uint64{}
+	if free, err := updater.FreeBytes(a.cfg.DataDir); err == nil {
+		disk["free_bytes"] = free
+		out["disk_free_bytes"] = free
+	}
+	if total, err := updater.DiskSize(a.cfg.DataDir); err == nil {
+		disk["total_bytes"] = total
+	}
+	out["disk"] = disk
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (a *API) books(pins map[string]bool) []bookJSON {
+	configured := map[[2]string]bool{}
+	for _, p := range a.cfg.Settings.Get().Packs {
+		configured[[2]string{p.Name, p.Flavour}] = true
+	}
+	var building string
+	var progress float64
+	if a.cfg.Indexes != nil {
+		building, progress = a.cfg.Indexes.Building()
+	}
+	cat := a.cfg.Catalog()
+	out := []bookJSON{}
+	for _, b := range cat.Books() {
+		n := b.URLName()
+		alias := cat.Alias(n)
+		_, _, dated := kiwix.SplitDated(n)
+		j := bookJSON{Book: n, File: filepath.Base(b.Path), Alias: alias, Name: b.Name, Title: b.Title, Language: b.Language,
+			Flavour: b.Flavour, Date: b.Date, SizeBytes: b.SizeKB * 1024, ArticleCount: b.ArticleCount,
+			Latest: alias != "" || !dated, Pinned: pins[filepath.Base(b.Path)], Configured: configured[[2]string{b.Name, b.Flavour}],
+			Index: "missing"}
+		switch {
+		case building == n:
+			j.Index, j.IndexProgress = "building", progress
+		case a.cfg.Indexes != nil && a.cfg.Indexes.Get(n) != nil:
+			j.Index = "ready"
+		}
+		out = append(out, j)
+	}
+	slices.SortStableFunc(out, func(x, y bookJSON) int {
+		if c := cmp.Compare(x.Name+x.Flavour, y.Name+y.Flavour); c != 0 {
+			return c
+		}
+		return cmp.Compare(y.Book, x.Book) // newest first
+	})
+	return out
+}
+
+// RunEvents publishes "progress" (updater and index builds, when they
+// change) and "library" (books changed) until the base context ends. "run"
+// is published by the updater's OnRunFinished callback instead, as a run can
+// start and end between two polls. Clients refetch the status on "run", "library" and
+// "reset".
+func (a *API) RunEvents() {
+	t := time.NewTicker(time.Second)
+	defer t.Stop()
+	var lastProgress string
+	lastBooks := -1
+	for {
+		select {
+		case <-a.cfg.Base.Done():
+			return
+		case <-t.C:
+		}
+		p := map[string]any{}
+		if a.cfg.Updater != nil {
+			p["updater"] = a.cfg.Updater.Status()
+		}
+		if a.cfg.Indexes != nil {
+			b, f := a.cfg.Indexes.Building()
+			p["index"] = map[string]any{"book": b, "progress": f}
+		}
+		if b, _ := json.Marshal(p); string(b) != lastProgress {
+			lastProgress = string(b)
+			a.cfg.Hub.Publish("progress", p)
+		}
+		if n := a.cfg.Catalog().Len(); n != lastBooks {
+			if lastBooks >= 0 {
+				a.cfg.Hub.Publish("library", map[string]int{"books": n})
+			}
+			lastBooks = n
+		}
+	}
+}
+
+func (a *API) getSettings(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, a.cfg.Settings.Get())
+}
+
+// putSettings merges a partial document over the current settings,
+// validates, saves and applies it. The audit entry names the sections that
+// changed, not their values (webhook URLs can hold tokens).
+func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
+	old := a.cfg.Settings.Get()
+	next := a.cfg.Settings.Get() // a copy: decoding into it can't touch the live settings
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&next); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: " + err.Error()})
+		return
+	}
+	if err := a.cfg.Settings.Update(r.Context(), next); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	a.record(r, "settings.update", map[string][]string{"changed": changedSections(old, next)})
+	writeJSON(w, http.StatusOK, next)
+}
+
+func changedSections(old, next settings.Settings) []string {
+	var a, b map[string]json.RawMessage
+	ob, _ := json.Marshal(old)
+	nb, _ := json.Marshal(next)
+	_ = json.Unmarshal(ob, &a)
+	_ = json.Unmarshal(nb, &b)
+	out := []string{}
+	for k, v := range b {
+		if string(a[k]) != string(v) {
+			out = append(out, k)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+func (a *API) catalog(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	start, _ := strconv.Atoi(q.Get("start"))
+	count, _ := strconv.Atoi(q.Get("count"))
+	if count == 0 {
+		count = 50
+	}
+	page, err := updater.Browse(r.Context(), a.cfg.Client, a.cfg.Settings.Get().Catalog,
+		updater.BrowseQuery{Query: q.Get("q"), Lang: q.Get("lang"), Category: q.Get("category"), Start: start, Count: count})
+	if err != nil {
+		a.upstream(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, page)
+}
+
+// catalogFacets lists the upstream languages and categories, cached for an hour.
+func (a *API) catalogFacets(w http.ResponseWriter, r *http.Request) {
+	catalog := a.cfg.Settings.Get().Catalog
+	a.facetsMu.Lock()
+	defer a.facetsMu.Unlock()
+	if a.facets == nil || a.facetsOf != catalog || time.Since(a.facetsAt) > time.Hour {
+		f, err := updater.CatalogFacets(r.Context(), a.cfg.Client, catalog)
+		if err != nil {
+			a.upstream(w, err)
+			return
+		}
+		a.facets, a.facetsAt, a.facetsOf = &f, time.Now(), catalog
+	}
+	writeJSON(w, http.StatusOK, a.facets)
+}
+
+func (a *API) upstream(w http.ResponseWriter, err error) {
+	a.cfg.Log.Warn("upstream catalog", "err", err)
+	writeJSON(w, http.StatusBadGateway, map[string]string{"error": "the Kiwix catalog couldn't be reached: " + err.Error()})
+}
+
+func (a *API) update(w http.ResponseWriter, r *http.Request) {
+	if a.cfg.Updater == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "updater_unavailable"})
+		return
+	}
+	if err := a.cfg.Updater.Trigger("manual"); err != nil {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "busy"})
+		return
+	}
+	a.record(r, "update.run", map[string]any{})
+	writeJSON(w, http.StatusAccepted, map[string]bool{"started": true})
+}
+
+// download pauses, resumes or cancels the current download.
+func (a *API) download(w http.ResponseWriter, r *http.Request) {
+	if a.cfg.Updater == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "updater_unavailable"})
+		return
+	}
+	file, action := r.PathValue("file"), r.PathValue("action")
+	var err error
+	switch action {
+	case "pause":
+		err = a.cfg.Updater.Pause(file)
+	case "resume":
+		err = a.cfg.Updater.Resume(file)
+	case "cancel":
+		err = a.cfg.Updater.Cancel(file)
+	default:
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+		return
+	}
+	if errors.Is(err, updater.ErrNoDownload) {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "that file isn't downloading"})
+		return
+	}
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	a.record(r, "download."+action, map[string]string{"file": file})
+	writeJSON(w, http.StatusOK, a.cfg.Updater.Status())
+}
+
+func (a *API) installed(file string) (kiwix.Book, bool) {
+	for _, b := range a.cfg.Catalog().Books() {
+		if filepath.Base(b.Path) == file {
+			return b, true
+		}
+	}
+	return kiwix.Book{}, false
+}
+
+func (a *API) pin(w http.ResponseWriter, r *http.Request) {
+	file := r.PathValue("file")
+	if _, ok := a.installed(file); !ok {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no such version installed"})
+		return
+	}
+	pin := filepath.Base(r.URL.Path) == "pin"
+	var err error
+	if pin {
+		err = a.cfg.Store.Pin(r.Context(), file, time.Now())
+	} else {
+		err = a.cfg.Store.Unpin(r.Context(), file)
+	}
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	action := "version.unpin"
+	if pin {
+		action = "version.pin"
+	}
+	a.record(r, action, map[string]string{"file": file})
+	writeJSON(w, http.StatusOK, map[string]bool{"pinned": pin})
+}
+
+func (a *API) deleteVersion(w http.ResponseWriter, r *http.Request) {
+	if a.cfg.Updater == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "updater_unavailable"})
+		return
+	}
+	file := r.PathValue("file")
+	err := a.cfg.Updater.DeleteVersion(r.Context(), file)
+	switch {
+	case errors.Is(err, updater.ErrNotInstalled):
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+	case errors.Is(err, updater.ErrBusy):
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "an update is running; try again when it's done"})
+	case errors.Is(err, updater.ErrNewest):
+		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+	case err != nil:
+		a.fail(w, err)
+	default:
+		a.record(r, "version.delete", map[string]string{"file": file})
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+// rebuildIndex starts rebuilding a version's title index in the background.
+func (a *API) rebuildIndex(w http.ResponseWriter, r *http.Request) {
+	if a.cfg.Indexes == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "title indexes unavailable"})
+		return
+	}
+	file := r.PathValue("file")
+	b, ok := a.installed(file)
+	if !ok {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no such version installed"})
+		return
+	}
+	go func() {
+		if err := a.cfg.Indexes.Rebuild(a.cfg.Base, b.Path); err != nil && a.cfg.Base.Err() == nil {
+			a.cfg.Log.Error("rebuilding title index failed", "book", b.URLName(), "err", err)
+		}
+	}()
+	a.record(r, "index.rebuild", map[string]string{"file": file})
+	writeJSON(w, http.StatusAccepted, map[string]bool{"started": true})
+}
+
+func (a *API) notifyTest(w http.ResponseWriter, r *http.Request) {
+	results := a.cfg.Notifier.Test(r.Context())
+	a.record(r, "notify.test", map[string]any{"channels": len(results)})
+	writeJSON(w, http.StatusOK, map[string]any{"results": results})
+}
+
+func (a *API) logs(w http.ResponseWriter, r *http.Request) {
+	level := slog.LevelInfo
+	if v := r.URL.Query().Get("level"); v != "" {
+		if err := level.UnmarshalText([]byte(v)); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "level must be info, warn or error"})
+			return
+		}
+	}
+	recs := []LogRecord{}
+	if a.cfg.Logs != nil {
+		recs = a.cfg.Logs.Records(level)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"records": recs})
+}
+
+func (a *API) fail(w http.ResponseWriter, err error) {
+	var mbe *http.MaxBytesError
+	if errors.As(err, &mbe) {
+		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "request too large"})
+		return
+	}
+	a.cfg.Log.Error("admin API", "err", err)
+	writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal"})
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
+}

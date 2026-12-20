@@ -21,6 +21,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -120,8 +121,13 @@ type uenv struct {
 	reloadsAtChange []int
 	downloads       int
 	block           chan struct{} // when set, catalog requests wait for it to close
-	dbPath          string
-	mu              sync.Mutex
+	// stallFile's first request sends half the file, then waits for stall to
+	// close before sending the rest in small pieces.
+	stallFile string
+	stall     chan struct{}
+	stalled   atomic.Bool
+	dbPath    string
+	mu        sync.Mutex
 }
 
 func newUEnv(t *testing.T, s settings.Settings) *uenv {
@@ -204,6 +210,26 @@ func (e *uenv) serve(w http.ResponseWriter, r *http.Request) {
 		e.mu.Lock()
 		e.downloads++
 		e.mu.Unlock()
+		if name := strings.TrimPrefix(r.URL.Path, "/files/"); name == e.stallFile && r.Header.Get("Range") == "" {
+			data := e.files[name]
+			w.Header().Set("Content-Length", fmt.Sprint(len(data)))
+			_, _ = w.Write(data[:len(data)/2])
+			_ = http.NewResponseController(w).Flush()
+			e.stalled.Store(true)
+			select {
+			case <-e.stall:
+			case <-r.Context().Done():
+				return
+			}
+			for rest := data[len(data)/2:]; len(rest) > 0; rest = rest[min(1024, len(rest)):] {
+				if _, err := w.Write(rest[:min(1024, len(rest))]); err != nil {
+					return
+				}
+				_ = http.NewResponseController(w).Flush()
+				time.Sleep(time.Millisecond)
+			}
+			return
+		}
 		http.ServeContent(w, r, "", time.Time{}, strings.NewReader(string(e.files[strings.TrimPrefix(r.URL.Path, "/files/")])))
 	default:
 		http.NotFound(w, r)
@@ -577,5 +603,156 @@ func TestCleanIncoming(t *testing.T) {
 	slices.Sort(removed)
 	if err != nil || !slices.Equal(removed, []string{"gone.zim.part", "gone.zim.part.state", "gone.zim.part.state.tmp"}) {
 		t.Errorf("removed %v, %v", removed, err)
+	}
+}
+
+// waitUntil polls cond for up to 5 s.
+func waitUntil(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); !cond(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+	}
+}
+
+// startStalled starts a run in the background and waits until the download
+// of file has half arrived.
+func (e *uenv) startStalled(file string) chan []PackResult {
+	e.t.Helper()
+	e.stallFile, e.stall = file, make(chan struct{})
+	done := make(chan []PackResult, 1)
+	go func() {
+		res, err := e.u.Run(context.Background(), "manual")
+		if err != nil {
+			e.t.Error(err)
+		}
+		done <- res
+	}()
+	waitUntil(e.t, "the download to stall", func() bool { return e.stalled.Load() && e.u.downloading(file) })
+	return done
+}
+
+func TestCancelDownload(t *testing.T) {
+	e := newUEnv(t, withPacks(1, pack("p", "maxi"), pack("q", "maxi")))
+	e.installed("p_maxi_2026-01.zim")
+	e.publish("p_maxi_2026-03.zim")
+	e.publish("q_maxi_2026-03.zim")
+	done := e.startStalled("p_maxi_2026-03.zim")
+	defer close(e.stall)
+	if err := e.u.Cancel("q_maxi_2026-03.zim"); !errors.Is(err, ErrNoDownload) {
+		t.Errorf("cancel another file = %v", err)
+	}
+	if err := e.u.Cancel("p_maxi_2026-03.zim"); err != nil {
+		t.Fatal(err)
+	}
+	res := <-done
+	if res[0].Outcome != "cancelled" || res[1].Outcome != "installed" {
+		t.Errorf("results = %+v: the run goes on with the next pack", res)
+	}
+	if got := e.lib.files(); !slices.Equal(got, []string{"p_maxi_2026-01.zim", "q_maxi_2026-03.zim"}) {
+		t.Errorf("library = %v: nothing is pruned for a cancelled pack", got)
+	}
+	if entries, _ := os.ReadDir(e.incoming); len(entries) != 0 {
+		t.Errorf("partial download kept: %v", entries)
+	}
+	if runs, _ := e.db.Runs(t.Context(), 1); runs[0].Status != "ok" {
+		t.Errorf("run = %+v: cancelling isn't a failure", runs[0])
+	}
+}
+
+func TestPauseAndResumeDownload(t *testing.T) {
+	e := newUEnv(t, withPacks(1, pack("p", "maxi")))
+	e.publish("p_maxi_2026-03.zim")
+	done := e.startStalled("p_maxi_2026-03.zim")
+	if err := e.u.Pause("p_maxi_2026-03.zim"); err != nil || !e.u.Status().Paused {
+		t.Fatalf("pause = %v, status %+v", err, e.u.Status())
+	}
+	close(e.stall) // the rest of the file is there, but the download waits
+	time.Sleep(200 * time.Millisecond)
+	select {
+	case res := <-done:
+		t.Fatalf("finished while paused: %+v", res)
+	default:
+	}
+	if err := e.u.Resume("p_maxi_2026-03.zim"); err != nil {
+		t.Fatal(err)
+	}
+	if res := <-done; res[0].Outcome != "installed" {
+		t.Errorf("after resume = %+v", res)
+	}
+	if e.u.Status().Paused || e.u.Pause("p_maxi_2026-03.zim") == nil {
+		t.Error("pause state outlived the download")
+	}
+}
+
+func TestDeleteVersion(t *testing.T) {
+	e := newUEnv(t, withPacks(1, pack("p", "maxi")))
+	e.installed("p_maxi_2026-01.zim")
+	e.installed("p_maxi_2026-03.zim")
+	e.installed("other_maxi_2026-01.zim") // not a configured pack
+	_ = e.db.Pin(t.Context(), "p_maxi_2026-01.zim", time.Now())
+
+	if err := e.u.DeleteVersion(t.Context(), "p_maxi_2026-03.zim"); !errors.Is(err, ErrNewest) {
+		t.Errorf("newest of a configured pack = %v", err)
+	}
+	if err := e.u.DeleteVersion(t.Context(), "nope.zim"); !errors.Is(err, ErrNotInstalled) {
+		t.Errorf("unknown = %v", err)
+	}
+	e.u.running.Store(true)
+	if err := e.u.DeleteVersion(t.Context(), "p_maxi_2026-01.zim"); !errors.Is(err, ErrBusy) {
+		t.Errorf("during a run = %v", err)
+	}
+	e.u.running.Store(false)
+	for _, f := range []string{"p_maxi_2026-01.zim", "other_maxi_2026-01.zim"} {
+		if err := e.u.DeleteVersion(t.Context(), f); err != nil {
+			t.Fatalf("delete %s: %v", f, err)
+		}
+		if exists(filepath.Join(e.zimDir, f)) {
+			t.Errorf("%s still on disk", f)
+		}
+	}
+	if got := e.lib.files(); !slices.Equal(got, []string{"p_maxi_2026-03.zim"}) {
+		t.Errorf("library = %v", got)
+	}
+	if pins, _ := e.db.Pins(t.Context()); len(pins) != 0 {
+		t.Errorf("pins = %v", pins)
+	}
+}
+
+// Listeners hear of every run, even one too quick for a poller to notice,
+// and the status already says it's over.
+func TestOnRunFinished(t *testing.T) {
+	e := newUEnv(t, withPacks(1, pack("p", "maxi")))
+	e.installed("p_maxi_2026-03.zim")
+	e.publish("p_maxi_2026-03.zim") // nothing to do: a sub-second run
+	var calls int
+	e.u.cfg.OnRunFinished = func() {
+		calls++
+		if e.u.Status().Running {
+			t.Error("still running when the run was reported finished")
+		}
+	}
+	e.run()
+	e.run()
+	if calls != 2 {
+		t.Errorf("%d calls for 2 runs", calls)
+	}
+}
+
+// A pause left over from an earlier download never holds up the next one.
+func TestStalePauseDoesNotHoldTheNextDownload(t *testing.T) {
+	e := newUEnv(t, withPacks(1, pack("p", "maxi")))
+	e.publish("p_maxi_2026-03.zim")
+	e.u.paused.Store(true) // as if Pause landed just after the previous download ended
+	done := make(chan []PackResult, 1)
+	go func() { done <- e.run() }()
+	select {
+	case res := <-done:
+		if res[0].Outcome != "installed" || e.u.Status().Paused {
+			t.Errorf("results %+v, status %+v", res, e.u.Status())
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the download started paused")
 	}
 }

@@ -3,10 +3,12 @@
 package server
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/abraham/lorehouse/internal/kiwix"
@@ -26,9 +28,19 @@ const (
 type library struct {
 	catalog *kiwix.Catalog
 	indexes map[string]*titleindex.Index
+
+	mu       sync.Mutex
+	rebuilds []string
 }
 
 func (l *library) Get(name string) *titleindex.Index { return l.indexes[name] }
+func (l *library) Building() (string, float64)       { return "", 0 }
+func (l *library) Rebuild(_ context.Context, zimPath string) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.rebuilds = append(l.rebuilds, filepath.Base(zimPath))
+	return nil
+}
 
 func testLibrary(t *testing.T) *library {
 	t.Helper()

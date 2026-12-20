@@ -3,6 +3,7 @@
 package server
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/json"
@@ -18,6 +19,7 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/abraham/lorehouse/internal/admin"
 	"github.com/abraham/lorehouse/internal/auth"
 	"github.com/abraham/lorehouse/internal/auth/authtest"
 	"github.com/abraham/lorehouse/internal/config"
@@ -51,6 +53,25 @@ type fakeUpdater struct {
 	mu       sync.Mutex
 	triggers []string
 	busy     bool
+	calls    []string // pause, resume, cancel and delete calls: "action file"
+	errs     map[string]error
+}
+
+func (f *fakeUpdater) act(action, file string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.errs[action+" "+file]; err != nil {
+		return err
+	}
+	f.calls = append(f.calls, action+" "+file)
+	return nil
+}
+
+func (f *fakeUpdater) Pause(file string) error  { return f.act("pause", file) }
+func (f *fakeUpdater) Resume(file string) error { return f.act("resume", file) }
+func (f *fakeUpdater) Cancel(file string) error { return f.act("cancel", file) }
+func (f *fakeUpdater) DeleteVersion(_ context.Context, file string) error {
+	return f.act("delete", file)
 }
 
 func (f *fakeUpdater) Trigger(trigger string) error {
@@ -72,6 +93,9 @@ func (f *fakeUpdater) Status() updater.Status {
 
 type env struct {
 	settings *settings.Store
+	hub      *admin.Hub
+	logs     *admin.LogBuffer
+	lib      *library
 	upd      *fakeUpdater
 	t        *testing.T
 	h        http.Handler
@@ -128,9 +152,14 @@ func newEnv(t *testing.T, opts ...envOpt) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
+	e.lib, e.hub = cat, admin.NewHub()
+	e.hub.Allowed = func(r *http.Request) bool { return a.StillAllowed(r, true) }
+	e.logs = admin.NewLogBuffer(e.hub)
 	e.h = New(Options{
-		Config: cfg, Log: log, Metrics: metrics.New(), Auth: a, Store: e.db, Ready: func() bool { return true }, Updater: e.upd,
-		UI: testUI(), Settings: e.settings,
+		Config: cfg, Log: log, Metrics: metrics.New(), Auth: a, Store: e.db, Ready: func() bool { return true },
+		UI: testUI(),
+		Admin: admin.New(admin.Config{Store: e.db, Settings: e.settings, Updater: e.upd, Catalog: func() *kiwix.Catalog { return cat.catalog },
+			Indexes: cat, Logs: e.logs, Hub: e.hub, DataDir: cfg.DataDir, Log: log, Base: t.Context()}),
 		Me: me.New(me.Config{Store: e.db, Catalog: func() *kiwix.Catalog { return cat.catalog }, Indexes: cat, Log: log, Now: e.clock.Now}),
 		Kiwix: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			e.kiwix++

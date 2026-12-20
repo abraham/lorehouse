@@ -257,6 +257,7 @@ func (s *Store) Audit(ctx context.Context, userID int64, action, ip string, deta
 type AuditEntry struct {
 	At     time.Time
 	UserID int64
+	User   string // name or email at read time; empty once the user is deleted
 	Action string
 	Detail string
 	IP     string
@@ -264,7 +265,8 @@ type AuditEntry struct {
 
 // AuditLog returns the newest entries first.
 func (s *Store) AuditLog(ctx context.Context, limit int) ([]AuditEntry, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT at, COALESCE(user_id, 0), action, detail, ip FROM audit ORDER BY id DESC LIMIT ?`, limit)
+	rows, err := s.db.QueryContext(ctx, `SELECT a.at, COALESCE(a.user_id, 0), COALESCE(NULLIF(u.name, ''), u.email, ''),
+		a.action, a.detail, a.ip FROM audit a LEFT JOIN users u ON u.id = a.user_id ORDER BY a.id DESC LIMIT ?`, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -273,7 +275,7 @@ func (s *Store) AuditLog(ctx context.Context, limit int) ([]AuditEntry, error) {
 	for rows.Next() {
 		var e AuditEntry
 		var at int64
-		if err := rows.Scan(&at, &e.UserID, &e.Action, &e.Detail, &e.IP); err != nil {
+		if err := rows.Scan(&at, &e.UserID, &e.User, &e.Action, &e.Detail, &e.IP); err != nil {
 			return nil, err
 		}
 		e.At = time.Unix(at, 0)

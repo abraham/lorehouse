@@ -144,6 +144,10 @@ On macOS with Colima, only the home directory is shared with the VM, so run both
 - `internal/me`: the signed-in user's API under `/api/me` (bookmarks, reading list, history, preferences, delete my
   data), a per-user rate limit, and the hourly purge of old history and inactive users. Every query is scoped by the
   session's user.
+- `internal/admin`: the `/api/admin` API behind Settings (status, settings, upstream catalog, update and download
+  controls, versions, index rebuilds, notification tests, logs, audit), the SSE hub with its replay ring, and the log
+  buffer: a `slog` handler that keeps recent records and streams them. Whoami and sign-everyone-out stay in
+  `internal/server` with the other auth routes.
 - `internal/mcp`: the `/mcp` server (official Go SDK, stateless, JSON responses): seven read-only tools and a
   `lorehouse://` resource template over `internal/content`, with the Origin check, the on/off switch, per-IP rate and
   concurrency limits and a global in-flight cap, all read from the runtime settings on each request.

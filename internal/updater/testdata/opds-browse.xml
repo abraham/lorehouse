@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom"
+      xmlns:dc="http://purl.org/dc/terms/"
+      xmlns:opds="https://specs.opds.io/opds-1.2"
+      xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/">
+  <id>9d3cb3f8-f7c9-ec60-ac1a-12704c0a00b1</id>
+
+  <link rel="self"
+        href="/catalog/v2/entries?q=knots&amp;count=3"
+        type="application/atom+xml;profile=opds-catalog;kind=acquisition"/>
+  <link rel="start"
+        href="/catalog/v2/root.xml"
+        type="application/atom+xml;profile=opds-catalog;kind=navigation"/>
+  <link rel="up"
+        href="/catalog/v2/root.xml"
+        type="application/atom+xml;profile=opds-catalog;kind=navigation"/>
+
+  <title>Filtered Entries (q=knots&amp;count=3)</title>
+  <updated>2026-12-19T23:43:54Z</updated>
+  <totalResults>2</totalResults>
+  <startIndex>0</startIndex>
+  <itemsPerPage>2</itemsPerPage>
+  <entry>
+    <id>urn:uuid:b37270fd-f267-39ba-fc4f-9f3c720e5d8f</id>
+    <title>Knots by Wikipedia</title>
+    <updated>2026-10-18T00:00:00Z</updated>
+    <summary>A subset of Wikipedia encyclopedia dedicated to knots</summary>
+    <language>eng</language>
+    <name>wikipedia_en_knots</name>
+    <flavour>maxi</flavour>
+    <category>wikipedia</category>
+    <tags>wikipedia;_category:wikipedia;_pictures:yes;_videos:no;_details:yes;_ftindex:yes</tags>
+    <articleCount>1735</articleCount>
+    <mediaCount>3586</mediaCount>
+    <link rel="http://opds-spec.org/image/thumbnail"
+          href="/catalog/v2/illustration/b37270fd-f267-39ba-fc4f-9f3c720e5d8f/?size=48"
+          type="image/png;width=48;height=48;scale=1"/>
+    <link type="text/html" href="https://browse.library.kiwix.org/content/wikipedia_en_knots_maxi_2026-10" />
+    <author>
+      <name>Wikipedia</name>
+    </author>
+    <publisher>
+      <name>openZIM</name>
+    </publisher>
+    <dc:issued>2026-10-18T00:00:00Z</dc:issued>
+    <link rel="http://opds-spec.org/acquisition/open-access" type="application/x-zim" href="https://lb.download.kiwix.org/zim/wikipedia/wikipedia_en_knots_maxi_2026-10.zim.meta4" length="14094336" />
+  </entry>
+  <entry>
+    <id>urn:uuid:d96d70af-e997-af90-1660-e22e462777f0</id>
+    <title>A Library of Knots</title>
+    <updated>2024-08-29T00:00:00Z</updated>
+    <summary>Illustrated resources on all types of knots, ladders, sutures, etc. </summary>
+    <language>eng</language>
+    <name>zimgit-knots_en</name>
+    <flavour></flavour>
+    <category></category>
+    <tags>preppers;_ftindex:no;_pictures:yes;_videos:yes;_details:yes</tags>
+    <articleCount>1</articleCount>
+    <mediaCount>369</mediaCount>
+    <link rel="http://opds-spec.org/image/thumbnail"
+          href="/catalog/v2/illustration/d96d70af-e997-af90-1660-e22e462777f0/?size=48"
+          type="image/png;width=48;height=48;scale=1"/>
+    <link type="text/html" href="https://browse.library.kiwix.org/content/zimgit-knots_en_2024-08" />
+    <author>
+      <name>Various</name>
+    </author>
+    <publisher>
+      <name>openZIM</name>
+    </publisher>
+    <dc:issued>2024-08-29T00:00:00Z</dc:issued>
+    <link rel="http://opds-spec.org/acquisition/open-access" type="application/x-zim" href="https://lb.download.kiwix.org/zim/other/zimgit-knots_en_2024-08.zim.meta4" length="27945984" />
+  </entry>
+</feed>

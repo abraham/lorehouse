@@ -3,11 +3,13 @@
 package titleindex
 
 import (
+	"errors"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/abraham/lorehouse/internal/kiwix"
 	"github.com/abraham/lorehouse/internal/zim/zimtest"
@@ -66,4 +68,36 @@ func TestManager(t *testing.T) {
 		t.Error("sync didn't swap indexes")
 	}
 	_ = old.Close() // idempotent with the manager's background close
+}
+
+func TestRebuild(t *testing.T) {
+	dir := t.TempDir()
+	zp := filepath.Join(dir, "a_2026-01.zim")
+	zimtest.Write(t, zp, entries(), zimtest.Options{UUID: [16]byte{1}})
+	m := &Manager{Dir: dir, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	defer m.Close()
+	m.Sync(&kiwix.Library{Books: []kiwix.Book{{Path: zp}}})
+	m.Reconcile(t.Context())
+	before := m.Get("a_2026-01")
+	if before == nil {
+		t.Fatal("not built")
+	}
+	if err := m.Rebuild(t.Context(), zp); err != nil {
+		t.Fatal(err)
+	}
+	after := m.Get("a_2026-01")
+	if after == nil || after == before {
+		t.Fatal("index not reopened after the rebuild")
+	}
+	if got, err := after.Suggest("beatles", 1); err != nil || len(got) != 1 {
+		t.Errorf("suggest after rebuild = %v, %v", got, err)
+	}
+	// The old index closes once queries in flight are done.
+	for range 100 {
+		if _, err := before.Suggest("x", 1); errors.Is(err, ErrClosed) {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Error("old index left open")
 }
