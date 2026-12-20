@@ -130,7 +130,7 @@
           placeholder="Add a note"
           aria-label="Note for {b.title}"
           value={b.note}
-          onchange={(e) => saveNote(b, (e.target as HTMLInputElement).value)}
+          onchange={(e) => saveNote(b, e.currentTarget.value)}
         />
       {/if}
       <div class="buttons">

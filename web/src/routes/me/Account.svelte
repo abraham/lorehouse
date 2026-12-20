@@ -36,7 +36,7 @@
 <div class="form">
   <label
     >Theme
-    <select value={prefs.theme} onchange={(e) => savePrefs({ theme: (e.target as HTMLSelectElement).value as Preferences['theme'] })}>
+    <select bind:value={() => prefs.theme, (theme: Preferences['theme']) => savePrefs({ theme })}>
       <option value="system">Same as the system</option>
       <option value="light">Light</option>
       <option value="dark">Dark</option>
@@ -49,13 +49,13 @@
       min="14"
       max="24"
       value={prefs.font_size}
-      onchange={(e) => savePrefs({ font_size: Number((e.target as HTMLInputElement).value) })}
+      onchange={(e) => savePrefs({ font_size: e.currentTarget.valueAsNumber })}
     />
     <span>{prefs.font_size}px</span>
   </label>
   <label
     >Page width
-    <select value={prefs.width} onchange={(e) => savePrefs({ width: (e.target as HTMLSelectElement).value as Preferences['width'] })}>
+    <select bind:value={() => prefs.width, (width: Preferences['width']) => savePrefs({ width })}>
       <option value="narrow">Narrow</option>
       <option value="normal">Normal</option>
       <option value="wide">Wide</option>

@@ -76,7 +76,7 @@
   {#if library.loaded}
     <div class="scope">
       Searching in
-      <select aria-label="Book to search" value={book} onchange={(e) => pick((e.target as HTMLSelectElement).value)}>
+      <select aria-label="Book to search" value={book} onchange={(e) => pick(e.currentTarget.value)}>
         {#each library.books.filter((b) => b.latest) as b (b.book)}
           <option value={bookName(b)}>{b.title}{b.flavour ? ` (${b.flavour})` : ''}</option>
         {/each}

@@ -237,3 +237,24 @@ test('a page whose chunk fails to load offers a reload', async ({ page }) => {
   await page.getByRole('button', { name: 'Reload' }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'My library' })).toBeVisible();
 });
+
+test("the reader's title, contents and display menu follow the page", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(`/wiki/${book}/Bowline`);
+  await expect(page).toHaveTitle('Bowline – Lorehouse');
+  const history = page.getByRole('complementary', { name: 'Contents' }).getByRole('link', { name: 'History' });
+  await expect(history).toBeVisible();
+  // The contents collapse when the window narrows, and open when it widens.
+  await page.setViewportSize({ width: 800, height: 800 });
+  await expect(history).toBeHidden();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(history).toBeVisible();
+
+  await page.getByLabel('Display settings').click();
+  await page.getByLabel('Theme').selectOption('dark');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+
+  await page.goto(`/wiki/${book}/No_such_article`);
+  await expect(page.getByRole('heading', { name: 'Article not found' })).toBeVisible();
+  await expect(page).toHaveTitle('Article not found – Lorehouse');
+});

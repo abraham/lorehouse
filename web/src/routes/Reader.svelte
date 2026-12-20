@@ -1,22 +1,20 @@
 <script lang="ts">
-  import { ApiError, content, escapePath, parseWikiPath, request, wikiURL } from '../lib/api';
+  import { ApiError, content, escapePath, parseWikiPath, wikiURL } from '../lib/api';
   import { bookName, findBook, library, packName, versionDate, versionsOf } from '../lib/books.svelte';
-  import { prefs, savePrefs } from '../lib/prefs.svelte';
   import { loginURL, route } from '../lib/router.svelte';
   import { send, session } from '../lib/session.svelte';
-  import type { Article, Bookmark } from '../lib/types';
+  import type { Article } from '../lib/types';
+  import BookmarkButtons from '../components/BookmarkButtons.svelte';
+  import DisplayMenu from '../components/DisplayMenu.svelte';
+  import Toc from '../components/Toc.svelte';
 
   const target = $derived(parseWikiPath(route.path));
   let article = $state<Article | null>(null);
   let error = $state<{ status: number; message: string } | null>(null);
   let loading = $state(true);
   let original = $state(false);
-  let marks = $state<{ bookmarks: Bookmark | null; reading: Bookmark | null }>({ bookmarks: null, reading: null });
-  let busy = $state(false);
   let actionError = $state('');
   let body: HTMLElement | undefined = $state();
-  // The contents sit beside the article on wide screens; above it, collapsed, on narrow ones.
-  const wide = matchMedia('(min-width: 1101px)').matches;
 
   $effect(() => {
     const t = target;
@@ -25,14 +23,12 @@
     loading = true;
     error = null;
     original = false;
-    // Never show (or act on) the previous article's bookmarks.
-    marks = { bookmarks: null, reading: null };
     content
       .article(t.book, t.path, ctl.signal)
       .then((a) => {
+        if (ctl.signal.aborted) return; // another article was opened meanwhile
         article = a;
         loading = false;
-        document.title = `${a.title} – Lorehouse`;
         queueMicrotask(scrollToHash);
       })
       .catch((err) => {
@@ -47,21 +43,6 @@
   $effect(() => {
     void route.hash;
     scrollToHash();
-  });
-
-  $effect(() => {
-    const a = article;
-    if (!a || session.status !== 'signed-in') return;
-    const ctl = new AbortController();
-    request<typeof marks>(`/api/me/bookmarks/check?${new URLSearchParams({ book: a.book, path: a.path })}`, {
-      cache: 'no-store',
-      signal: ctl.signal,
-    })
-      .then((m) => {
-        if (article === a) marks = m;
-      })
-      .catch(() => {});
-    return () => ctl.abort();
   });
 
   function scrollToHash() {
@@ -83,32 +64,15 @@
     send('POST', '/api/me/history', { book: a.version, path: a.path, title: a.title }).catch(() => {});
   });
 
-  async function toggle(list: 'bookmarks' | 'reading') {
-    if (!article || busy) return;
-    actionError = '';
-    busy = true;
-    const a = article;
-    try {
-      const existing = marks[list];
-      // A bookmark is only ever deleted when it is this article's.
-      if (existing && (existing.path !== a.path || existing.book !== packName(a.version))) throw new Error('Reload and try again.');
-      let next: Bookmark | null = null;
-      if (existing) await send('DELETE', `/api/me/bookmarks/${existing.id}`);
-      else next = await send<Bookmark>('POST', '/api/me/bookmarks', { book: a.version, path: a.path, title: a.title, list });
-      if (article === a) marks[list] = next;
-    } catch (err) {
-      actionError = err instanceof Error ? err.message : String(err);
-    } finally {
-      busy = false;
-    }
-  }
-
   const versions = $derived(article && library.loaded ? versionsOf(article.version) : []);
   const newest = $derived(article ? findBook(packName(article.version)) : undefined);
   const isOld = $derived(!!article && !!newest && newest.book !== article.version);
   const originalURL = $derived(article ? `/kiwix/content/${encodeURIComponent(article.version)}/${escapePath(article.path)}` : '');
   const searchTitle = $derived(target ? target.path.replaceAll('_', ' ') : '');
+  const title = $derived(article ? article.title : error?.status === 404 ? 'Article not found' : '');
 </script>
+
+<svelte:head><title>{title ? `${title} – Lorehouse` : 'Lorehouse'}</title></svelte:head>
 
 <div class="reader">
   {#if loading && !article}
@@ -130,14 +94,7 @@
   {:else if article}
     {#if article.toc.length}
       <aside class="toc" aria-label="Contents">
-        <details open={wide}>
-          <summary>Contents</summary>
-          <ol>
-            {#each article.toc as h (h.id)}
-              <li class="level-{h.level}"><a href="#{encodeURIComponent(h.id)}">{h.title}</a></li>
-            {/each}
-          </ol>
-        </details>
+        <Toc headings={article.toc} />
       </aside>
     {/if}
 
@@ -155,44 +112,11 @@
         </span>
         <span class="actions">
           {#if session.status === 'signed-in'}
-            <button class={['chip', { on: !!(marks.bookmarks) }]} aria-pressed={!!marks.bookmarks} onclick={() => toggle('bookmarks')} disabled={busy}>
-              {marks.bookmarks ? '★ Bookmarked' : '☆ Bookmark'}
-            </button>
-            <button class={['chip', { on: !!(marks.reading) }]} aria-pressed={!!marks.reading} onclick={() => toggle('reading')} disabled={busy}>
-              {marks.reading ? '✓ On reading list' : '+ Read later'}
-            </button>
+            <BookmarkButtons article={loading ? null : article} bind:error={actionError} />
           {:else if session.status === 'signed-out'}
             <a class="chip" href={loginURL()}>Sign in to bookmark</a>
           {/if}
-          <details class="display">
-            <summary class="chip" aria-label="Display settings">Aa</summary>
-            <div class="panel">
-              <label
-                >Theme
-                <select value={prefs.theme} onchange={(e) => savePrefs({ theme: (e.target as HTMLSelectElement).value as 'system' })}>
-                  <option value="system">System</option>
-                  <option value="light">Light</option>
-                  <option value="dark">Dark</option>
-                </select>
-              </label>
-              <label
-                >Text size
-                <span class="stepper">
-                  <button onclick={() => savePrefs({ font_size: Math.max(14, prefs.font_size - 1) })} aria-label="Smaller text">−</button>
-                  {prefs.font_size}
-                  <button onclick={() => savePrefs({ font_size: Math.min(24, prefs.font_size + 1) })} aria-label="Larger text">+</button>
-                </span>
-              </label>
-              <label
-                >Width
-                <select value={prefs.width} onchange={(e) => savePrefs({ width: (e.target as HTMLSelectElement).value as 'normal' })}>
-                  <option value="narrow">Narrow</option>
-                  <option value="normal">Normal</option>
-                  <option value="wide">Wide</option>
-                </select>
-              </label>
-            </div>
-          </details>
+          <DisplayMenu />
           <button class="chip" onclick={() => (original = !original)} aria-pressed={original}>
             {original ? 'Clean view' : 'Original view'}
           </button>
@@ -262,49 +186,6 @@
     max-width: 16rem;
   }
 
-  .toc details {
-    position: sticky;
-    top: 4.5rem;
-    max-height: calc(100vh - 6rem);
-    overflow: auto;
-    font-size: 0.9rem;
-  }
-
-  .toc summary {
-    font-weight: 600;
-    cursor: pointer;
-    margin-bottom: 0.4rem;
-  }
-
-  .toc ol {
-    list-style: none;
-    padding: 0;
-    margin: 0;
-  }
-
-  .toc li {
-    padding: 0.15rem 0;
-  }
-
-  .toc .level-3 {
-    padding-left: 0.9rem;
-  }
-
-  .toc .level-4,
-  .toc .level-5,
-  .toc .level-6 {
-    padding-left: 1.8rem;
-  }
-
-  .toc a {
-    color: var(--muted);
-    text-decoration: none;
-  }
-
-  .toc a:hover {
-    color: var(--accent);
-  }
-
   @media (max-width: 1100px) {
     .reader {
       grid-template-columns: minmax(0, 1fr);
@@ -321,19 +202,6 @@
     .toc {
       justify-self: stretch;
       max-width: none;
-    }
-
-    .toc details {
-      position: static;
-      max-height: none;
-      padding: 0.6rem 0.9rem;
-      border: 1px solid var(--border);
-      border-radius: 0.6rem;
-      background: var(--card);
-    }
-
-    .toc details:not([open]) summary {
-      margin: 0;
     }
   }
 
@@ -352,46 +220,6 @@
     flex-wrap: wrap;
     gap: 0.4rem;
     align-items: center;
-  }
-
-  .display {
-    position: relative;
-  }
-
-  .display summary {
-    list-style: none;
-  }
-
-  .display summary::-webkit-details-marker {
-    display: none;
-  }
-
-  .panel {
-    position: absolute;
-    right: 0;
-    z-index: 10;
-    display: grid;
-    gap: 0.6rem;
-    min-width: 14rem;
-    margin-top: 0.3rem;
-    padding: 0.8rem;
-    background: var(--card);
-    border: 1px solid var(--border);
-    border-radius: 0.6rem;
-    box-shadow: 0 8px 24px var(--shadow);
-    color: var(--fg);
-  }
-
-  .panel label {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 0.6rem;
-  }
-
-  .stepper button {
-    width: 1.8rem;
-    padding: 0.1rem;
   }
 
   .banner {
