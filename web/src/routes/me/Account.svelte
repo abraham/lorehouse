@@ -1,6 +1,6 @@
 <script lang="ts">
   import { send, session, signOut } from '../../lib/session.svelte';
-  import { prefs, savePrefs } from '../../lib/prefs.svelte';
+  import { prefs, prefsSync, savePrefs } from '../../lib/prefs.svelte';
   import type { Preferences } from '../../lib/types';
   import BookPicker from '../../components/BookPicker.svelte';
 
@@ -41,6 +41,9 @@
 
 <h2>Reading</h2>
 <p class="muted">Synced to every device you sign in on.</p>
+{#if prefsSync.error}
+  <p class="error" role="alert">Saved on this device only; syncing failed: {prefsSync.error}</p>
+{/if}
 <div class="form">
   <label>
     Theme

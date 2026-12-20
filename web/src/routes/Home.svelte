@@ -16,7 +16,7 @@
     if (session.status !== 'signed-in') return;
     request<{ history: HistoryEntry[] }>('/api/me/history?limit=6', { cache: 'no-store' })
       .then((r) => (recent = r.history))
-      .catch(() => {});
+      .catch(() => {}); // the list is a shortcut; Home works without it
   });
 
   async function random() {

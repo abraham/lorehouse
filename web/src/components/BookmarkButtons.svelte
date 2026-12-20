@@ -15,6 +15,7 @@
   $effect(() => {
     const a = article;
     marks = { bookmarks: null, reading: null };
+    error = '';
     if (!a) return;
     const ctl = new AbortController();
     request<Marks>(`/api/me/bookmarks/check?${new URLSearchParams({ book: a.book, path: a.path })}`, {
@@ -24,7 +25,10 @@
       .then((m) => {
         if (!ctl.signal.aborted) marks = m;
       })
-      .catch(() => {});
+      .catch((err) => {
+        if (!ctl.signal.aborted)
+          error = `Couldn’t check this article’s bookmarks: ${err instanceof Error ? err.message : String(err)}`;
+      });
     return () => ctl.abort();
   });
 

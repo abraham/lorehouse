@@ -62,7 +62,7 @@
     const key = `${a.version}/${a.path}`;
     if (key === recorded) return;
     recorded = key;
-    send('POST', '/api/me/history', { book: a.version, path: a.path, title: a.title }).catch(() => {});
+    send('POST', '/api/me/history', { book: a.version, path: a.path, title: a.title }).catch(() => {}); // best effort
   });
 
   const versions = $derived(article && library.loaded ? versionsOf(article.version) : []);

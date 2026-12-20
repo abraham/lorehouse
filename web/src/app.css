@@ -1,17 +1,18 @@
 :root {
-  --bg: #f6f1e7;
-  --fg: #1f2a30;
-  --muted: #5b6770;
-  --accent: #2f5a73;
-  --card: #fffdf8;
-  --border: #ddd3c0;
-  --hover: #efe7d8;
-  --shadow: rgb(0 0 0 / 0.08);
-  --mark: #f4e3a1;
-  --warn-bg: #f7e9c8;
-  --danger: #a3332b;
+  /* The theme follows the system unless the reader picks one (data-theme). */
+  color-scheme: light dark;
+  --bg: light-dark(#f6f1e7, #161b1f);
+  --fg: light-dark(#1f2a30, #e8e3d8);
+  --muted: light-dark(#5b6770, #9aa5ad);
+  --accent: light-dark(#2f5a73, #9cc3d5);
+  --card: light-dark(#fffdf8, #1e252a);
+  --border: light-dark(#ddd3c0, #2f3a41);
+  --hover: light-dark(#efe7d8, #26303a);
+  --shadow: light-dark(rgb(0 0 0 / 0.08), rgb(0 0 0 / 0.4));
+  --mark: light-dark(#f4e3a1, #5a4b1a);
+  --warn-bg: light-dark(#f7e9c8, #3d3420);
+  --danger: light-dark(#a3332b, #f08a80);
   --serif: Charter, 'Bitstream Charter', 'Sitka Text', Cambria, Georgia, serif;
-  color-scheme: light;
   font-family:
     system-ui,
     -apple-system,
@@ -23,35 +24,11 @@
   background: var(--bg);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme='light']) {
-    --bg: #161b1f;
-    --fg: #e8e3d8;
-    --muted: #9aa5ad;
-    --accent: #9cc3d5;
-    --card: #1e252a;
-    --border: #2f3a41;
-    --hover: #26303a;
-    --shadow: rgb(0 0 0 / 0.4);
-    --mark: #5a4b1a;
-    --warn-bg: #3d3420;
-    --danger: #f08a80;
-    color-scheme: dark;
-  }
+:root[data-theme='light'] {
+  color-scheme: light;
 }
 
 :root[data-theme='dark'] {
-  --bg: #161b1f;
-  --fg: #e8e3d8;
-  --muted: #9aa5ad;
-  --accent: #9cc3d5;
-  --card: #1e252a;
-  --border: #2f3a41;
-  --hover: #26303a;
-  --shadow: rgb(0 0 0 / 0.4);
-  --mark: #5a4b1a;
-  --warn-bg: #3d3420;
-  --danger: #f08a80;
   color-scheme: dark;
 }
 

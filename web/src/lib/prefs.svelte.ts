@@ -15,6 +15,8 @@ function stored(): Preferences {
 
 // Kept in localStorage for everyone, and synced across devices when signed in.
 export const prefs = $state<Preferences>(stored());
+/** Why the last change didn't reach the server, if it didn't. */
+export const prefsSync = $state({ error: '' });
 
 export function applyPrefs() {
   const root = document.documentElement;
@@ -37,5 +39,11 @@ export async function loadServerPrefs() {
 export async function savePrefs(patch: Partial<Preferences>) {
   Object.assign(prefs, patch);
   localStorage.setItem(key, JSON.stringify(prefs));
-  if (session.status === 'signed-in') await send('PUT', '/api/me/preferences', { ...prefs }).catch(() => {});
+  if (session.status !== 'signed-in') return;
+  try {
+    await send('PUT', '/api/me/preferences', { ...prefs });
+    prefsSync.error = '';
+  } catch (err) {
+    prefsSync.error = err instanceof Error ? err.message : String(err);
+  }
 }

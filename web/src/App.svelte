@@ -1,9 +1,8 @@
 <script lang="ts">
   import { prefetchArticle } from './lib/api';
-  import { loadBooks } from './lib/books.svelte';
-  import { applyPrefs, loadServerPrefs, prefs } from './lib/prefs.svelte';
-  import { navigate, param, route, sync } from './lib/router.svelte';
-  import { loadSession, session } from './lib/session.svelte';
+  import { applyPrefs, prefs } from './lib/prefs.svelte';
+  import { navigate, param, route, sectionOf, sync } from './lib/router.svelte';
+  import { session } from './lib/session.svelte';
   import Header from './components/Header.svelte';
   import LoadFailed from './components/LoadFailed.svelte';
   import Home from './routes/Home.svelte';
@@ -16,22 +15,7 @@
   const loadMe = () => import('./routes/me/MyLibrary.svelte');
   const loadSettings = () => import('./routes/settings/Settings.svelte');
 
-  const section = $derived.by(() => {
-    const p = route.path;
-    if (p === '/') return 'home';
-    if (p === '/search') return 'search';
-    if (p.startsWith('/wiki/')) return 'reader';
-    if (p === '/me' || p.startsWith('/me/')) return 'me';
-    if (p === '/settings' || p.startsWith('/settings/')) return 'settings';
-    return 'notfound';
-  });
-
-  $effect(() => {
-    loadSession().then(loadServerPrefs);
-    loadBooks();
-    addEventListener('popstate', sync);
-    return () => removeEventListener('popstate', sync);
-  });
+  const section = $derived(sectionOf(route.path));
 
   $effect(() => {
     void [prefs.theme, prefs.font_size, prefs.width];
@@ -42,13 +26,20 @@
   // (sign-in, Settings, kiwix-serve, the API) are full page loads.
   function routed(url: URL): boolean {
     if (url.origin !== location.origin) return false;
-    const p = url.pathname;
-    if (p === '/' || p === '/search' || p.startsWith('/wiki/')) return true;
     // /me and /settings need a session (and Settings the admin group); the
     // server checks that on the first load, then their pages switch client-side.
-    if (session.status === 'signed-in' && (p === '/me' || p.startsWith('/me/'))) return true;
-    const inSettings = (path: string) => path === '/settings' || path.startsWith('/settings/');
-    return inSettings(p) && inSettings(location.pathname);
+    switch (sectionOf(url.pathname)) {
+      case 'home':
+      case 'search':
+      case 'reader':
+        return true;
+      case 'me':
+        return session.status === 'signed-in';
+      case 'settings':
+        return sectionOf(location.pathname) === 'settings';
+      default:
+        return false;
+    }
   }
 
   function onClick(event: MouseEvent) {
@@ -85,14 +76,14 @@
     if (link === hovered) return;
     hovered = link;
     clearTimeout(hoverTimer);
-    if (link?.pathname.startsWith('/wiki/') && link.origin === location.origin) {
+    if (link && link.origin === location.origin && sectionOf(link.pathname) === 'reader') {
       hoverTimer = setTimeout(() => prefetchArticle(link.href), hoverDelay);
     }
   }
 </script>
 
 <svelte:document onclick={onClick} onmouseover={onHover} />
-<svelte:window onhashchange={sync} />
+<svelte:window onhashchange={sync} onpopstate={sync} />
 
 <Header query={section === 'search' ? param('q') : ''} />
 

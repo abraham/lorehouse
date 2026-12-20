@@ -7,15 +7,21 @@
   import History from './History.svelte';
 
   const tabs = [
-    { path: '/me', label: 'Bookmarks' },
-    { path: '/me/reading', label: 'Reading list' },
-    { path: '/me/history', label: 'History' },
-    { path: '/me/account', label: 'Account' },
+    { path: '/me', label: 'Bookmarks', page: bookmarks },
+    { path: '/me/reading', label: 'Reading list', page: reading },
+    { path: '/me/history', label: 'History', page: history },
+    { path: '/me/account', label: 'Account', page: account },
   ];
   const tab = $derived(route.path.replace(/\/$/, '') || '/me');
+  const current = $derived(tabs.find((t) => t.path === tab));
 </script>
 
-<svelte:head><title>{tabs.find((t) => t.path === tab)?.label ?? 'My library'} – Lorehouse</title></svelte:head>
+{#snippet bookmarks()}<Bookmarks list="bookmarks" />{/snippet}
+{#snippet reading()}<Bookmarks list="reading" />{/snippet}
+{#snippet history()}<History />{/snippet}
+{#snippet account()}<Account />{/snippet}
+
+<svelte:head><title>{current?.label ?? 'My library'} – Lorehouse</title></svelte:head>
 
 <div class="page">
   <h1>My library</h1>
@@ -29,14 +35,8 @@
         <a href={t.path} aria-current={tab === t.path ? 'page' : undefined}>{t.label}</a>
       {/each}
     </nav>
-    {#if tab === '/me'}
-      <Bookmarks list="bookmarks" />
-    {:else if tab === '/me/reading'}
-      <Bookmarks list="reading" />
-    {:else if tab === '/me/history'}
-      <History />
-    {:else if tab === '/me/account'}
-      <Account />
+    {#if current}
+      {@render current.page()}
     {:else}
       <p>Page not found. <a href="/me">Back to your bookmarks</a></p>
     {/if}

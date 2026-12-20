@@ -62,45 +62,11 @@ const languages = new Intl.DisplayNames(undefined, { type: 'language' });
 
 export function languageName(code: string): string {
   try {
-    return languages.of(code.length === 3 ? (iso3to1[code] ?? code) : code) ?? code;
+    return languages.of(code) ?? code; // ZIM metadata uses ISO 639-3, which Intl knows
   } catch {
-    return code;
+    return code; // several languages (eng,fra), or not a code
   }
 }
-
-// ZIM metadata uses ISO 639-3; Intl knows the common two-letter codes best.
-const iso3to1: Record<string, string> = {
-  eng: 'en',
-  fra: 'fr',
-  deu: 'de',
-  spa: 'es',
-  ita: 'it',
-  por: 'pt',
-  nld: 'nl',
-  rus: 'ru',
-  zho: 'zh',
-  jpn: 'ja',
-  kor: 'ko',
-  ara: 'ar',
-  hin: 'hi',
-  pol: 'pl',
-  swe: 'sv',
-  tur: 'tr',
-  ukr: 'uk',
-  ces: 'cs',
-  fin: 'fi',
-  dan: 'da',
-  nor: 'no',
-  ell: 'el',
-  heb: 'he',
-  hun: 'hu',
-  ron: 'ro',
-  vie: 'vi',
-  ind: 'id',
-  fas: 'fa',
-  cat: 'ca',
-  epo: 'eo',
-};
 
 /** Current books grouped by language, for pickers. */
 export function booksByLanguage(): [string, Book[]][] {

@@ -13,16 +13,17 @@
   import Users from './Users.svelte';
 
   const tabs = [
-    { path: '/settings', label: 'Dashboard' },
-    { path: '/settings/library', label: 'Library' },
-    { path: '/settings/packs', label: 'Packs' },
-    { path: '/settings/schedule', label: 'Schedule & limits' },
-    { path: '/settings/notifications', label: 'Notifications' },
-    { path: '/settings/users', label: 'Users & privacy' },
-    { path: '/settings/mcp', label: 'MCP' },
-    { path: '/settings/logs', label: 'Logs & audit' },
+    { path: '/settings', label: 'Dashboard', page: Dashboard },
+    { path: '/settings/library', label: 'Library', page: Library },
+    { path: '/settings/packs', label: 'Packs', page: Packs },
+    { path: '/settings/schedule', label: 'Schedule & limits', page: Schedule },
+    { path: '/settings/notifications', label: 'Notifications', page: Notifications },
+    { path: '/settings/users', label: 'Users & privacy', page: Users },
+    { path: '/settings/mcp', label: 'MCP', page: MCP },
+    { path: '/settings/logs', label: 'Logs & audit', page: Logs },
   ];
   const tab = $derived(route.path.replace(/\/$/, '') || '/settings');
+  const current = $derived(tabs.find((t) => t.path === tab));
 
   $effect(() => {
     loadStatus();
@@ -31,7 +32,7 @@
   });
 </script>
 
-<svelte:head><title>{tabs.find((t) => t.path === tab)?.label ?? 'Settings'} – Settings – Lorehouse</title></svelte:head>
+<svelte:head><title>{current?.label ?? 'Settings'} – Settings – Lorehouse</title></svelte:head>
 
 <div class="page">
   <div class="title">
@@ -49,22 +50,8 @@
     {/each}
   </nav>
   {#if admin.error}<p class="error" role="alert">{admin.error}</p>{/if}
-  {#if tab === '/settings'}
-    <Dashboard />
-  {:else if tab === '/settings/library'}
-    <Library />
-  {:else if tab === '/settings/packs'}
-    <Packs />
-  {:else if tab === '/settings/schedule'}
-    <Schedule />
-  {:else if tab === '/settings/notifications'}
-    <Notifications />
-  {:else if tab === '/settings/users'}
-    <Users />
-  {:else if tab === '/settings/mcp'}
-    <MCP />
-  {:else if tab === '/settings/logs'}
-    <Logs />
+  {#if current}
+    <current.page />
   {:else}
     <p>Page not found. <a href="/settings">Back to the dashboard</a></p>
   {/if}

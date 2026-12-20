@@ -295,3 +295,36 @@ test('suggestions, results and menus work from the keyboard', async ({ page }) =
   await page.mouse.click(5, 500);
   await expect(bookmarks).toBeHidden();
 });
+
+test('language names, themes and failed requests show', async ({ page }) => {
+  // Books are grouped by language name, from the ZIM's ISO 639-3 code.
+  await page.goto('/');
+  await expect(page.getByLabel('Search in').locator('optgroup[label="English"]')).toHaveCount(1);
+
+  // The theme follows the system unless the reader picks one.
+  const background = () => page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor);
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await expect.poll(background).toBe('rgb(22, 27, 31)');
+  await page.goto(`/wiki/${book}/Bowline`);
+  await page.getByLabel('Display settings').click();
+  await page.getByLabel('Theme').selectOption('light');
+  await expect.poll(background).toBe('rgb(246, 241, 231)');
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.getByLabel('Theme').selectOption('dark');
+  await expect.poll(background).toBe('rgb(22, 27, 31)');
+  await page.getByLabel('Theme').selectOption('system');
+  await expect.poll(background).toBe('rgb(246, 241, 231)');
+
+  // A failed bookmark check or preferences sync says so instead of looking fine.
+  await signIn(page, 'bob');
+  await page.route('**/api/me/bookmarks/check?*', (r) => r.fulfill({ status: 500, json: { error: 'boom' } }));
+  await page.goto(`/wiki/${book}/Sheet_bend`);
+  await expect(page.getByRole('alert')).toContainText('Couldn’t check this article’s bookmarks');
+
+  await page.route('**/api/me/preferences', (r) =>
+    r.request().method() === 'PUT' ? r.fulfill({ status: 500, json: { error: 'boom' } }) : r.continue(),
+  );
+  await page.goto('/me/account');
+  await page.getByLabel('Page width').selectOption('wide');
+  await expect(page.getByRole('alert')).toContainText('syncing failed');
+});

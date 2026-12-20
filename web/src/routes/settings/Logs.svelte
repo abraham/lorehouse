@@ -5,20 +5,24 @@
   type Entry = { at: string; user: string; action: string; detail: Record<string, unknown>; ip: string };
   let level = $state('INFO');
   let audit = $state<Entry[]>([]);
+  let auditError = $state('');
   let whoami = $state('');
 
   $effect(() => {
     loadLogs();
     request('/api/admin/whoami', { cache: 'no-store' })
       .then((w) => (whoami = JSON.stringify(w, null, 2)))
-      .catch(() => {});
+      .catch((err) => (whoami = `Couldn’t load it: ${err instanceof Error ? err.message : String(err)}`));
   });
 
   $effect(() => {
     void admin.auditVersion;
     request<{ entries: Entry[] }>('/api/admin/audit?limit=100', { cache: 'no-store' })
-      .then((r) => (audit = r.entries))
-      .catch(() => {});
+      .then((r) => {
+        audit = r.entries;
+        auditError = '';
+      })
+      .catch((err) => (auditError = err instanceof Error ? err.message : String(err)));
   });
 
   const rank: Record<string, number> = { DEBUG: 0, INFO: 1, WARN: 2, ERROR: 3 };
@@ -56,6 +60,7 @@
 
 <section>
   <h2>Audit trail</h2>
+  {#if auditError}<p class="error" role="alert">Couldn’t load the audit trail: {auditError}</p>{/if}
   <table>
     <thead><tr><th>When</th><th>Who</th><th>Action</th><th>Details</th><th>IP</th></tr></thead>
     <tbody>
