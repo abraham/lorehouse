@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# kiwix-manage from the pinned kiwix-tools image, for scripts/dev.sh on machines
+# without native kiwix-tools. DATA_DIR is mounted at the same path, so the
+# library and ZIM paths Lorehouse passes work inside the container.
+set -euo pipefail
+exec docker run --rm --user "$(id -u):$(id -g)" -v "$DATA_DIR:$DATA_DIR" \
+  --entrypoint kiwix-manage "$("$(dirname "$0")/image")" "$@"

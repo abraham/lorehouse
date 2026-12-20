@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# kiwix-serve from the pinned kiwix-tools image, for scripts/dev.sh on machines
+# without native kiwix-tools. Lorehouse runs it as it would the binary; this
+# adapts its arguments to a container:
+#   -i 127.0.0.1  is dropped, so it listens on every interface inside (kiwix-serve
+#                 refuses 0.0.0.0); the port is published on 127.0.0.1 only;
+#   -a PID        (exit when Lorehouse does) is done here: the PID isn't visible
+#                 inside the container;
+#   SIGHUP        (reload the library) and SIGTERM are passed to the container.
+set -euo pipefail
+name=lorehouse-dev-kiwix-serve
+args=()
+port=
+parent=
+while [ $# -gt 0 ]; do
+  case $1 in
+    -i) shift 2 ;;
+    -p) port=$2; args+=(-p "$2"); shift 2 ;;
+    -a) parent=$2; shift 2 ;;
+    *) args+=("$1"); shift ;;
+  esac
+done
+
+docker rm -f "$name" >/dev/null 2>&1 || true # left over from a killed run
+docker run --rm --name "$name" --user "$(id -u):$(id -g)" -p "127.0.0.1:$port:$port" \
+  -v "$DATA_DIR:$DATA_DIR" "$("$(dirname "$0")/image")" kiwix-serve "${args[@]}" &
+run=$!
+
+trap 'docker kill -s HUP "$name" >/dev/null 2>&1 || true' HUP
+trap 'docker stop -t 5 "$name" >/dev/null 2>&1 || true; wait "$run" || true; exit 0' TERM INT
+
+while kill -0 "$run" 2>/dev/null; do
+  if [ -n "$parent" ] && ! kill -0 "$parent" 2>/dev/null; then
+    docker rm -f "$name" >/dev/null 2>&1 || true
+    break
+  fi
+  sleep 1 &
+  wait $! || true # wakes for traps at once
+done
+wait "$run"

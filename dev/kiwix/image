@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Prints the kiwix-tools image the Dockerfile pins, so the dev wrappers run
+# the same version as the image.
+set -euo pipefail
+awk '/^FROM ghcr.io\/kiwix\/kiwix-tools/ { print $2; exit }' "$(dirname "$0")/../../Dockerfile"

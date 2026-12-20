@@ -43,32 +43,36 @@ File changes under a macOS bind mount don't always reach Authentik's watcher. Af
 
 `docker compose -f compose.dev.yaml down -v` removes everything, including the data volumes.
 
-## Work on the web UI
-
-`npm start` runs Vite on <http://localhost:5173> with hot reload. It proxies `/api`, `/auth`, `/kiwix`, `/mcp`,
-`/opensearch.xml`, `/healthz` and `/readyz` to a Go server on `http://localhost:8080`, without changing the `Origin`
-or `Host` headers, so cookies and Origin checks behave as in production.
-
-Run the Go server natively next to it:
+## Run it natively, with hot reload
 
 ```sh
-PUBLIC_URL=http://localhost:5173 TRUSTED_PROXIES=127.0.0.1 DATA_DIR=$PWD/.cache/data \
-KIWIX_SERVE=/path/to/kiwix-serve KIWIX_MANAGE=/path/to/kiwix-manage \
-  go run ./cmd/lorehouse serve
-
-cd web && npm start
+scripts/dev.sh
 ```
 
-- Get `kiwix-serve` and `kiwix-manage` 3.8.2 (the version pinned in the `Dockerfile`) from
-  <https://download.kiwix.org/release/kiwix-tools/>. macOS builds are x86_64 only, so Apple Silicon needs Rosetta 2;
-  otherwise use the Docker stack above.
-- Put `.zim` files in `$DATA_DIR/zim/`. They are registered on startup. To try the updater, copy
-  `config.example.yaml` to `$DATA_DIR/config.yaml` before the first start; `schedule: '* * * * *'` runs it every minute.
-- `http://` is accepted for `PUBLIC_URL` only on `localhost`.
-- Without kiwix-serve, the UI still loads and `/readyz` reports `starting`.
+Open <http://localhost:5173> and sign in as `ada` (an admin) or `bob` (no groups); there are no passwords. One
+command starts everything, and Ctrl-C stops it all:
 
-`go run` serves a placeholder page instead of the UI. The real UI is embedded only by the Docker build (`-tags embedui`
-after copying `web/dist` to `internal/ui/dist`); during development, Vite serves it.
+- **Vite** on port 5173 with hot reload. It proxies `/api`, `/auth`, `/kiwix`, `/mcp`, `/opensearch.xml`, `/healthz`
+  and `/readyz` to the Go server without changing the `Origin` or `Host` headers, so cookies and Origin checks behave
+  as in production.
+- **The Go server** on `127.0.0.1:8080` (metrics on `127.0.0.1:9090`), with debug logs. It's rebuilt when a Go
+  file, an embedded file or `go.mod` changes (edited, added or deleted) and restarted only if the build succeeds; a
+  failed build leaves the last server running.
+- **The fake OIDC provider** (`internal/auth/authtest/fakeoidc`) on `127.0.0.1:18081`.
+- **kiwix-serve and kiwix-manage**: the native ones if both are on `PATH`, else the `ghcr.io/kiwix/kiwix-tools`
+  image the `Dockerfile` pins, through the wrappers in `dev/kiwix/` (so Docker is needed then, but no Rosetta on
+  Apple Silicon). The wrappers mount `DATA_DIR` at the same path and adapt kiwix-serve to a container: its port is
+  published on `127.0.0.1` only, SIGHUP (reload the library) and SIGTERM reach it, and it's removed if the Go server
+  dies.
+- **Data** in `.cache/dev`: the first run downloads `wikipedia_en_knots_maxi` (13 MB, shared with `scripts/e2e.sh`
+  in `.cache/zim`) into it, and `dev/config.yaml` seeds the settings with that pack. Delete `.cache/dev` to start
+  over.
+
+Every server variable can be overridden from the environment, e.g. `LOG_LEVEL=info scripts/dev.sh`, or
+`OIDC_ISSUER_URL=` to run without sign-in. `go run` and `go build` serve a placeholder page at `:8080` instead of
+the UI: the real UI is embedded only by the Docker build (`-tags embedui` after copying `web/dist` to
+`internal/ui/dist`); during development, Vite serves it. `cd web && npm start` runs Vite alone, against a server you
+start yourself.
 
 ## Tests and checks
 
