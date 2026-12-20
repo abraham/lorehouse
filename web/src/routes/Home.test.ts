@@ -1,13 +1,12 @@
 import { expect, test } from 'vitest';
 import { userEvent } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
-import { formatDate } from '../lib/api';
 import { library } from '../lib/books.svelte';
 import { prefs } from '../lib/prefs.svelte';
 import { route } from '../lib/router.svelte';
 import { session } from '../lib/session.svelte';
 import { json, mockFetch, pending } from '../test/fetch';
-import { bookFixture, historyFixture, meFixture } from '../test/fixtures';
+import { bookFixture, meFixture } from '../test/fixtures';
 import Home from './Home.svelte';
 
 const books = [
@@ -44,18 +43,17 @@ test('only old versions count as no books', async () => {
   await expect.element(screen.getByText(/No books are installed yet/)).toBeVisible();
 });
 
-test('shows the search box while the library loads, and hides recent history when signed out', async () => {
+test('shows the search box while the library loads', async () => {
   const f = mockFetch();
   const screen = await render(Home);
   await expect.element(screen.getByRole('combobox', { name: 'Search', exact: true })).toHaveFocus();
   await expect.element(screen.getByText('Press / anywhere to search.')).toBeVisible();
-  await expect.element(screen.getByRole('heading', { name: 'Recently viewed' })).not.toBeInTheDocument();
   expect(f.calls).toHaveLength(0);
 });
 
 test('picking a book saves it as the default', async () => {
   Object.assign(session, { status: 'signed-in', me: meFixture() });
-  const f = mockFetch({ 'GET /api/me/history': { history: [] }, 'PUT /api/me/preferences': json(null, 204) });
+  const f = mockFetch({ 'PUT /api/me/preferences': json(null, 204) });
   loaded();
   const screen = await render(Home);
   const picker = screen.getByRole('combobox', { name: 'Search in' });
@@ -74,35 +72,14 @@ test('the picker shows the synced preference', async () => {
   await expect.element(screen.getByRole('combobox', { name: 'Search in' })).toHaveValue('sail_en_all');
 });
 
-test('lists recently viewed articles when signed in', async () => {
+test('signed in, Home shows no history and asks for none', async () => {
   Object.assign(session, { status: 'signed-in', me: meFixture() });
-  const entries = [
-    historyFixture(),
-    historyFixture({ id: 2, title: 'Sheet bend', url: '/wiki/knots_en_all/Sheet_bend', viewed_at: 1_780_000_000 }),
-  ];
-  const f = mockFetch({ 'GET /api/me/history': { history: entries } });
-  const screen = await render(Home);
-  await expect.element(screen.getByRole('heading', { name: 'Recently viewed' })).toBeVisible();
-  await expect
-    .element(screen.getByRole('link', { name: 'Sheet bend' }))
-    .toHaveAttribute('href', '/wiki/knots_en_all/Sheet_bend');
-  await expect
-    .element(screen.getByRole('link', { name: 'Bowline' }))
-    .toHaveAttribute('href', '/wiki/knots_en_all/Bowline');
-  await expect.element(screen.getByText(formatDate(1_780_000_000))).toBeVisible();
-  await expect.element(screen.getByRole('link', { name: 'All history' })).toHaveAttribute('href', '/me/history');
-  expect(f.calls[0].url).toBe('/api/me/history?limit=6');
-});
-
-test('works without recent history when it fails to load', async () => {
-  Object.assign(session, { status: 'signed-in', me: meFixture() });
-  const f = mockFetch({ 'GET /api/me/history': json({ error: 'down' }, 503) });
+  const f = mockFetch();
   loaded();
   const screen = await render(Home);
-  await expect.poll(() => f.calls).toHaveLength(1);
   await expect.element(screen.getByRole('button', { name: 'Random article' })).toBeEnabled();
-  await expect.element(screen.getByRole('heading', { name: 'Recently viewed' })).not.toBeInTheDocument();
-  await expect.element(screen.getByRole('alert')).not.toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: 'Recently viewed' }).elements()).toHaveLength(0);
+  expect(f.to('GET', '/api/me/history')).toHaveLength(0);
 });
 
 test('Random article opens one from the default book', async () => {

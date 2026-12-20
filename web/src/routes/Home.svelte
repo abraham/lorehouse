@@ -1,23 +1,13 @@
 <script lang="ts">
-  import { content, formatDate, request } from '../lib/api';
+  import { content } from '../lib/api';
   import { currentBooks, library } from '../lib/books.svelte';
   import { prefs, savePrefs } from '../lib/prefs.svelte';
   import { navigate } from '../lib/router.svelte';
-  import { session } from '../lib/session.svelte';
-  import type { HistoryEntry } from '../lib/types';
   import BookPicker from '../components/BookPicker.svelte';
   import SearchBox from '../components/SearchBox.svelte';
 
-  let recent = $state<HistoryEntry[]>([]);
   let error = $state('');
   let rolling = $state(false);
-
-  $effect(() => {
-    if (session.status !== 'signed-in') return;
-    request<{ history: HistoryEntry[] }>('/api/me/history?limit=6', { cache: 'no-store' })
-      .then((r) => (recent = r.history))
-      .catch(() => {}); // the list is a shortcut; Home works without it
-  });
 
   async function random() {
     rolling = true;
@@ -59,18 +49,6 @@
   {/if}
 </section>
 
-{#if recent.length}
-  <section class="recent">
-    <h2>Recently viewed</h2>
-    <ul>
-      {#each recent as h (h.id)}
-        <li><a href={h.url}>{h.title}</a> <span class="when">{formatDate(h.viewed_at)}</span></li>
-      {/each}
-    </ul>
-    <a href="/me/history">All history</a>
-  </section>
-{/if}
-
 <style>
   .hero {
     max-width: 40rem;
@@ -96,30 +74,5 @@
   .hint {
     color: var(--muted);
     font-size: 0.9rem;
-  }
-
-  .recent {
-    max-width: 40rem;
-    margin: 0 auto 3rem;
-    padding: 0 1.25rem;
-  }
-
-  .recent h2 {
-    font-size: 1rem;
-    color: var(--muted);
-  }
-
-  .recent ul {
-    list-style: none;
-    padding: 0;
-  }
-
-  .recent li {
-    padding: 0.3rem 0;
-  }
-
-  .when {
-    color: var(--muted);
-    font-size: 0.85rem;
   }
 </style>
