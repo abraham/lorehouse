@@ -5,6 +5,7 @@
   import { navigate, param, route, sync } from './lib/router.svelte';
   import { loadSession, session } from './lib/session.svelte';
   import Header from './components/Header.svelte';
+  import LoadFailed from './components/LoadFailed.svelte';
   import Home from './routes/Home.svelte';
   import NotFound from './routes/NotFound.svelte';
   import Reader from './routes/Reader.svelte';
@@ -97,10 +98,14 @@
   {:else if section === 'me'}
     {#await loadMe() then m}
       <m.default />
+    {:catch error}
+      <LoadFailed {error} />
     {/await}
   {:else if section === 'settings'}
     {#await loadSettings() then m}
       <m.default />
+    {:catch error}
+      <LoadFailed {error} />
     {/await}
   {:else}
     <NotFound />

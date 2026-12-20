@@ -223,3 +223,17 @@ test('a new device keeps the default book chosen on another', async ({ page, bro
   await expect.poll(() => serverDefaultBook(second)).toBe('');
   await other.close();
 });
+
+// A page in a lazy chunk that fails to load (an update replaced the chunk under
+// an open tab, or the connection dropped) says so and offers a reload.
+test('a page whose chunk fails to load offers a reload', async ({ page }) => {
+  await page.goto('/');
+  await signIn(page, 'bob');
+  await page.route('**/assets/MyLibrary-*.js', (r) => r.abort());
+  await page.goto('/me');
+  await expect(page.getByRole('alert')).toContainText('This page didn’t load');
+
+  await page.unroute('**/assets/MyLibrary-*.js');
+  await page.getByRole('button', { name: 'Reload' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'My library' })).toBeVisible();
+});
