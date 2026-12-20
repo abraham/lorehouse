@@ -25,12 +25,12 @@
 {#if admin.settings}
   <form class="form" onsubmit={save}>
     <label class="check"><input type="checkbox" bind:checked={enabled} /> Enabled</label>
-    <label
-      >Requests per minute, per IP
+    <label>
+      Requests per minute, per IP
       <input type="number" min="1" max="100000" bind:value={ratePerMin} />
     </label>
-    <label
-      >Requests at once, per IP
+    <label>
+      Requests at once, per IP
       <input type="number" min="1" max="1000" bind:value={concurrencyPerIP} />
     </label>
     <div class="row"><button type="submit">Save</button></div>

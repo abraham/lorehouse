@@ -7,24 +7,28 @@
 <details class="display" {@attach dismissible}>
   <summary class="chip" aria-label="Display settings">Aa</summary>
   <div class="panel">
-    <label
-      >Theme
+    <label>
+      Theme
       <select bind:value={() => prefs.theme, (theme: Preferences['theme']) => savePrefs({ theme })}>
         <option value="system">System</option>
         <option value="light">Light</option>
         <option value="dark">Dark</option>
       </select>
     </label>
-    <label
-      >Text size
+    <label>
+      Text size
       <span class="stepper">
-        <button onclick={() => savePrefs({ font_size: Math.max(14, prefs.font_size - 1) })} aria-label="Smaller text">−</button>
+        <button onclick={() => savePrefs({ font_size: Math.max(14, prefs.font_size - 1) })} aria-label="Smaller text">
+          −
+        </button>
         {prefs.font_size}
-        <button onclick={() => savePrefs({ font_size: Math.min(24, prefs.font_size + 1) })} aria-label="Larger text">+</button>
+        <button onclick={() => savePrefs({ font_size: Math.min(24, prefs.font_size + 1) })} aria-label="Larger text">
+          +
+        </button>
       </span>
     </label>
-    <label
-      >Width
+    <label>
+      Width
       <select bind:value={() => prefs.width, (width: Preferences['width']) => savePrefs({ width })}>
         <option value="narrow">Narrow</option>
         <option value="normal">Normal</option>

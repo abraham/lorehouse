@@ -84,7 +84,13 @@
   // "/" focuses the search box from anywhere, unless typing elsewhere.
   function onGlobalKey(event: KeyboardEvent) {
     const t = event.target as HTMLElement;
-    if (event.key !== '/' || event.metaKey || event.ctrlKey || t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))
+    if (
+      event.key !== '/' ||
+      event.metaKey ||
+      event.ctrlKey ||
+      t.isContentEditable ||
+      /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)
+    )
       return;
     event.preventDefault();
     input.focus();
@@ -115,7 +121,7 @@
     aria-activedescendant={active >= 0 ? `${id}-${active}` : undefined}
   />
   {#if open}
-    <ul class="suggestions" role="listbox" id={id}>
+    <ul class="suggestions" role="listbox" {id}>
       {#each items as s, i (s.book + s.path)}
         <!-- Options hold no links: the input keeps focus and handles the keys (↑↓, Enter). -->
         <!-- svelte-ignore a11y_click_events_have_key_events -->

@@ -36,7 +36,10 @@
 
   async function saveKeep(event: SubmitEvent) {
     event.preventDefault();
-    await act(() => saveSettings({ keep }), `Keeping ${keep} ${keep === 1 ? 'version' : 'versions'} per pack from the next update.`);
+    await act(
+      () => saveSettings({ keep }),
+      `Keeping ${keep} ${keep === 1 ? 'version' : 'versions'} per pack from the next update.`,
+    );
   }
 </script>
 
@@ -77,24 +80,36 @@
             </td>
             <td>{bytes(b.size_bytes)}</td>
             <td>{b.article_count.toLocaleString()}</td>
-            <td><span class={['badge', { good: b.index === 'ready', bad: b.index === 'missing' }]}>{index(b)}</span></td>
+            <td>
+              <span class={['badge', { good: b.index === 'ready', bad: b.index === 'missing' }]}>{index(b)}</span>
+            </td>
             <td class="actions">
               <button
                 class="link"
                 onclick={() =>
-                  act(() => send('POST', `/api/admin/versions/${path(b)}/${b.pinned ? 'unpin' : 'pin'}`), b.pinned ? 'Unpinned.' : 'Pinned.')}
-                >{b.pinned ? 'Unpin' : 'Pin'}</button
+                  act(
+                    () => send('POST', `/api/admin/versions/${path(b)}/${b.pinned ? 'unpin' : 'pin'}`),
+                    b.pinned ? 'Unpinned.' : 'Pinned.',
+                  )}
               >
-              <button class="link" onclick={() => act(() => send('POST', `/api/admin/index/${path(b)}/rebuild`), 'Rebuilding the title index.')}
-                >Rebuild index</button
+                {b.pinned ? 'Unpin' : 'Pin'}
+              </button>
+              <button
+                class="link"
+                onclick={() =>
+                  act(() => send('POST', `/api/admin/index/${path(b)}/rebuild`), 'Rebuilding the title index.')}
               >
+                Rebuild index
+              </button>
               {#if !(b.latest && b.configured)}
                 <button
                   class="link danger"
                   onclick={() =>
                     confirm(`Delete ${b.file}? Bookmarks to it open the newest version instead.`) &&
-                    act(() => send('DELETE', `/api/admin/versions/${path(b)}`), `Deleted ${b.file}.`)}>Delete</button
+                    act(() => send('DELETE', `/api/admin/versions/${path(b)}`), `Deleted ${b.file}.`)}
                 >
+                  Delete
+                </button>
               {/if}
             </td>
           </tr>

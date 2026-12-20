@@ -38,7 +38,9 @@
   <h1>Lorehouse</h1>
   {#if library.loaded && currentBooks().length === 0}
     <p class="empty">
-      {library.error ? `The library couldn’t be loaded: ${library.error}` : 'No books are installed yet. Admins add packs in Settings.'}
+      {library.error
+        ? `The library couldn’t be loaded: ${library.error}`
+        : 'No books are installed yet. Admins add packs in Settings.'}
     </p>
   {:else}
     <SearchBox large autofocus book={prefs.default_book} />

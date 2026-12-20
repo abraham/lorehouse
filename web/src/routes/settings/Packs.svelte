@@ -49,7 +49,9 @@
     error = '';
     params.set('start', String(start));
     try {
-      const page = await request<{ total: number; entries: Entry[] }>(`/api/admin/catalog?${params}`, { signal: ctl.signal });
+      const page = await request<{ total: number; entries: Entry[] }>(`/api/admin/catalog?${params}`, {
+        signal: ctl.signal,
+      });
       if (ctl.signal.aborted) return;
       entries = start ? [...entries, ...page.entries] : page.entries;
       total = page.total;
@@ -94,8 +96,10 @@
                   setPacks(
                     packs.filter((x) => x !== p),
                     `${p.name} removed.`,
-                  )}>Remove</button
+                  )}
               >
+                Remove
+              </button>
             </td>
           </tr>
         {/each}
@@ -135,22 +139,34 @@
         </div>
         <p>{e.summary}</p>
         <div class="row">
-          <span class="muted">{bytes(e.size_bytes)} · {e.article_count.toLocaleString()} articles · {e.date} · {e.name}</span>
+          <span class="muted">
+            {bytes(e.size_bytes)} · {e.article_count.toLocaleString()} articles · {e.date} · {e.name}
+          </span>
           {#if has(e)}
             <span class="badge good">added</span>
           {:else}
-            <button class="secondary" onclick={() => setPacks([...packs, { name: e.name, flavour: e.flavour }], `${e.title} added; the next update downloads it.`)}
-              >Add</button
+            <button
+              class="secondary"
+              onclick={() =>
+                setPacks(
+                  [...packs, { name: e.name, flavour: e.flavour }],
+                  `${e.title} added; the next update downloads it.`,
+                )}
             >
+              Add
+            </button>
           {/if}
         </div>
       </li>
     {/each}
   </ul>
   {#if entries.length < total}
-    <button class="secondary" onclick={() => browse(new URLSearchParams({ q: q.trim(), lang, category, count: '50' }), entries.length)}
-      >More</button
+    <button
+      class="secondary"
+      onclick={() => browse(new URLSearchParams({ q: q.trim(), lang, category, count: '50' }), entries.length)}
     >
+      More
+    </button>
   {/if}
 </section>
 

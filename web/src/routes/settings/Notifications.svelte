@@ -31,18 +31,20 @@
 
 {#if admin.settings}
   <form class="form" onsubmit={save}>
-    <p class="muted">Lorehouse tells you when a new version is installed, a pack is skipped for lack of space, or an update fails.</p>
-    <label
-      >ntfy topic URL
+    <p class="muted">
+      Lorehouse tells you when a new version is installed, a pack is skipped for lack of space, or an update fails.
+    </p>
+    <label>
+      ntfy topic URL
       <input type="url" bind:value={ntfy} placeholder="https://ntfy.sh/my-lorehouse" />
     </label>
-    <label
-      >Webhook URL
+    <label>
+      Webhook URL
       <input type="url" bind:value={webhook} placeholder="https://example.com/hooks/lorehouse" />
       <span class="hint">Receives a JSON POST: event, title, message and time.</span>
     </label>
-    <label
-      >Healthchecks.io ping URL
+    <label>
+      Healthchecks.io ping URL
       <input type="url" bind:value={healthchecks} placeholder="https://hc-ping.com/…" />
       <span class="hint">Pinged after every update; /fail when one fails.</span>
     </label>

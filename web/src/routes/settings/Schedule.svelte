@@ -28,28 +28,28 @@
 
 {#if admin.settings}
   <form class="form" onsubmit={save}>
-    <label
-      >Update schedule
+    <label>
+      Update schedule
       <input bind:value={schedule} required />
       <span class="hint">Cron, in the container’s time zone (TZ). 0 4 * * * is every day at 04:00.</span>
     </label>
-    <label
-      >Minimum free space (GB)
+    <label>
+      Minimum free space (GB)
       <input type="number" min="0" step="1" bind:value={minFreeGB} />
       <span class="hint">A download only starts if this much space would be left after it.</span>
     </label>
-    <label
-      >Bandwidth limit (Mbit/s)
+    <label>
+      Bandwidth limit (Mbit/s)
       <input type="number" min="0" step="1" bind:value={bandwidthMbps} />
       <span class="hint">0 for no limit. Applies at once, also to a download in progress.</span>
     </label>
-    <label
-      >Quiet hours
+    <label>
+      Quiet hours
       <input bind:value={quietHours} placeholder="08:00-23:00" />
       <span class="hint">Downloads pause in this daily window. Empty for none.</span>
     </label>
-    <label
-      >Catalog
+    <label>
+      Catalog
       <input type="url" bind:value={catalog} required />
       <span class="hint">The Kiwix OPDS feed new versions come from.</span>
     </label>

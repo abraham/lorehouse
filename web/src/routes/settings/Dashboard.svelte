@@ -17,7 +17,9 @@
 
   const u = $derived(admin.status?.updater);
   const disk = $derived(admin.status?.disk);
-  const used = $derived(disk?.total_bytes && disk.free_bytes !== undefined ? 1 - disk.free_bytes / disk.total_bytes : 0);
+  const used = $derived(
+    disk?.total_bytes && disk.free_bytes !== undefined ? 1 - disk.free_bytes / disk.total_bytes : 0,
+  );
   const packs = $derived(new Set(admin.status?.books.map((b) => b.name + b.flavour)).size);
   const runs = $derived(admin.status?.runs ?? []);
   const lastRun = $derived(runs.find((r) => r.status !== 'running'));
@@ -49,16 +51,28 @@
           </p>
           <div class="row">
             {#if u.paused}
-              <button class="secondary" onclick={() => act(() => send('POST', `/api/admin/downloads/${file}/resume`), 'Resumed.')}>Resume</button>
+              <button
+                class="secondary"
+                onclick={() => act(() => send('POST', `/api/admin/downloads/${file}/resume`), 'Resumed.')}
+              >
+                Resume
+              </button>
             {:else}
-              <button class="secondary" onclick={() => act(() => send('POST', `/api/admin/downloads/${file}/pause`), 'Paused.')}>Pause</button>
+              <button
+                class="secondary"
+                onclick={() => act(() => send('POST', `/api/admin/downloads/${file}/pause`), 'Paused.')}
+              >
+                Pause
+              </button>
             {/if}
             <button
               class="secondary danger"
               onclick={() =>
                 confirm('Cancel this download and delete what has been downloaded?') &&
-                act(() => send('POST', `/api/admin/downloads/${file}/cancel`), 'Cancelled.')}>Cancel download</button
+                act(() => send('POST', `/api/admin/downloads/${file}/cancel`), 'Cancelled.')}
             >
+              Cancel download
+            </button>
           </div>
         {/if}
       {/if}
@@ -81,7 +95,11 @@
     </div>
     <div class="card">
       <h2>Library</h2>
-      <p>{packs} {packs === 1 ? 'pack' : 'packs'}, {admin.status.books.length} {admin.status.books.length === 1 ? 'version' : 'versions'}</p>
+      <p>
+        {packs}
+        {packs === 1 ? 'pack' : 'packs'}, {admin.status.books.length}
+        {admin.status.books.length === 1 ? 'version' : 'versions'}
+      </p>
       <a href="/settings/library">Manage versions</a> · <a href="/settings/packs">Add packs</a>
     </div>
     <div class="card">
@@ -105,10 +123,16 @@
             <tr>
               <td>{when(r.started_at)}</td>
               <td>{r.trigger}</td>
-              <td><span class={['badge', { good: r.status === 'ok', bad: r.status === 'failed' }]}>{r.status}</span></td>
+              <td>
+                <span class={['badge', { good: r.status === 'ok', bad: r.status === 'failed' }]}>{r.status}</span>
+              </td>
               <td>
                 {#each r.detail?.packs ?? [] as p, i (i)}
-                  <div>{p.pack}: {p.outcome}{p.error ? ` – ${p.error}` : ''}{p.pruned?.length ? ` (pruned ${p.pruned.join(', ')})` : ''}</div>
+                  <div>
+                    {p.pack}: {p.outcome}{p.error ? ` – ${p.error}` : ''}{p.pruned?.length
+                      ? ` (pruned ${p.pruned.join(', ')})`
+                      : ''}
+                  </div>
                 {/each}
               </td>
             </tr>

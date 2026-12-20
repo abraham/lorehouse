@@ -35,7 +35,8 @@
         if (ctl.signal.aborted) return;
         article = null;
         loading = false;
-        error = err instanceof ApiError ? { status: err.status, message: err.message } : { status: 0, message: String(err) };
+        error =
+          err instanceof ApiError ? { status: err.status, message: err.message } : { status: 0, message: String(err) };
       });
     return () => ctl.abort();
   });
@@ -67,7 +68,9 @@
   const versions = $derived(article && library.loaded ? versionsOf(article.version) : []);
   const newest = $derived(article ? findBook(packName(article.version)) : undefined);
   const isOld = $derived(!!article && !!newest && newest.book !== article.version);
-  const originalURL = $derived(article ? `/kiwix/content/${encodeURIComponent(article.version)}/${escapePath(article.path)}` : '');
+  const originalURL = $derived(
+    article ? `/kiwix/content/${encodeURIComponent(article.version)}/${escapePath(article.path)}` : '',
+  );
   const searchTitle = $derived(target ? target.path.replaceAll('_', ' ') : '');
   const title = $derived(article ? article.title : error?.status === 404 ? 'Article not found' : '');
 </script>
@@ -82,7 +85,11 @@
       {#if error.status === 404}
         <h1>Article not found</h1>
         <p>{error.message}</p>
-        <p><a href="/search?{new URLSearchParams({ q: searchTitle, book: target?.book ?? '' })}">Search for “{searchTitle}”</a></p>
+        <p>
+          <a href="/search?{new URLSearchParams({ q: searchTitle, book: target?.book ?? '' })}">
+            Search for “{searchTitle}”
+          </a>
+        </p>
       {:else if error.status === 503}
         <h1>Starting up</h1>
         <p>The content server isn’t ready yet. Try again in a few seconds.</p>
@@ -106,7 +113,9 @@
           {#if versions.length > 1}
             · switch to
             {#each versions.filter((v) => v.book !== article?.version) as v, i (v.book)}
-              {i ? ', ' : ''}<a href={wikiURL(v.latest ? bookName(v) : v.book, article.path)}>{versionDate(v.book) || v.book}</a>
+              {i ? ', ' : ''}<a href={wikiURL(v.latest ? bookName(v) : v.book, article.path)}>
+                {versionDate(v.book) || v.book}
+              </a>
             {/each}
           {/if}
         </span>
@@ -140,6 +149,7 @@
         <iframe class="original" title="Original page" src={originalURL} sandbox="allow-scripts allow-popups"></iframe>
       {:else}
         <!-- Sanitized server-side; links point at /wiki/ and /kiwix/raw/. -->
+        <!-- eslint-disable-next-line svelte/no-at-html-tags -->
         <div class="article-body" bind:this={body}>{@html article.html}</div>
       {/if}
 
@@ -148,8 +158,9 @@
         <p>
           {#if article.source_url}<a href={article.source_url} rel="noreferrer nofollow">Source</a>{/if}
           {#if article.license}
-            · {#if article.license.url}<a href={article.license.url} rel="noreferrer nofollow">{article.license.name}</a
-              >{:else}{article.license.name}{/if}
+            · {#if article.license.url}<a href={article.license.url} rel="noreferrer nofollow">
+                {article.license.name}
+              </a>{:else}{article.license.name}{/if}
           {/if}
         </p>
       </footer>

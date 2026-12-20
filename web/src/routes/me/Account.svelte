@@ -16,7 +16,11 @@
   }
 
   async function deleteData() {
-    if (!confirm('Delete your account and all your bookmarks, reading list, history and preferences? This can’t be undone.'))
+    if (
+      !confirm(
+        'Delete your account and all your bookmarks, reading list, history and preferences? This can’t be undone.',
+      )
+    )
       return;
     try {
       await send('DELETE', '/api/me');
@@ -28,22 +32,26 @@
 </script>
 
 {#if session.me}
-  <p>Signed in as <strong>{session.me.name || session.me.email}</strong>{session.me.email && session.me.name ? ` (${session.me.email})` : ''}.</p>
+  <p>
+    Signed in as <strong>{session.me.name || session.me.email}</strong>{session.me.email && session.me.name
+      ? ` (${session.me.email})`
+      : ''}.
+  </p>
 {/if}
 
 <h2>Reading</h2>
 <p class="muted">Synced to every device you sign in on.</p>
 <div class="form">
-  <label
-    >Theme
+  <label>
+    Theme
     <select bind:value={() => prefs.theme, (theme: Preferences['theme']) => savePrefs({ theme })}>
       <option value="system">Same as the system</option>
       <option value="light">Light</option>
       <option value="dark">Dark</option>
     </select>
   </label>
-  <label
-    >Text size
+  <label>
+    Text size
     <input
       type="range"
       min="14"
@@ -53,15 +61,21 @@
     />
     <span>{prefs.font_size}px</span>
   </label>
-  <label
-    >Page width
+  <label>
+    Page width
     <select bind:value={() => prefs.width, (width: Preferences['width']) => savePrefs({ width })}>
       <option value="narrow">Narrow</option>
       <option value="normal">Normal</option>
       <option value="wide">Wide</option>
     </select>
   </label>
-  <label>Default book <BookPicker bind:value={() => prefs.default_book, (book) => savePrefs({ default_book: book })} label="Default book" all="The largest installed" /></label>
+  <label>
+    Default book <BookPicker
+      bind:value={() => prefs.default_book, (book) => savePrefs({ default_book: book })}
+      label="Default book"
+      all="The largest installed"
+    />
+  </label>
 </div>
 
 <h2>Sessions</h2>

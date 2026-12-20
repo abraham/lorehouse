@@ -54,6 +54,8 @@ jobs:
         working-directory: web
       - run: npm run format:check
         working-directory: web
+      - run: npm run lint
+        working-directory: web
       - name: npm license check
         run: npm run licenses:check
         working-directory: web

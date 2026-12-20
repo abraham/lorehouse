@@ -36,7 +36,10 @@
 <div class="page">
   <div class="title">
     <h1>Settings</h1>
-    <span class={['live', { on: admin.live }]} title={admin.live ? 'Live updates connected' : 'Live updates reconnecting'}>
+    <span
+      class={['live', { on: admin.live }]}
+      title={admin.live ? 'Live updates connected' : 'Live updates reconnecting'}
+    >
       {admin.live ? 'Live' : 'Offline'}
     </span>
   </div>

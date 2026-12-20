@@ -86,8 +86,12 @@
 <div class="controls">
   {#if list === 'reading'}
     <div class="segmented" role="group" aria-label="Show">
-      <button class={{ on: show === 'unread' }} aria-pressed={show === 'unread'} onclick={() => (show = 'unread')}>Unread</button>
-      <button class={{ on: show === 'read' }} aria-pressed={show === 'read'} onclick={() => (show = 'read')}>Read</button>
+      <button class={{ on: show === 'unread' }} aria-pressed={show === 'unread'} onclick={() => (show = 'unread')}>
+        Unread
+      </button>
+      <button class={{ on: show === 'read' }} aria-pressed={show === 'read'} onclick={() => (show = 'read')}>
+        Read
+      </button>
     </div>
   {/if}
   <input type="search" placeholder="Filter" aria-label="Filter" bind:value={filter} oninput={onFilter} />

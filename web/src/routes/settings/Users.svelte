@@ -43,13 +43,13 @@
   <section>
     <h2>Privacy</h2>
     <form class="form" onsubmit={save}>
-      <label
-        >Keep history for (days)
+      <label>
+        Keep history for (days)
         <input type="number" min="0" bind:value={historyDays} />
         <span class="hint">0 keeps it forever. Users can also pause or clear their own history.</span>
       </label>
-      <label
-        >Delete users inactive for (days)
+      <label>
+        Delete users inactive for (days)
         <input type="number" min="0" bind:value={inactiveDays} />
         <span class="hint">Users who haven’t signed in for this long are deleted with their data. 0 never.</span>
       </label>

@@ -80,7 +80,8 @@ after copying `web/dist` to `internal/ui/dist`); during development, Vite serves
 | Go licenses             | `go tool go-licenses check ./... --disallowed_types=forbidden,restricted --ignore github.com/abraham/lorehouse` |
 | Web typecheck and build | `cd web && npm run typecheck && npm run build`                                                                  |
 | npm licenses            | `cd web && npm run licenses:check`                                                                              |
-| Formatting (whole repo) | `cd web && npm run format` (or `format:check`)                                                                  |
+| Formatting (whole repo) | `cd web && npm run format` (or `format:check`); `.svelte` files through `prettier-plugin-svelte`                |
+| Web lint                | `cd web && npm run lint` (ESLint with `typescript-eslint` and `eslint-plugin-svelte`)                           |
 | Toolchain versions      | `scripts/check-versions.sh`                                                                                     |
 | Image smoke test        | `docker build -t lorehouse:dev . && scripts/smoke.sh lorehouse:dev`                                             |
 | Browser tests           | `cd web && npx playwright install chromium`, then `scripts/e2e.sh lorehouse:dev`                                |

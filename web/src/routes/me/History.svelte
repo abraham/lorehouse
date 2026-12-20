@@ -19,7 +19,9 @@
         q.set('before', String(after.viewed_at));
         q.set('before_id', String(after.id));
       }
-      const r = await request<{ history: HistoryEntry[]; paused: boolean }>(`/api/me/history?${q}`, { cache: 'no-store' });
+      const r = await request<{ history: HistoryEntry[]; paused: boolean }>(`/api/me/history?${q}`, {
+        cache: 'no-store',
+      });
       entries = after ? [...entries, ...r.history] : r.history;
       paused = r.paused;
       more = r.history.length === pageSize;
@@ -55,7 +57,12 @@
     const today = dayStart(Date.now() / 1000);
     if (start === today) return 'Today';
     if (start === today - 86400) return 'Yesterday';
-    return new Date(start * 1000).toLocaleDateString(undefined, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
+    return new Date(start * 1000).toLocaleDateString(undefined, {
+      weekday: 'long',
+      year: 'numeric',
+      month: 'long',
+      day: 'numeric',
+    });
   }
 
   async function act(fn: () => Promise<void>) {
@@ -101,7 +108,9 @@
 
 <div class="controls">
   <input type="search" placeholder="Filter" aria-label="Filter history" bind:value={filter} />
-  <button class="secondary" onclick={togglePause} aria-pressed={paused}>{paused ? 'Resume history' : 'Pause history'}</button>
+  <button class="secondary" onclick={togglePause} aria-pressed={paused}>
+    {paused ? 'Resume history' : 'Pause history'}
+  </button>
   {#if entries.length}<button class="secondary danger" onclick={clearAll}>Clear all</button>{/if}
 </div>
 {#if paused}<p class="banner">History is paused: articles you read aren’t recorded.</p>{/if}
@@ -119,7 +128,9 @@
         <li>
           <span class="time">{formatTime(e.viewed_at)}</span>
           <a href={e.url}>{e.title}</a>
-          <button class="link danger small" aria-label="Delete {e.title} from history" onclick={() => removeEntry(e)}>×</button>
+          <button class="link danger small" aria-label="Delete {e.title} from history" onclick={() => removeEntry(e)}>
+            ×
+          </button>
         </li>
       {/each}
     </ul>

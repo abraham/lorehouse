@@ -54,7 +54,9 @@
   // keys keep scrolling the page.
   function onKey(event: KeyboardEvent & { currentTarget: HTMLAnchorElement }) {
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
-    const links = [...(event.currentTarget.closest('ol')?.querySelectorAll<HTMLAnchorElement>(':scope > li > a') ?? [])];
+    const links = [
+      ...(event.currentTarget.closest('ol')?.querySelectorAll<HTMLAnchorElement>(':scope > li > a') ?? []),
+    ];
     const at = links.indexOf(event.currentTarget);
     event.preventDefault();
     links[event.key === 'ArrowDown' ? Math.min(at + 1, links.length - 1) : Math.max(at - 1, 0)]?.focus();
@@ -93,6 +95,7 @@
         <li>
           <a href={h.url} onkeydown={onKey}>{h.title}</a>
           <!-- Snippets are sanitized server-side to <b> highlights only. -->
+          <!-- eslint-disable-next-line svelte/no-at-html-tags -->
           <p class="snippet">{@html h.snippet}</p>
           <span class="meta">{h.word_count.toLocaleString()} words</span>
         </li>

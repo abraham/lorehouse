@@ -36,10 +36,17 @@
     try {
       const existing = marks[list];
       // A bookmark is only ever deleted when it is this article's.
-      if (existing && (existing.path !== a.path || existing.book !== packName(a.version))) throw new Error('Reload and try again.');
+      if (existing && (existing.path !== a.path || existing.book !== packName(a.version)))
+        throw new Error('Reload and try again.');
       let next: Bookmark | null = null;
       if (existing) await send('DELETE', `/api/me/bookmarks/${existing.id}`);
-      else next = await send<Bookmark>('POST', '/api/me/bookmarks', { book: a.version, path: a.path, title: a.title, list });
+      else
+        next = await send<Bookmark>('POST', '/api/me/bookmarks', {
+          book: a.version,
+          path: a.path,
+          title: a.title,
+          list,
+        });
       if (article === a) marks[list] = next;
     } catch (err) {
       error = err instanceof Error ? err.message : String(err);
@@ -57,6 +64,11 @@
 >
   {marks.bookmarks ? '★ Bookmarked' : '☆ Bookmark'}
 </button>
-<button class={['chip', { on: !!marks.reading }]} aria-pressed={!!marks.reading} onclick={() => toggle('reading')} disabled={busy || !article}>
+<button
+  class={['chip', { on: !!marks.reading }]}
+  aria-pressed={!!marks.reading}
+  onclick={() => toggle('reading')}
+  disabled={busy || !article}
+>
   {marks.reading ? '✓ On reading list' : '+ Read later'}
 </button>
