@@ -3,11 +3,13 @@
 package server
 
 import (
+	"bytes"
 	"errors"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -22,6 +24,7 @@ type fixture struct {
 	kiwixHits  int
 	ready      bool
 	kiwixPanic bool
+	logs       bytes.Buffer // request log lines, debug level and up
 }
 
 func newFixture(t *testing.T, env map[string]string) *fixture {
@@ -49,7 +52,7 @@ func newFixture(t *testing.T, env map[string]string) *fixture {
 		f.kiwixHits++
 		_, _ = io.WriteString(w, "kiwix")
 	})
-	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	log := slog.New(slog.NewTextHandler(&f.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	a, err := auth.New(t.Context(), auth.Config{PublicURL: cfg.PublicURL, Log: log}) // sign-in disabled
 	if err != nil {
 		t.Fatal(err)
@@ -84,6 +87,53 @@ func (f *fixture) do(method, target string, hdr ...string) *httptest.ResponseRec
 	rec := httptest.NewRecorder()
 	f.h.ServeHTTP(rec, req)
 	return rec
+}
+
+// Every route is registered with the group that labels its logs and metrics
+// and picks its rate limit and write deadline.
+func TestRouteGroups(t *testing.T) {
+	f := newFixture(t, nil)
+	groupOf := regexp.MustCompile(`group=(\S+)`)
+	for _, tc := range []struct {
+		target, group string
+		hdr           []string
+	}{
+		{"/healthz", groupHealth, nil},
+		{"/kiwix/search?pattern=x", groupSearch, nil},
+		{"/kiwix/random?content=b", groupSearch, nil},
+		{"/kiwix/suggest?term=x", groupSuggest, nil},
+		{"/kiwix/%73earch?pattern=x", groupSearch, nil}, // the mux matches unescaped segments
+		{"/kiwix/raw/b/content/x.png", groupKiwixRaw, nil},
+		{"/kiwix/content/b/A", groupKiwix, nil},
+		{"/kiwix/searchx", groupKiwix, nil},
+		{"/api/v1/search?q=x", groupSearch, nil},
+		{"/api/v1/random", groupSearch, nil},
+		{"/api/v1/suggest?q=x", groupSuggest, nil},
+		{"/api/v1/article/b/A", groupArticle, nil},
+		{"/api/v1/article/b/A", groupPrefetch, []string{"Purpose", "prefetch"}},
+		{"/api/v1/books", groupAPIContent, nil},
+		{"/api/other", groupAPI, nil},
+		{"/api/me", groupAPIMe, nil},
+		{"/api/me/bookmarks", groupAPIMe, nil},
+		{"/api/admin/status", groupAPIAdmin, nil},
+		{"/auth/login", groupAuth, nil},
+		{"/auth/nope", groupAuth, nil},
+		{"/auth/backchannel-logout", groupBackchannel, nil},
+		{"/mcp", groupMCP, nil},
+		{"/assets/app-1a2b.js", groupAssets, nil},
+		{"/", groupApp, nil},
+		{"/wiki/b/A", groupApp, nil},
+		{"/settings", groupApp, nil},
+		{"/opensearch.xml", groupApp, nil},
+		{"/kiwix/raw/../search", groupUnrouted, nil}, // the mux redirects to the clean path
+	} {
+		f.logs.Reset()
+		f.do("GET", tc.target, tc.hdr...)
+		m := groupOf.FindStringSubmatch(f.logs.String())
+		if m == nil || m[1] != tc.group {
+			t.Errorf("GET %s %v: group %v, want %s", tc.target, tc.hdr, m, tc.group)
+		}
+	}
 }
 
 func TestRoutes(t *testing.T) {
@@ -272,9 +322,9 @@ func TestArticleRateLimit(t *testing.T) {
 
 func TestBodyLimit(t *testing.T) {
 	var read error
-	h := limitMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	h := bodyLimitMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, read = io.Copy(io.Discard, r.Body)
-	}), nil, nil)
+	}))
 	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/x", strings.NewReader(strings.Repeat("x", maxBody+1))))
 	var mbe *http.MaxBytesError
 	if !errors.As(read, &mbe) {

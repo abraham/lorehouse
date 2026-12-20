@@ -3,6 +3,7 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"math"
@@ -63,18 +64,23 @@ func recoverMiddleware(next http.Handler, log *slog.Logger) http.Handler {
 	})
 }
 
+type groupKey struct{}
+
 // logMiddleware logs one line per request and records metrics. The query
-// string is never logged, since it carries what people search for.
+// string is never logged, since it carries what people search for. The
+// route that serves the request names its group (see router.handle); a
+// response the mux makes itself, such as a redirect to a clean path, is
+// "unrouted".
 func logMiddleware(next http.Handler, log *slog.Logger, m *metrics.Metrics) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		rec := &recorder{ResponseWriter: w}
-		next.ServeHTTP(rec, r)
+		g := groupUnrouted
+		next.ServeHTTP(rec, r.WithContext(context.WithValue(r.Context(), groupKey{}, &g)))
 		if rec.status == 0 {
 			rec.status = http.StatusOK
 		}
 		d := time.Since(start)
-		g := group(r.URL.Path)
 		if m != nil {
 			m.ObserveRequest(g, rec.status, d)
 		}
@@ -98,6 +104,15 @@ const permissionsPolicy = "accelerometer=(), camera=(), geolocation=(), gyroscop
 // maxBody caps every request body. Handlers that read one set tighter limits;
 // this is the backstop for any that don't.
 const maxBody = 1 << 20
+
+func bodyLimitMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Body != nil && r.Body != http.NoBody {
+			r.Body = http.MaxBytesReader(w, r.Body, maxBody)
+		}
+		next.ServeHTTP(w, r)
+	})
+}
 
 func headersMiddleware(next http.Handler, https bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -124,24 +139,24 @@ var deadlines = map[string]time.Duration{
 
 const defaultDeadline = time.Minute
 
-func limitMiddleware(next http.Handler, limits map[string]*ratelimit.Limiter, m *metrics.Metrics) http.Handler {
+// grouped serves h as part of group g: it labels the request's log line and
+// metrics, sets the group's write deadline, and applies its per-IP rate
+// limit, if it has one.
+func grouped(g string, h http.Handler, limits map[string]*ratelimit.Limiter, m *metrics.Metrics) http.Handler {
+	d, ok := deadlines[g]
+	if !ok {
+		d = defaultDeadline
+	}
+	l := limits[g]
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		g := group(r.URL.Path)
-		if g == groupArticle && r.Header.Get("Purpose") == "prefetch" {
-			g = groupPrefetch
-		}
-		d, ok := deadlines[g]
-		if !ok {
-			d = defaultDeadline
+		if slot, ok := r.Context().Value(groupKey{}).(*string); ok {
+			*slot = g
 		}
 		if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(d)); err != nil && !errors.Is(err, http.ErrNotSupported) {
 			http.Error(w, "internal server error", http.StatusInternalServerError)
 			return
 		}
-		if r.Body != nil && r.Body != http.NoBody {
-			r.Body = http.MaxBytesReader(w, r.Body, maxBody)
-		}
-		if l := limits[g]; l != nil {
+		if l != nil {
 			if ok, wait := l.Allow(realip.FromContext(r.Context())); !ok {
 				if m != nil {
 					m.RateLimited(g)
@@ -151,6 +166,6 @@ func limitMiddleware(next http.Handler, limits map[string]*ratelimit.Limiter, m 
 				return
 			}
 		}
-		next.ServeHTTP(w, r)
+		h.ServeHTTP(w, r)
 	})
 }

@@ -37,17 +37,20 @@ type Options struct {
 	Admin http.Handler
 }
 
-// Route groups label metrics, logs, rate limits and write deadlines.
+// Route groups label metrics and logs, and set rate limits and write
+// deadlines. Every route is registered with one (see router.handle).
 const (
-	groupHealth      = "health"
-	groupSearch      = "search"  // full-text search and random, through the API or kiwix
-	groupSuggest     = "suggest" // title suggestions, through the API or kiwix
-	groupArticle     = "article" // cleaned articles; the original view under /kiwix isn't processed
-	groupPrefetch    = "article_prefetch"
-	groupKiwixRaw    = "kiwix_raw"
-	groupKiwix       = "kiwix"
-	groupAssets      = "assets"
-	groupAuth        = "auth"
+	groupHealth   = "health"
+	groupSearch   = "search"  // full-text search and random, through the API or kiwix
+	groupSuggest  = "suggest" // title suggestions, through the API or kiwix
+	groupArticle  = "article" // cleaned articles; the original view under /kiwix isn't processed
+	groupPrefetch = "article_prefetch"
+	groupKiwixRaw = "kiwix_raw"
+	groupKiwix    = "kiwix"
+	groupAssets   = "assets"
+	groupAuth     = "auth"
+	// Not rate limited: every call comes from the provider's IP, a burst of
+	// sign-outs must not be dropped, and the logout token is signed.
 	groupBackchannel = "auth_backchannel"
 	groupAPIMe       = "api_me"
 	groupAPIAdmin    = "api_admin"
@@ -55,43 +58,21 @@ const (
 	groupAPI         = "api"
 	groupMCP         = "mcp"
 	groupApp         = "app"
+	groupUnrouted    = "unrouted" // answered by the mux itself, such as a redirect to a clean path
 )
 
-func group(p string) string {
-	switch {
-	case p == "/healthz" || p == "/readyz":
-		return groupHealth
-	case strings.HasPrefix(p, "/kiwix/search"), strings.HasPrefix(p, "/kiwix/random"),
-		p == "/api/v1/search", p == "/api/v1/random":
-		return groupSearch
-	case strings.HasPrefix(p, "/kiwix/suggest"), p == "/api/v1/suggest":
-		return groupSuggest
-	case strings.HasPrefix(p, "/api/v1/article/"):
-		return groupArticle
-	case strings.HasPrefix(p, "/kiwix/raw/"):
-		return groupKiwixRaw
-	case p == "/kiwix" || strings.HasPrefix(p, "/kiwix/"):
-		return groupKiwix
-	case strings.HasPrefix(p, "/assets/"):
-		return groupAssets
-	case p == "/auth/backchannel-logout":
-		// Not rate limited: every call comes from the provider's IP, a burst of
-		// sign-outs must not be dropped, and the logout token is signed.
-		return groupBackchannel
-	case p == "/auth" || strings.HasPrefix(p, "/auth/"):
-		return groupAuth
-	case p == "/api/me" || strings.HasPrefix(p, "/api/me/"):
-		return groupAPIMe
-	case p == "/api/admin" || strings.HasPrefix(p, "/api/admin/"):
-		return groupAPIAdmin
-	case strings.HasPrefix(p, "/api/v1/"):
-		return groupAPIContent
-	case p == "/mcp":
-		return groupMCP
-	case p == "/api" || strings.HasPrefix(p, "/api/"):
-		return groupAPI
+// router registers each route with its group.
+type router struct {
+	mux     *http.ServeMux
+	limits  map[string]*ratelimit.Limiter
+	metrics *metrics.Metrics
+}
+
+func (rt *router) handle(group string, h http.Handler, patterns ...string) {
+	g := grouped(group, h, rt.limits, rt.metrics)
+	for _, p := range patterns {
+		rt.mux.Handle(p, g)
 	}
-	return groupApp
 }
 
 // burst lets a client spend a sixth of its per-minute allowance at once
@@ -121,64 +102,11 @@ func (m methods) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	httpjson.WriteError(w, http.StatusMethodNotAllowed, "method not allowed")
 }
 
-// New returns the full handler: recover → realIP → log → security headers → limits → routes.
+// New returns the full handler: recover → realIP → log → security headers →
+// body limit → routes, each with its group's deadline and rate limit.
 func New(o Options) http.Handler {
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
-		httpjson.Write(w, http.StatusOK, map[string]string{"status": "ok"})
-	})
-	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, _ *http.Request) {
-		if o.Ready() {
-			httpjson.Write(w, http.StatusOK, map[string]string{"status": "ready"})
-			return
-		}
-		httpjson.Write(w, http.StatusServiceUnavailable, map[string]string{"status": "starting"})
-	})
-	mux.Handle("/kiwix/", o.Kiwix)
-	mux.Handle("/kiwix", http.NotFoundHandler())
-	notFound := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		httpjson.WriteError(w, http.StatusNotFound, "not found")
-	})
-	mux.Handle("/api/", notFound)
-	if o.Content != nil {
-		mux.Handle("/api/v1/", o.Content)
-	}
-	if o.MCP != nil {
-		mux.Handle("/mcp", o.MCP)
-	}
-	if o.OpenSearch != nil {
-		mux.Handle("/opensearch.xml", methods{http.MethodGet: o.OpenSearch})
-	}
-
-	a := o.Auth
-	mux.Handle("/auth/login", methods{http.MethodGet: a.Login})
-	mux.Handle("/auth/callback", methods{http.MethodGet: a.Callback})
-	mux.Handle("/auth/logout", methods{http.MethodPost: a.Logout})
-	mux.Handle("/auth/backchannel-logout", methods{http.MethodPost: a.Backchannel})
-
-	var meAPI http.Handler = notFound
-	if o.Me != nil {
-		meAPI = o.Me
-	}
-	mux.Handle("/api/me", a.RequireUser(meAPI, true))
-	mux.Handle("/api/me/", a.RequireUser(meAPI, true))
-	var adminAPI http.Handler = notFound
-	if o.Admin != nil {
-		adminAPI = o.Admin
-	}
-	mux.Handle("/api/admin/", a.RequireAdmin(adminAPI, true))
-
-	app := newSPA(o.UI)
-	for _, p := range []string{"/me", "/me/"} {
-		mux.Handle(p, a.RequireUser(app, false))
-	}
-	for _, p := range []string{"/settings", "/settings/"} {
-		mux.Handle(p, a.RequireAdmin(app, false))
-	}
-	mux.Handle("/", app)
-
 	cfg := o.Config
-	limits := map[string]*ratelimit.Limiter{
+	rt := &router{mux: http.NewServeMux(), metrics: o.Metrics, limits: map[string]*ratelimit.Limiter{
 		groupSearch:  ratelimit.New(cfg.SearchRate, burst(cfg.SearchRate), 100_000),
 		groupSuggest: ratelimit.New(cfg.SuggestRate, burst(cfg.SuggestRate), 100_000),
 		groupArticle: ratelimit.New(cfg.ArticleRate, burst(cfg.ArticleRate), 100_000),
@@ -187,9 +115,77 @@ func New(o Options) http.Handler {
 		// a second bucket of the same size.
 		groupPrefetch: ratelimit.New(cfg.ArticleRate, burst(cfg.ArticleRate), 100_000),
 		groupAuth:     ratelimit.New(cfg.AuthRate, burst(cfg.AuthRate), 100_000),
+	}}
+
+	rt.handle(groupHealth, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		httpjson.Write(w, http.StatusOK, map[string]string{"status": "ok"})
+	}), "GET /healthz")
+	rt.handle(groupHealth, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if o.Ready() {
+			httpjson.Write(w, http.StatusOK, map[string]string{"status": "ready"})
+			return
+		}
+		httpjson.Write(w, http.StatusServiceUnavailable, map[string]string{"status": "starting"})
+	}), "GET /readyz")
+
+	// kiwix-serve, through the allowlisting proxy. Search and suggestions
+	// share their buckets with the content API's.
+	rt.handle(groupKiwix, o.Kiwix, "/kiwix/")
+	rt.handle(groupKiwix, http.NotFoundHandler(), "/kiwix")
+	rt.handle(groupSearch, o.Kiwix, "/kiwix/search", "/kiwix/search/", "/kiwix/random", "/kiwix/random/")
+	rt.handle(groupSuggest, o.Kiwix, "/kiwix/suggest", "/kiwix/suggest/")
+	rt.handle(groupKiwixRaw, o.Kiwix, "/kiwix/raw/")
+
+	notFound := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		httpjson.WriteError(w, http.StatusNotFound, "not found")
+	})
+	rt.handle(groupAPI, notFound, "/api/")
+	if o.Content != nil {
+		rt.handle(groupAPIContent, o.Content, "/api/v1/")
+		rt.handle(groupSearch, o.Content, "/api/v1/search", "/api/v1/random")
+		rt.handle(groupSuggest, o.Content, "/api/v1/suggest")
+		article, prefetch := grouped(groupArticle, o.Content, rt.limits, rt.metrics), grouped(groupPrefetch, o.Content, rt.limits, rt.metrics)
+		rt.mux.Handle("/api/v1/article/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("Purpose") == "prefetch" {
+				prefetch.ServeHTTP(w, r)
+				return
+			}
+			article.ServeHTTP(w, r)
+		}))
 	}
-	var h http.Handler = mux
-	h = limitMiddleware(h, limits, o.Metrics)
+	if o.MCP != nil {
+		rt.handle(groupMCP, o.MCP, "/mcp")
+	}
+	if o.OpenSearch != nil {
+		rt.handle(groupApp, methods{http.MethodGet: o.OpenSearch}, "/opensearch.xml")
+	}
+
+	a := o.Auth
+	rt.handle(groupAuth, methods{http.MethodGet: a.Login}, "/auth/login")
+	rt.handle(groupAuth, methods{http.MethodGet: a.Callback}, "/auth/callback")
+	rt.handle(groupAuth, methods{http.MethodPost: a.Logout}, "/auth/logout")
+	rt.handle(groupAuth, notFound, "/auth/")
+	rt.handle(groupBackchannel, methods{http.MethodPost: a.Backchannel}, "/auth/backchannel-logout")
+
+	var meAPI http.Handler = notFound
+	if o.Me != nil {
+		meAPI = o.Me
+	}
+	rt.handle(groupAPIMe, a.RequireUser(meAPI, true), "/api/me", "/api/me/")
+	var adminAPI http.Handler = notFound
+	if o.Admin != nil {
+		adminAPI = o.Admin
+	}
+	rt.handle(groupAPIAdmin, a.RequireAdmin(adminAPI, true), "/api/admin/")
+
+	app := newSPA(o.UI)
+	rt.handle(groupAssets, app, "/assets/")
+	rt.handle(groupApp, a.RequireUser(app, false), "/me", "/me/")
+	rt.handle(groupApp, a.RequireAdmin(app, false), "/settings", "/settings/")
+	rt.handle(groupApp, app, "/")
+
+	var h http.Handler = rt.mux
+	h = bodyLimitMiddleware(h)
 	h = headersMiddleware(h, cfg.PublicURL.Scheme == "https")
 	h = logMiddleware(h, o.Log, o.Metrics)
 	h = realip.New(cfg.TrustedProxies).Middleware(h)

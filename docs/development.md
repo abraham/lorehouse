@@ -154,9 +154,10 @@ security), and a ruleset on `main` that requires `ci-required`.
 
 - `cmd/lorehouse`: `serve`, `migrate`, `backup`, `healthcheck` and `version` subcommands.
 - `internal/config`: environment configuration and validation.
-- `internal/server`: router and middleware (recover → real IP → log → security headers → rate limits and write
-  deadlines), the SPA handler, and `/healthz` and `/readyz`. It mounts each API behind its guard and serves none of
-  their routes itself.
+- `internal/server`: router and middleware (recover → real IP → log → security headers → body limit), the SPA
+  handler, and `/healthz` and `/readyz`. Every route is registered with a group, which sets its per-IP rate limit
+  and write deadline and labels its logs and metrics (the article route picks between two by its `Purpose` header). It mounts each API behind
+  its guard and serves none of their routes itself.
 - `internal/httpjson`: JSON responses, request bodies and errors shared by every API, and `Routes`, which gives a
   `ServeMux` JSON 404 and 405 answers.
 - `internal/kiwix`:
