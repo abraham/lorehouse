@@ -322,33 +322,48 @@ func (x *dl) request(ctx context.Context, mirror string) error {
 		return err
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if done, err := x.accept(resp, mirror); done || err != nil {
+		return err
+	}
+	if _, err := x.f.Seek(x.off, io.SeekStart); err != nil {
+		return err
+	}
+	return x.copyFrom(ctx, resp.Body, mirror, func() { stall.Reset(x.StallTimeout) })
+}
 
+// accept checks a mirror's answer before its body is read: a 206 must start
+// at x.off and a 200 must be the whole file (starting over if it ignored the
+// Range). done means the file is already complete.
+func (x *dl) accept(resp *http.Response, mirror string) (done bool, err error) {
 	switch {
 	case resp.StatusCode == http.StatusPartialContent && x.off > 0:
 		start, total, err := parseContentRange(resp.Header.Get("Content-Range"))
 		if err != nil || start != x.off || (total >= 0 && total != x.t.Size) {
-			return fmt.Errorf("%s: unexpected Content-Range %q", mirror, resp.Header.Get("Content-Range"))
+			return false, fmt.Errorf("%s: unexpected Content-Range %q", mirror, resp.Header.Get("Content-Range"))
 		}
 	case resp.StatusCode == http.StatusOK:
 		if x.off > 0 {
 			// The server ignored Range; start over rather than append a second copy.
 			x.Log.Warn("mirror ignored Range; restarting from the beginning", "file", x.t.Name, "mirror", mirror)
 			if err := x.restart(); err != nil {
-				return err
+				return false, err
 			}
 		}
 		if resp.ContentLength >= 0 && resp.ContentLength != x.t.Size {
-			return fmt.Errorf("%s: size %d, want %d", mirror, resp.ContentLength, x.t.Size)
+			return false, fmt.Errorf("%s: size %d, want %d", mirror, resp.ContentLength, x.t.Size)
 		}
 	case resp.StatusCode == http.StatusRequestedRangeNotSatisfiable && x.off == x.t.Size:
-		return nil
+		return true, nil
 	default:
-		return fmt.Errorf("%s: %s", mirror, resp.Status)
+		return false, fmt.Errorf("%s: %s", mirror, resp.Status)
 	}
+	return false, nil
+}
 
-	if _, err := x.f.Seek(x.off, io.SeekStart); err != nil {
-		return err
-	}
+// copyFrom appends body to the .part file and the running hash until the
+// file is complete, throttled to the bandwidth cap, checkpointing as it goes
+// and stopping for quiet hours. progressed is called whenever bytes arrive.
+func (x *dl) copyFrom(ctx context.Context, body io.Reader, mirror string, progressed func()) error {
 	buf := make([]byte, 256<<10)
 	for x.off < x.t.Size {
 		if x.Quiet != nil {
@@ -356,28 +371,11 @@ func (x *dl) request(ctx context.Context, mirror string) error {
 				return errQuiet
 			}
 		}
-		n, rerr := resp.Body.Read(buf)
+		n, rerr := body.Read(buf)
 		if n > 0 {
-			stall.Reset(x.StallTimeout)
-			if x.off+int64(n) > x.t.Size {
-				return fmt.Errorf("%s: more data than the expected %d bytes", mirror, x.t.Size)
-			}
-			if err := x.throttle(ctx, n); err != nil {
+			progressed()
+			if err := x.write(ctx, buf[:n], mirror); err != nil {
 				return err
-			}
-			w, werr := x.f.Write(buf[:n])
-			x.h.Write(buf[:w])
-			x.off += int64(w)
-			if werr != nil {
-				return werr
-			}
-			if x.Progress != nil {
-				x.Progress(x.off, x.t.Size)
-			}
-			if x.off-x.lastCkpt >= x.CheckpointEvery {
-				if err := x.checkpoint(); err != nil {
-					return err
-				}
 			}
 		}
 		if rerr == io.EOF {
@@ -389,6 +387,29 @@ func (x *dl) request(ctx context.Context, mirror string) error {
 		if rerr != nil {
 			return rerr
 		}
+	}
+	return nil
+}
+
+// write appends one chunk, after waiting for the bandwidth cap.
+func (x *dl) write(ctx context.Context, b []byte, mirror string) error {
+	if x.off+int64(len(b)) > x.t.Size {
+		return fmt.Errorf("%s: more data than the expected %d bytes", mirror, x.t.Size)
+	}
+	if err := x.throttle(ctx, len(b)); err != nil {
+		return err
+	}
+	w, werr := x.f.Write(b)
+	x.h.Write(b[:w])
+	x.off += int64(w)
+	if werr != nil {
+		return werr
+	}
+	if x.Progress != nil {
+		x.Progress(x.off, x.t.Size)
+	}
+	if x.off-x.lastCkpt >= x.CheckpointEvery {
+		return x.checkpoint()
 	}
 	return nil
 }

@@ -155,7 +155,9 @@ security), and a ruleset on `main` that requires `ci-required`.
 
 ## How the pieces fit
 
-- `cmd/lorehouse`: `serve`, `migrate`, `backup`, `healthcheck` and `version` subcommands.
+- `cmd/lorehouse`: `serve`, `migrate`, `backup`, `healthcheck` and `version` subcommands. `serve.go` wires the
+  server: `newApp` builds every part without starting anything, `start` runs the background work, and `serveUntil`
+  serves HTTP and shuts down in order (listeners, updater, background services, kiwix-serve, then the database).
 - `internal/config`: environment configuration and validation.
 - `internal/server`: router and middleware (recover → real IP → log → security headers → body limit), the SPA
   handler, and `/healthz` and `/readyz`. Every route is registered with a group, which sets its per-IP rate limit

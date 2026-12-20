@@ -17,6 +17,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/blevesearch/vellum"
@@ -135,26 +136,49 @@ func Build(ctx context.Context, zimPath, outPath string, o BuildOptions) (Stats,
 	}
 	defer func() { _ = a.Close() }()
 	st := Stats{Entries: a.EntryCount()}
-	ns := a.ContentNamespace()
-	html := -1
-	for i, m := range a.MIMETypes() {
-		if m == "text/html" {
-			html = i
-		}
-	}
 
-	// Pass 1: what each entry is, and how many redirects point at it (its rank).
+	kinds, counts, err := classify(ctx, a, func(f float64) { progress(0.3 * f) })
+	if err != nil {
+		return st, err
+	}
+	srt := &sorter{dir: filepath.Dir(outPath), chunkBytes: o.ChunkBytes}
+	defer srt.cleanup()
+	if err := collect(ctx, a, kinds, counts, srt, &st, func(f float64) { progress(0.3 + 0.3*f) }); err != nil {
+		return st, err
+	}
+	h := header{Version: formatVersion, EntryCount: a.EntryCount(), UUID: a.Header().UUID}
+	if err := write(ctx, srt, outPath, &h, &st, func(f float64) { progress(0.6 + 0.4*f) }); err != nil {
+		return st, err
+	}
+	st.Took = time.Since(start)
+	progress(1)
+	return st, nil
+}
+
+// scan calls fn for every entry, checking for cancellation and reporting
+// the fraction scanned every 1% of entries.
+func scan(ctx context.Context, a *zim.Archive, progress func(float64), fn func(zim.Entry) error) error {
 	n := a.EntryCount()
-	kinds := make([]uint8, n)
-	counts := make([]uint16, n)
 	tick := max(n/100, 1)
-	err = a.Scan(func(e zim.Entry) error {
+	return a.Scan(func(e zim.Entry) error {
 		if e.Index%tick == 0 {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			progress(0.3 * float64(e.Index) / float64(n))
+			progress(float64(e.Index) / float64(n))
 		}
+		return fn(e)
+	})
+}
+
+// classify is the first pass: what each entry is, and how many redirects
+// point at it (its rank).
+func classify(ctx context.Context, a *zim.Archive, progress func(float64)) (kinds []uint8, counts []uint16, err error) {
+	n := a.EntryCount()
+	ns := a.ContentNamespace()
+	html := slices.Index(a.MIMETypes(), "text/html")
+	kinds, counts = make([]uint8, n), make([]uint16, n)
+	err = scan(ctx, a, progress, func(e zim.Entry) error {
 		if e.Namespace != ns || e.Skip {
 			return nil
 		}
@@ -169,21 +193,13 @@ func Build(ctx context.Context, zimPath, outPath string, o BuildOptions) (Stats,
 		}
 		return nil
 	})
-	if err != nil {
-		return st, err
-	}
+	return kinds, counts, err
+}
 
-	// Pass 2: a record per article and per redirect to an article.
-	dir := filepath.Dir(outPath)
-	srt := &sorter{dir: dir, chunkBytes: o.ChunkBytes}
-	defer srt.cleanup()
-	err = a.Scan(func(e zim.Entry) error {
-		if e.Index%tick == 0 {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			progress(0.3 + 0.3*float64(e.Index)/float64(n))
-		}
+// collect is the second pass: a record for each article and each redirect
+// that leads to one, keyed by its normalized title.
+func collect(ctx context.Context, a *zim.Archive, kinds []uint8, counts []uint16, srt *sorter, st *Stats, progress func(float64)) error {
+	return scan(ctx, a, progress, func(e zim.Entry) error {
 		var target uint32
 		switch kinds[e.Index] {
 		case kindArticle:
@@ -208,18 +224,6 @@ func Build(ctx context.Context, zimPath, outPath string, o BuildOptions) (Stats,
 		}
 		return srt.add(record{key: key, idx: e.Index, target: target, rank: uint32(counts[target])})
 	})
-	if err != nil {
-		return st, err
-	}
-	kinds, counts = nil, nil
-
-	h := header{Version: formatVersion, EntryCount: n, UUID: a.Header().UUID}
-	if err := write(ctx, srt, outPath, &h, &st, func(f float64) { progress(0.6 + 0.4*f) }); err != nil {
-		return st, err
-	}
-	st.Took = time.Since(start)
-	progress(1)
-	return st, nil
 }
 
 // resolve follows a redirect target to an article; ok is false when it ends
@@ -256,7 +260,9 @@ func (c *countingWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
-// write merges the sorted records into the index file.
+// write merges the sorted records into the index file: the header, the FST
+// of keys, each key's postings, and the table of the best entries per short
+// prefix. It's written to a temporary file and renamed into place.
 func write(ctx context.Context, srt *sorter, outPath string, h *header, st *Stats, progress func(float64)) (err error) {
 	tmp := outPath + ".tmp"
 	f, err := os.Create(tmp)
@@ -271,6 +277,8 @@ func write(ctx context.Context, srt *sorter, outPath string, h *header, st *Stat
 			_ = os.Remove(tmp)
 		}
 	}()
+	// Postings go to their own file while the FST streams into the index,
+	// then they're appended after it.
 	datFile, err := os.CreateTemp(filepath.Dir(outPath), ".titleindex-dat-*")
 	if err != nil {
 		return err
@@ -287,62 +295,8 @@ func write(ctx context.Context, srt *sorter, outPath string, h *header, st *Stat
 		return err
 	}
 	dw := bufio.NewWriterSize(datFile, 1<<20)
-	dat := &countingWriter{w: dw}
-	top := newTopTable()
-
-	var group []record
-	var keys uint64
-	var scratch []byte
-	flush := func() error {
-		if len(group) == 0 {
-			return nil
-		}
-		off := dat.n
-		if off > int64(^uint32(0)) {
-			return errors.New("titleindex: postings exceed 4 GiB")
-		}
-		var best uint32
-		scratch = binary.AppendUvarint(scratch[:0], uint64(len(group)))
-		for _, r := range group {
-			best = max(best, score(r))
-			scratch = binary.AppendUvarint(scratch, uint64(r.idx))
-			scratch = binary.AppendUvarint(scratch, uint64(r.target))
-			scratch = binary.AppendUvarint(scratch, uint64(r.rank))
-		}
-		if _, err := dat.Write(scratch); err != nil {
-			return err
-		}
-		if err := fb.Insert([]byte(group[0].key), uint64(best)<<32|uint64(off)); err != nil {
-			return err
-		}
-		top.add(group[0].key, best, uint32(off))
-		keys++
-		group = group[:0]
-		return nil
-	}
-	total := st.Articles + st.Redirects
-	seen := 0
-	err = srt.each(func(r record) error {
-		if seen++; seen%100_000 == 0 {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			progress(0.8 * float64(seen) / float64(max(total, 1)))
-		}
-		if len(group) > 0 && group[0].key != r.key {
-			if err := flush(); err != nil {
-				return err
-			}
-		}
-		if len(group) < maxPostings {
-			group = append(group, r)
-		}
-		return nil
-	})
-	if err == nil {
-		err = flush()
-	}
-	if err != nil {
+	kw := &keyWriter{fst: fb, dat: &countingWriter{w: dw}, top: newTopTable()}
+	if err := kw.merge(ctx, srt, st.Articles+st.Redirects, progress); err != nil {
 		return err
 	}
 	if err := fb.Close(); err != nil {
@@ -352,10 +306,24 @@ func write(ctx context.Context, srt *sorter, outPath string, h *header, st *Stat
 		return err
 	}
 	h.FSTOff, h.FSTLen = headerSize, uint64(fstOut.n)
-	h.DatOff, h.DatLen = h.FSTOff+h.FSTLen, uint64(dat.n)
-	h.Keys = keys
-	st.Keys = int(keys)
+	h.DatOff, h.DatLen = h.FSTOff+h.FSTLen, uint64(kw.dat.n)
+	h.Keys = kw.keys
+	st.Keys = int(kw.keys)
+	if err := appendSections(f, fw, datFile, kw.top.marshal(), h, progress); err != nil {
+		return err
+	}
+	st.Bytes = int64(h.TopOff + h.TopLen)
+	err = syncAndClose(f)
+	f = nil
+	if err != nil {
+		return err
+	}
+	return renameDurably(tmp, outPath)
+}
 
+// appendSections follows the FST with the postings from datFile and the
+// prefix table, then writes the finished header at the start of f.
+func appendSections(f *os.File, fw *bufio.Writer, datFile *os.File, top []byte, h *header, progress func(float64)) error {
 	if _, err := datFile.Seek(0, io.SeekStart); err != nil {
 		return err
 	}
@@ -363,30 +331,104 @@ func write(ctx context.Context, srt *sorter, outPath string, h *header, st *Stat
 		return err
 	}
 	progress(0.95)
-	topBytes := top.marshal()
-	h.TopOff, h.TopLen = h.DatOff+h.DatLen, uint64(len(topBytes))
-	if _, err := fw.Write(topBytes); err != nil {
+	h.TopOff, h.TopLen = h.DatOff+h.DatLen, uint64(len(top))
+	if _, err := fw.Write(top); err != nil {
 		return err
 	}
 	if err := fw.Flush(); err != nil {
 		return err
 	}
-	if _, err := f.WriteAt(h.marshal(), 0); err != nil {
+	_, err := f.WriteAt(h.marshal(), 0)
+	return err
+}
+
+// keyWriter groups the sorted records by key. For each key it writes the
+// postings (up to maxPostings) to dat, and the key, with its best score and
+// the postings' offset, to the FST and the prefix table.
+type keyWriter struct {
+	fst     *vellum.Builder
+	dat     *countingWriter
+	top     *topTable
+	group   []record
+	keys    uint64
+	scratch []byte
+}
+
+// merge feeds every record from srt, in key order, through add.
+func (k *keyWriter) merge(ctx context.Context, srt *sorter, total int, progress func(float64)) error {
+	seen := 0
+	err := srt.each(func(r record) error {
+		if seen++; seen%100_000 == 0 {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			progress(0.8 * float64(seen) / float64(max(total, 1)))
+		}
+		return k.add(r)
+	})
+	if err != nil {
 		return err
 	}
+	return k.flush()
+}
+
+func (k *keyWriter) add(r record) error {
+	if len(k.group) > 0 && k.group[0].key != r.key {
+		if err := k.flush(); err != nil {
+			return err
+		}
+	}
+	if len(k.group) < maxPostings {
+		k.group = append(k.group, r)
+	}
+	return nil
+}
+
+// flush writes the current key's postings and FST entry.
+func (k *keyWriter) flush() error {
+	if len(k.group) == 0 {
+		return nil
+	}
+	off := k.dat.n
+	if off > int64(^uint32(0)) {
+		return errors.New("titleindex: postings exceed 4 GiB")
+	}
+	var best uint32
+	k.scratch = binary.AppendUvarint(k.scratch[:0], uint64(len(k.group)))
+	for _, r := range k.group {
+		best = max(best, score(r))
+		k.scratch = binary.AppendUvarint(k.scratch, uint64(r.idx))
+		k.scratch = binary.AppendUvarint(k.scratch, uint64(r.target))
+		k.scratch = binary.AppendUvarint(k.scratch, uint64(r.rank))
+	}
+	if _, err := k.dat.Write(k.scratch); err != nil {
+		return err
+	}
+	if err := k.fst.Insert([]byte(k.group[0].key), uint64(best)<<32|uint64(off)); err != nil {
+		return err
+	}
+	k.top.add(k.group[0].key, best, uint32(off))
+	k.keys++
+	k.group = k.group[:0]
+	return nil
+}
+
+// syncAndClose flushes f to disk and closes it; f is closed either way.
+func syncAndClose(f *os.File) error {
 	if err := f.Sync(); err != nil {
+		_ = f.Close()
 		return err
 	}
-	st.Bytes = int64(h.TopOff + h.TopLen)
-	if err := f.Close(); err != nil {
-		f = nil
+	return f.Close()
+}
+
+// renameDurably moves tmp to path and syncs the directory, so the rename
+// survives a crash.
+func renameDurably(tmp, path string) error {
+	if err := os.Rename(tmp, path); err != nil {
 		return err
 	}
-	f = nil
-	if err := os.Rename(tmp, outPath); err != nil {
-		return err
-	}
-	d, err := os.Open(filepath.Dir(outPath))
+	d, err := os.Open(filepath.Dir(path))
 	if err != nil {
 		return err
 	}

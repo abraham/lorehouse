@@ -3,6 +3,7 @@
 package auth
 
 import (
+	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"net/http"
@@ -86,28 +87,61 @@ func (a *Auth) Callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := oidc.ClientContext(r.Context(), a.client)
-	tok, err := p.oauth.Exchange(ctx, q.Get("code"), oauth2.VerifierOption(st.Verifier))
+	in, fail := a.verify(ctx, p, q.Get("code"), st)
+	if fail == nil {
+		fail = a.checkStepUp(st, in)
+	}
+	var userID int64
+	if fail == nil {
+		userID, fail = a.startSession(ctx, w, r, in)
+	}
+	if fail != nil {
+		page(w, fail.status, fail.msg, retry)
+		return
+	}
+	a.cfg.Log.Info("signed in", "user_id", userID, "admin", slices.Contains(in.claims.groups, a.cfg.AdminGroup),
+		"step_up", st.StepUp, "ip", realip.FromContext(r.Context()).String())
+	http.Redirect(w, r, st.Return, http.StatusSeeOther)
+}
+
+// signIn is what a verified callback says about the user.
+type signIn struct {
+	issuer, subject string
+	claims          claims
+	idToken         string    // raw, for id_token_hint on logout
+	authTime        time.Time // the provider's auth_time, when known
+	authTimeKnown   bool
+}
+
+// failure is the error page a sign-in step ends with.
+type failure struct {
+	status int
+	msg    string
+}
+
+var errBadToken = &failure{http.StatusBadRequest, "The identity provider returned an invalid sign-in token."}
+
+// verify exchanges the code, checks the ID token and its nonce, and merges
+// the ID token's claims with UserInfo's.
+func (a *Auth) verify(ctx context.Context, p *provider, code string, st loginState) (signIn, *failure) {
+	tok, err := p.oauth.Exchange(ctx, code, oauth2.VerifierOption(st.Verifier))
 	if err != nil {
 		a.cfg.Log.Warn("code exchange failed", "err", err)
-		page(w, http.StatusBadGateway, "Couldn't complete sign-in with the identity provider.", retry)
-		return
+		return signIn{}, &failure{http.StatusBadGateway, "Couldn't complete sign-in with the identity provider."}
 	}
 	raw, _ := tok.Extra("id_token").(string)
 	idt, err := p.verifier.Verify(ctx, raw)
 	if err != nil {
 		a.cfg.Log.Warn("ID token rejected", "err", err)
-		page(w, http.StatusBadRequest, "The identity provider returned an invalid sign-in token.", retry)
-		return
+		return signIn{}, errBadToken
 	}
 	if subtle.ConstantTimeCompare([]byte(idt.Nonce), []byte(st.Nonce)) != 1 {
 		a.cfg.Log.Warn("ID token nonce mismatch")
-		page(w, http.StatusBadRequest, "The identity provider returned an invalid sign-in token.", retry)
-		return
+		return signIn{}, errBadToken
 	}
 	idc := map[string]any{}
 	if err := idt.Claims(&idc); err != nil {
-		page(w, http.StatusBadRequest, "The identity provider returned an invalid sign-in token.", retry)
-		return
+		return signIn{}, errBadToken
 	}
 	// Authelia often releases groups only through UserInfo, so merge both.
 	uic := map[string]any{}
@@ -121,25 +155,29 @@ func (a *Auth) Callback(w http.ResponseWriter, r *http.Request) {
 	c := mergeClaims(idc, uic, a.cfg.GroupsClaim)
 	// Back-channel logout tokens carry the ID token's sid, so never take it from UserInfo.
 	c.sid, _ = idc["sid"].(string)
-
-	now := a.now()
 	authTime, known := unixClaim(idc, "auth_time")
-	if st.StepUp && (!known || authTime.Before(time.Unix(st.Started, 0).Add(-clockSkew))) {
-		a.cfg.Log.Warn("step-up rejected: provider reused an earlier sign-in", "auth_time_known", known)
-		page(w, http.StatusForbidden, "Admin access needs a fresh sign-in, but the identity provider reused an earlier one. "+
-			"Sign out of the identity provider and try again. The provider must honour prompt=login and include auth_time in the ID token.", retry)
-		return
-	}
-	authAt := now
-	if known {
-		authAt = authTime
-	}
+	return signIn{issuer: idt.Issuer, subject: idt.Subject, claims: c, idToken: raw, authTime: authTime, authTimeKnown: known}, nil
+}
 
-	u, err := a.cfg.Store.UpsertUser(ctx, idt.Issuer, idt.Subject, c.email, c.name, now)
+// checkStepUp rejects an admin step-up that the provider answered with an
+// earlier sign-in instead of a fresh one.
+func (a *Auth) checkStepUp(st loginState, in signIn) *failure {
+	if st.StepUp && (!in.authTimeKnown || in.authTime.Before(time.Unix(st.Started, 0).Add(-clockSkew))) {
+		a.cfg.Log.Warn("step-up rejected: provider reused an earlier sign-in", "auth_time_known", in.authTimeKnown)
+		return &failure{http.StatusForbidden, "Admin access needs a fresh sign-in, but the identity provider reused an earlier one. " +
+			"Sign out of the identity provider and try again. The provider must honour prompt=login and include auth_time in the ID token."}
+	}
+	return nil
+}
+
+// startSession saves the user and a new session, replacing the browser's
+// previous one, and sets the session cookie.
+func (a *Auth) startSession(ctx context.Context, w http.ResponseWriter, r *http.Request, in signIn) (int64, *failure) {
+	now := a.now()
+	u, err := a.cfg.Store.UpsertUser(ctx, in.issuer, in.subject, in.claims.email, in.claims.name, now)
 	if err != nil {
 		a.cfg.Log.Error("saving user", "err", err)
-		page(w, http.StatusInternalServerError, "Couldn't save the sign-in.", retry)
-		return
+		return 0, &failure{http.StatusInternalServerError, "Couldn't save the sign-in."}
 	}
 	// Never reuse a session across sign-ins. If the old one can't be deleted,
 	// this browser still moves to the new one; the old one expires on its own.
@@ -148,25 +186,26 @@ func (a *Auth) Callback(w http.ResponseWriter, r *http.Request) {
 			a.cfg.Log.Warn("deleting the previous session at sign-in", "err", err)
 		}
 	}
+	authAt := now
+	if in.authTimeKnown {
+		authAt = in.authTime
+	}
 	token := randomToken()
 	err = a.cfg.Store.CreateSession(ctx, store.Session{
 		ID: hashToken(token), UserID: u.ID,
 		CreatedAt: now, LastSeenAt: now, ExpiresAt: now.Add(SessionAbsoluteTTL),
-		AuthenticatedAt: authAt, AuthTimeKnown: known,
-		Groups: c.groups, CSRFToken: randomToken(), IDToken: raw, SID: c.sid,
+		AuthenticatedAt: authAt, AuthTimeKnown: in.authTimeKnown,
+		Groups: in.claims.groups, CSRFToken: randomToken(), IDToken: in.idToken, SID: in.claims.sid,
 	})
 	if err != nil {
 		a.cfg.Log.Error("saving session", "err", err)
-		page(w, http.StatusInternalServerError, "Couldn't save the sign-in.", retry)
-		return
+		return 0, &failure{http.StatusInternalServerError, "Couldn't save the sign-in."}
 	}
 	http.SetCookie(w, &http.Cookie{
 		Name: sessionCookie, Value: token, Path: "/", MaxAge: int(SessionAbsoluteTTL.Seconds()),
 		HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode,
 	})
-	a.cfg.Log.Info("signed in", "user_id", u.ID, "admin", slices.Contains(c.groups, a.cfg.AdminGroup),
-		"step_up", st.StepUp, "ip", realip.FromContext(r.Context()).String())
-	http.Redirect(w, r, st.Return, http.StatusSeeOther)
+	return u.ID, nil
 }
 
 // Logout ends the session: POST /auth/logout with the same Origin and
