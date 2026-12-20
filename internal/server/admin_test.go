@@ -142,6 +142,19 @@ func TestAdminLogsAuditNotify(t *testing.T) {
 	}
 }
 
+// Settings bodies are decoded like every other API's: unknown fields are a
+// 400, an oversized body a 413.
+func TestAdminSettingsBodies(t *testing.T) {
+	_, adm := adminEnv(t)
+	if r := adm.send("PUT", "/api/admin/settings", `{"nope":1}`); r.Code != http.StatusBadRequest || !strings.Contains(r.Body.String(), "unknown field") {
+		t.Errorf("unknown field = %d %s", r.Code, r.Body)
+	}
+	big := `{"catalog":"` + strings.Repeat("x", 70<<10) + `"}`
+	if r := adm.send("PUT", "/api/admin/settings", big); r.Code != http.StatusRequestEntityTooLarge {
+		t.Errorf("oversized body = %d %s, want 413", r.Code, r.Body)
+	}
+}
+
 func TestAdminCatalog(t *testing.T) {
 	_, adm := adminEnv(t)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -109,6 +109,10 @@ On macOS with Colima, only the home directory is shared with the VM, so run both
   `.github/workflows/actions.lock`; the `lint` job runs `gh actions-lock --verify`.
 - **One required check.** The `ci-required` job in `ci.yml` needs every other CI job, and the repository ruleset
   requires only `ci-required`. Add each new CI job to its `needs` list in the same change.
+- **APIs answer through `internal/httpjson`.** `Write`/`WriteError` for responses, `Decode` for bodies (unknown
+  fields are a 400, oversized bodies a 413), and `Fail` for errors: return an `httpjson.Errorf(status, …)` for
+  anything the client should see; other errors become a logged 500. Errors are never cached, and the auth guard sets
+  `private, no-store` on every signed-in API.
 - **No inline styles or scripts in the UI.** The app's CSP is `style-src 'self'; script-src 'self'`: use classes,
   and set dynamic values through the CSSOM (`element.style.setProperty`), which the policy allows.
 - **Never copy code** from libzim, libkiwix or kiwix-serve (GPL). Lorehouse only runs kiwix-tools as separate processes.

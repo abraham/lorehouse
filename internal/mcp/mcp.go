@@ -9,7 +9,6 @@ package mcp
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"html"
 	"log/slog"
@@ -26,6 +25,7 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/abraham/lorehouse/internal/content"
+	"github.com/abraham/lorehouse/internal/httpjson"
 	"github.com/abraham/lorehouse/internal/ratelimit"
 	"github.com/abraham/lorehouse/internal/realip"
 	"github.com/abraham/lorehouse/internal/settings"
@@ -147,10 +147,7 @@ func (h *Handler) reject(w http.ResponseWriter, reason string, code int, msg str
 	if retryAfter > 0 {
 		w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
 	}
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(code)
-	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
+	httpjson.WriteError(w, code, msg)
 }
 
 // Tools.

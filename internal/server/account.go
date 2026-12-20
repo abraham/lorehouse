@@ -10,6 +10,7 @@ import (
 
 	"github.com/abraham/lorehouse/internal/auth"
 	"github.com/abraham/lorehouse/internal/config"
+	"github.com/abraham/lorehouse/internal/httpjson"
 	"github.com/abraham/lorehouse/internal/realip"
 	"github.com/abraham/lorehouse/internal/store"
 )
@@ -28,7 +29,7 @@ func unix(t time.Time) int64 { return t.Unix() }
 // me is GET /api/me.
 func (a *account) me(w http.ResponseWriter, r *http.Request) {
 	id := auth.FromContext(r.Context())
-	writeJSON(w, http.StatusOK, map[string]any{
+	httpjson.Write(w, http.StatusOK, map[string]any{
 		"id":                 id.User.ID,
 		"email":              id.User.Email,
 		"name":               id.User.Name,
@@ -47,10 +48,10 @@ func (a *account) revokeOthers(w http.ResponseWriter, r *http.Request) {
 	n, err := a.store.DeleteUserSessions(r.Context(), id.User.ID, id.Session.ID)
 	if err != nil {
 		a.log.Error("revoking sessions", "err", err)
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal"})
+		httpjson.WriteError(w, http.StatusInternalServerError, "internal")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"revoked": n})
+	httpjson.Write(w, http.StatusOK, map[string]any{"revoked": n})
 }
 
 // revokeAll is POST /api/admin/sessions/revoke-all: sign out everyone, including the caller.
@@ -63,11 +64,11 @@ func (a *account) revokeAll(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		a.log.Error("revoking all sessions", "err", err)
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal"})
+		httpjson.WriteError(w, http.StatusInternalServerError, "internal")
 		return
 	}
 	a.log.Info("all sessions revoked", "by_user_id", id.User.ID, "count", n)
-	writeJSON(w, http.StatusOK, map[string]any{"revoked": n})
+	httpjson.Write(w, http.StatusOK, map[string]any{"revoked": n})
 }
 
 // whoami is GET /api/admin/whoami: identity, groups, and how the request
@@ -84,7 +85,7 @@ func (a *account) whoami(w http.ResponseWriter, r *http.Request) {
 	for _, p := range a.cfg.TrustedProxies {
 		proxies = append(proxies, p.String())
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	httpjson.Write(w, http.StatusOK, map[string]any{
 		"user": map[string]any{
 			"id": id.User.ID, "iss": id.User.Iss, "sub": id.User.Sub, "email": id.User.Email, "name": id.User.Name,
 		},

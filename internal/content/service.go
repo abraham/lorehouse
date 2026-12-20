@@ -10,7 +10,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"log/slog"
 	"math/rand/v2"
 	"net/http"
@@ -20,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/abraham/lorehouse/internal/httpjson"
 	"github.com/abraham/lorehouse/internal/kiwix"
 	"github.com/abraham/lorehouse/internal/titleindex"
 )
@@ -78,17 +78,9 @@ func New(cfg Config) *Service {
 	}
 }
 
-// Error is a client error with its HTTP status.
-type Error struct {
-	Status int
-	Msg    string
-}
-
-func (e *Error) Error() string { return e.Msg }
-
-func clientErr(status int, format string, args ...any) error {
-	return &Error{Status: status, Msg: fmt.Sprintf(format, args...)}
-}
+// Error is a client error with its HTTP status. Callers outside HTTP (MCP)
+// match it to tell a missing article from a failure.
+type Error = httpjson.Error
 
 var errUnavailable = &Error{Status: http.StatusServiceUnavailable, Msg: "the content server is starting; try again in a few seconds"}
 
@@ -103,7 +95,7 @@ func (s *Service) resolve(name string) (resolved, error) {
 	cat := s.cfg.Catalog()
 	dated, _, ok := cat.Resolve(name)
 	if !ok {
-		return resolved{}, clientErr(http.StatusNotFound, "unknown book %q", name)
+		return resolved{}, httpjson.Errorf(http.StatusNotFound, "unknown book %q", name)
 	}
 	b, _ := cat.Book(dated)
 	return resolved{name: name, dated: dated, book: b}, nil
@@ -206,7 +198,7 @@ const maxSuggest = 20
 func (s *Service) Suggest(ctx context.Context, q string, books []string, limit int) ([]Suggestion, error) {
 	limit = min(max(limit, 1), maxSuggest)
 	if strings.TrimSpace(q) == "" {
-		return nil, clientErr(http.StatusBadRequest, "q is required")
+		return nil, httpjson.Errorf(http.StatusBadRequest, "q is required")
 	}
 	rs, err := s.books(books)
 	if err != nil {
@@ -298,7 +290,7 @@ const maxSearchCount = 50
 // in lang, which is then required if they differ.
 func (s *Service) Search(ctx context.Context, q string, books []string, lang string, start, count int) (SearchResults, error) {
 	if strings.TrimSpace(q) == "" {
-		return SearchResults{}, clientErr(http.StatusBadRequest, "q is required")
+		return SearchResults{}, httpjson.Errorf(http.StatusBadRequest, "q is required")
 	}
 	count = min(max(count, 1), maxSearchCount)
 	start = max(start, 0)
@@ -310,7 +302,7 @@ func (s *Service) Search(ctx context.Context, q string, books []string, lang str
 		rs = slices.DeleteFunc(rs, func(r resolved) bool { return r.book.Language != lang })
 	}
 	if len(rs) == 0 {
-		return SearchResults{}, clientErr(http.StatusNotFound, "no books to search")
+		return SearchResults{}, httpjson.Errorf(http.StatusNotFound, "no books to search")
 	}
 	langs := map[string]bool{}
 	for _, r := range rs {
@@ -322,10 +314,10 @@ func (s *Service) Search(ctx context.Context, q string, books []string, lang str
 			ls = append(ls, l)
 		}
 		slices.Sort(ls)
-		return SearchResults{}, clientErr(http.StatusBadRequest, "these books are in different languages (%s); pick one with lang or book", strings.Join(ls, ", "))
+		return SearchResults{}, httpjson.Errorf(http.StatusBadRequest, "these books are in different languages (%s); pick one with lang or book", strings.Join(ls, ", "))
 	}
 	if len(rs) > s.cfg.SearchLimit {
-		return SearchResults{}, clientErr(http.StatusBadRequest, "one search can cover at most %d books; pick some with book", s.cfg.SearchLimit)
+		return SearchResults{}, httpjson.Errorf(http.StatusBadRequest, "one search can cover at most %d books; pick some with book", s.cfg.SearchLimit)
 	}
 	if !s.cfg.Ready() {
 		return SearchResults{}, errUnavailable
@@ -338,7 +330,7 @@ func (s *Service) Search(ctx context.Context, q string, books []string, lang str
 	}
 	res, err := s.kiwix.search(ctx, q, dated, start, count)
 	if ue := (upstreamError{}); errors.As(err, &ue) {
-		return SearchResults{}, clientErr(http.StatusBadRequest, "search failed; the book may have no full-text index")
+		return SearchResults{}, httpjson.Errorf(http.StatusBadRequest, "search failed; the book may have no full-text index")
 	}
 	if err != nil {
 		return SearchResults{}, err
@@ -396,15 +388,15 @@ func (s *Service) Article(ctx context.Context, book, path string) (ArticleResult
 		raw, final, err := s.kiwix.raw(ctx, r.dated, path)
 		switch {
 		case errors.Is(err, errNotFound):
-			return ArticleResult{}, clientErr(http.StatusNotFound, "no article %q in %s", path, r.name)
+			return ArticleResult{}, httpjson.Errorf(http.StatusNotFound, "no article %q in %s", path, r.name)
 		case errors.Is(err, errNotHTML):
-			return ArticleResult{}, clientErr(http.StatusNotFound, "%q in %s is not an article", path, r.name)
+			return ArticleResult{}, httpjson.Errorf(http.StatusNotFound, "%q in %s is not an article", path, r.name)
 		case err != nil:
 			return ArticleResult{}, err
 		}
 		a, err := process(raw, links{book: r.name, dated: r.dated, path: final})
 		if errors.Is(err, errNotHTML) {
-			return ArticleResult{}, clientErr(http.StatusNotFound, "%q in %s is not an article", path, r.name)
+			return ArticleResult{}, httpjson.Errorf(http.StatusNotFound, "%q in %s is not an article", path, r.name)
 		}
 		if err != nil {
 			return ArticleResult{}, err
@@ -427,11 +419,11 @@ func (s *Service) articleTarget(book, path string) (resolved, error) {
 		return resolved{}, err
 	}
 	if path == "" {
-		return resolved{}, clientErr(http.StatusBadRequest, "path is required")
+		return resolved{}, httpjson.Errorf(http.StatusBadRequest, "path is required")
 	}
 	for seg := range strings.SplitSeq(path, "/") {
 		if seg == "." || seg == ".." {
-			return resolved{}, clientErr(http.StatusBadRequest, "invalid article path")
+			return resolved{}, httpjson.Errorf(http.StatusBadRequest, "invalid article path")
 		}
 	}
 	return r, nil
@@ -447,7 +439,7 @@ func (s *Service) Markdown(a ArticleResult, sectionID string) (string, error) {
 	if sectionID != "" {
 		var ok bool
 		if body, ok = a.Section(sectionID); !ok {
-			return "", clientErr(http.StatusNotFound, "no section %q", sectionID)
+			return "", httpjson.Errorf(http.StatusNotFound, "no section %q", sectionID)
 		}
 	}
 	md, err := markdown(body, strings.TrimSuffix(s.cfg.PublicURL.String(), "/"))
@@ -492,7 +484,7 @@ func (s *Service) Random(ctx context.Context, book string) (RandomResult, error)
 		return RandomResult{}, err
 	}
 	if len(rs) == 0 {
-		return RandomResult{}, clientErr(http.StatusNotFound, "no books installed")
+		return RandomResult{}, httpjson.Errorf(http.StatusNotFound, "no books installed")
 	}
 	r := rs[0]
 	if len(rs) > 1 {

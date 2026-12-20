@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/abraham/lorehouse/internal/auth"
+	"github.com/abraham/lorehouse/internal/httpjson"
 	"github.com/abraham/lorehouse/internal/kiwix"
 	"github.com/abraham/lorehouse/internal/notify"
 	"github.com/abraham/lorehouse/internal/realip"
@@ -115,7 +116,7 @@ func (a *API) audit(w http.ResponseWriter, r *http.Request) {
 	}
 	entries, err := a.cfg.Store.AuditLog(r.Context(), limit)
 	if err != nil {
-		a.fail(w, err)
+		httpjson.Fail(w, r, a.cfg.Log, err)
 		return
 	}
 	type entry struct {
@@ -129,7 +130,7 @@ func (a *API) audit(w http.ResponseWriter, r *http.Request) {
 	for _, e := range entries {
 		out = append(out, entry{At: e.At, User: e.User, Action: e.Action, Detail: json.RawMessage(e.Detail), IP: e.IP})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"entries": out})
+	httpjson.Write(w, http.StatusOK, map[string]any{"entries": out})
 }
 
 // record writes an audit entry for an admin action.
@@ -167,17 +168,17 @@ type bookJSON struct {
 func (a *API) status(w http.ResponseWriter, r *http.Request) {
 	runs, err := a.cfg.Store.Runs(r.Context(), 10)
 	if err != nil {
-		a.fail(w, err)
+		httpjson.Fail(w, r, a.cfg.Log, err)
 		return
 	}
 	pins, err := a.cfg.Store.Pins(r.Context())
 	if err != nil {
-		a.fail(w, err)
+		httpjson.Fail(w, r, a.cfg.Log, err)
 		return
 	}
 	users, err := a.cfg.Store.UserStats(r.Context())
 	if err != nil {
-		a.fail(w, err)
+		httpjson.Fail(w, r, a.cfg.Log, err)
 		return
 	}
 	if runs == nil {
@@ -196,7 +197,7 @@ func (a *API) status(w http.ResponseWriter, r *http.Request) {
 		disk["total_bytes"] = total
 	}
 	out["disk"] = disk
-	writeJSON(w, http.StatusOK, out)
+	httpjson.Write(w, http.StatusOK, out)
 }
 
 func (a *API) books(pins map[string]bool) []bookJSON {
@@ -274,7 +275,7 @@ func (a *API) RunEvents(ctx context.Context) {
 }
 
 func (a *API) getSettings(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, a.cfg.Settings.Get())
+	httpjson.Write(w, http.StatusOK, a.cfg.Settings.Get())
 }
 
 // putSettings merges a partial document over the current settings,
@@ -283,18 +284,16 @@ func (a *API) getSettings(w http.ResponseWriter, _ *http.Request) {
 func (a *API) putSettings(w http.ResponseWriter, r *http.Request) {
 	old := a.cfg.Settings.Get()
 	next := a.cfg.Settings.Get() // a copy: decoding into it can't touch the live settings
-	dec := json.NewDecoder(r.Body)
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&next); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON: " + err.Error()})
+	if err := httpjson.Decode(r, &next); err != nil {
+		httpjson.Fail(w, r, a.cfg.Log, err)
 		return
 	}
 	if err := a.cfg.Settings.Update(r.Context(), next); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		httpjson.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	a.record(r, "settings.update", map[string][]string{"changed": changedSections(old, next)})
-	writeJSON(w, http.StatusOK, next)
+	httpjson.Write(w, http.StatusOK, next)
 }
 
 func changedSections(old, next settings.Settings) []string {
@@ -326,7 +325,7 @@ func (a *API) catalog(w http.ResponseWriter, r *http.Request) {
 		a.upstream(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, page)
+	httpjson.Write(w, http.StatusOK, page)
 }
 
 // catalogFacets lists the upstream languages and categories, cached for an hour.
@@ -342,31 +341,31 @@ func (a *API) catalogFacets(w http.ResponseWriter, r *http.Request) {
 		}
 		a.facets, a.facetsAt, a.facetsOf = &f, time.Now(), catalog
 	}
-	writeJSON(w, http.StatusOK, a.facets)
+	httpjson.Write(w, http.StatusOK, a.facets)
 }
 
 func (a *API) upstream(w http.ResponseWriter, err error) {
 	a.cfg.Log.Warn("upstream catalog", "err", err)
-	writeJSON(w, http.StatusBadGateway, map[string]string{"error": "the Kiwix catalog couldn't be reached: " + err.Error()})
+	httpjson.WriteError(w, http.StatusBadGateway, "the Kiwix catalog couldn't be reached: "+err.Error())
 }
 
 func (a *API) update(w http.ResponseWriter, r *http.Request) {
 	if a.cfg.Updater == nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "updater_unavailable"})
+		httpjson.WriteError(w, http.StatusServiceUnavailable, "updater_unavailable")
 		return
 	}
 	if err := a.cfg.Updater.Trigger("manual"); err != nil {
-		writeJSON(w, http.StatusConflict, map[string]string{"error": "busy"})
+		httpjson.WriteError(w, http.StatusConflict, "busy")
 		return
 	}
 	a.record(r, "update.run", map[string]any{})
-	writeJSON(w, http.StatusAccepted, map[string]bool{"started": true})
+	httpjson.Write(w, http.StatusAccepted, map[string]bool{"started": true})
 }
 
 // download pauses, resumes or cancels the current download.
 func (a *API) download(w http.ResponseWriter, r *http.Request) {
 	if a.cfg.Updater == nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "updater_unavailable"})
+		httpjson.WriteError(w, http.StatusServiceUnavailable, "updater_unavailable")
 		return
 	}
 	file, action := r.PathValue("file"), r.PathValue("action")
@@ -379,19 +378,19 @@ func (a *API) download(w http.ResponseWriter, r *http.Request) {
 	case "cancel":
 		err = a.cfg.Updater.Cancel(file)
 	default:
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+		httpjson.WriteError(w, http.StatusNotFound, "not found")
 		return
 	}
 	if errors.Is(err, updater.ErrNoDownload) {
-		writeJSON(w, http.StatusConflict, map[string]string{"error": "that file isn't downloading"})
+		httpjson.WriteError(w, http.StatusConflict, "that file isn't downloading")
 		return
 	}
 	if err != nil {
-		a.fail(w, err)
+		httpjson.Fail(w, r, a.cfg.Log, err)
 		return
 	}
 	a.record(r, "download."+action, map[string]string{"file": file})
-	writeJSON(w, http.StatusOK, a.cfg.Updater.Status())
+	httpjson.Write(w, http.StatusOK, a.cfg.Updater.Status())
 }
 
 func (a *API) installed(file string) (kiwix.Book, bool) {
@@ -406,7 +405,7 @@ func (a *API) installed(file string) (kiwix.Book, bool) {
 func (a *API) pin(w http.ResponseWriter, r *http.Request) {
 	file := r.PathValue("file")
 	if _, ok := a.installed(file); !ok {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no such version installed"})
+		httpjson.WriteError(w, http.StatusNotFound, "no such version installed")
 		return
 	}
 	pin := filepath.Base(r.URL.Path) == "pin"
@@ -417,7 +416,7 @@ func (a *API) pin(w http.ResponseWriter, r *http.Request) {
 		err = a.cfg.Store.Unpin(r.Context(), file)
 	}
 	if err != nil {
-		a.fail(w, err)
+		httpjson.Fail(w, r, a.cfg.Log, err)
 		return
 	}
 	action := "version.unpin"
@@ -425,25 +424,25 @@ func (a *API) pin(w http.ResponseWriter, r *http.Request) {
 		action = "version.pin"
 	}
 	a.record(r, action, map[string]string{"file": file})
-	writeJSON(w, http.StatusOK, map[string]bool{"pinned": pin})
+	httpjson.Write(w, http.StatusOK, map[string]bool{"pinned": pin})
 }
 
 func (a *API) deleteVersion(w http.ResponseWriter, r *http.Request) {
 	if a.cfg.Updater == nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "updater_unavailable"})
+		httpjson.WriteError(w, http.StatusServiceUnavailable, "updater_unavailable")
 		return
 	}
 	file := r.PathValue("file")
 	err := a.cfg.Updater.DeleteVersion(r.Context(), file)
 	switch {
 	case errors.Is(err, updater.ErrNotInstalled):
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+		httpjson.WriteError(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, updater.ErrBusy):
-		writeJSON(w, http.StatusConflict, map[string]string{"error": "an update is running; try again when it's done"})
+		httpjson.WriteError(w, http.StatusConflict, "an update is running; try again when it's done")
 	case errors.Is(err, updater.ErrNewest):
-		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+		httpjson.WriteError(w, http.StatusConflict, err.Error())
 	case err != nil:
-		a.fail(w, err)
+		httpjson.Fail(w, r, a.cfg.Log, err)
 	default:
 		a.record(r, "version.delete", map[string]string{"file": file})
 		w.WriteHeader(http.StatusNoContent)
@@ -453,31 +452,31 @@ func (a *API) deleteVersion(w http.ResponseWriter, r *http.Request) {
 // rebuildIndex queues a version's title index to be rebuilt in the background.
 func (a *API) rebuildIndex(w http.ResponseWriter, r *http.Request) {
 	if a.cfg.Indexes == nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "title indexes unavailable"})
+		httpjson.WriteError(w, http.StatusServiceUnavailable, "title indexes unavailable")
 		return
 	}
 	file := r.PathValue("file")
 	b, ok := a.installed(file)
 	if !ok {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no such version installed"})
+		httpjson.WriteError(w, http.StatusNotFound, "no such version installed")
 		return
 	}
 	a.cfg.Indexes.Rebuild(b.Path)
 	a.record(r, "index.rebuild", map[string]string{"file": file})
-	writeJSON(w, http.StatusAccepted, map[string]bool{"started": true})
+	httpjson.Write(w, http.StatusAccepted, map[string]bool{"started": true})
 }
 
 func (a *API) notifyTest(w http.ResponseWriter, r *http.Request) {
 	results := a.cfg.Notifier.Test(r.Context())
 	a.record(r, "notify.test", map[string]any{"channels": len(results)})
-	writeJSON(w, http.StatusOK, map[string]any{"results": results})
+	httpjson.Write(w, http.StatusOK, map[string]any{"results": results})
 }
 
 func (a *API) logs(w http.ResponseWriter, r *http.Request) {
 	level := slog.LevelInfo
 	if v := r.URL.Query().Get("level"); v != "" {
 		if err := level.UnmarshalText([]byte(v)); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "level must be info, warn or error"})
+			httpjson.WriteError(w, http.StatusBadRequest, "level must be info, warn or error")
 			return
 		}
 	}
@@ -485,22 +484,5 @@ func (a *API) logs(w http.ResponseWriter, r *http.Request) {
 	if a.cfg.Logs != nil {
 		recs = a.cfg.Logs.Records(level)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"records": recs})
-}
-
-func (a *API) fail(w http.ResponseWriter, err error) {
-	var mbe *http.MaxBytesError
-	if errors.As(err, &mbe) {
-		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "request too large"})
-		return
-	}
-	a.cfg.Log.Error("admin API", "err", err)
-	writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal"})
-}
-
-func writeJSON(w http.ResponseWriter, code int, v any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "private, no-store")
-	w.WriteHeader(code)
-	_ = json.NewEncoder(w).Encode(v)
+	httpjson.Write(w, http.StatusOK, map[string]any{"records": recs})
 }

@@ -5,7 +5,6 @@ package auth
 import (
 	"context"
 	"crypto/subtle"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"html"
@@ -13,6 +12,7 @@ import (
 	"net/url"
 	"slices"
 
+	"github.com/abraham/lorehouse/internal/httpjson"
 	"github.com/abraham/lorehouse/internal/store"
 )
 
@@ -118,7 +118,7 @@ func (a *Auth) guard(next http.Handler, api, admin bool) http.Handler {
 				clearCookie(w, sessionCookie)
 			}
 			if api {
-				writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "unauthenticated", "login_url": "/auth/login"})
+				httpjson.Write(w, http.StatusUnauthorized, map[string]any{"error": "unauthenticated", "login_url": "/auth/login"})
 				return
 			}
 			http.Redirect(w, r, "/auth/login?rd="+url.QueryEscape(r.URL.RequestURI()), http.StatusFound)
@@ -135,14 +135,14 @@ func (a *Auth) guard(next http.Handler, api, admin bool) http.Handler {
 			}
 			login := "/auth/login?step_up=1&rd=" + url.QueryEscape(rd)
 			if api {
-				writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "step_up_required", "step_up": true, "login_url": login})
+				httpjson.Write(w, http.StatusUnauthorized, map[string]any{"error": "step_up_required", "step_up": true, "login_url": login})
 				return
 			}
 			http.Redirect(w, r, login, http.StatusFound)
 			return
 		}
 		if api && !safeMethod(r.Method) && (!a.originOK(r) || !csrfOK(r, id)) {
-			writeJSON(w, http.StatusForbidden, map[string]any{"error": "csrf"})
+			httpjson.Write(w, http.StatusForbidden, map[string]any{"error": "csrf"})
 			return
 		}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), identityKey{}, id)))
@@ -151,19 +151,10 @@ func (a *Auth) guard(next http.Handler, api, admin bool) http.Handler {
 
 func (a *Auth) deny(w http.ResponseWriter, _ *http.Request, api bool, code int, errCode, msg string) {
 	if api {
-		writeJSON(w, code, map[string]any{"error": errCode})
+		httpjson.Write(w, code, map[string]any{"error": errCode})
 		return
 	}
 	page(w, code, msg, "")
-}
-
-func writeJSON(w http.ResponseWriter, code int, v any) {
-	w.Header().Set("Content-Type", "application/json")
-	if w.Header().Get("Cache-Control") == "" {
-		w.Header().Set("Cache-Control", "no-store")
-	}
-	w.WriteHeader(code)
-	_ = json.NewEncoder(w).Encode(v)
 }
 
 // page writes a minimal HTML message; retry, if set, links to a fresh sign-in.

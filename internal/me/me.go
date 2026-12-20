@@ -23,6 +23,7 @@ import (
 
 	"github.com/abraham/lorehouse/internal/auth"
 	"github.com/abraham/lorehouse/internal/content"
+	"github.com/abraham/lorehouse/internal/httpjson"
 	"github.com/abraham/lorehouse/internal/kiwix"
 	"github.com/abraham/lorehouse/internal/store"
 	"github.com/abraham/lorehouse/internal/titleindex"
@@ -74,7 +75,7 @@ func New(cfg Config) *API {
 	m.HandleFunc("GET /api/me/preferences", a.getPreferences)
 	m.HandleFunc("PUT /api/me/preferences", a.putPreferences)
 	m.HandleFunc("/api/me/", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+		httpjson.WriteError(w, http.StatusNotFound, "not found")
 	})
 	return a
 }
@@ -84,12 +85,12 @@ func New(cfg Config) *API {
 func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	id := auth.FromContext(r.Context())
 	if id == nil {
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthenticated"})
+		httpjson.WriteError(w, http.StatusUnauthorized, "unauthenticated")
 		return
 	}
 	if !a.allow(id.User.ID) {
 		w.Header().Set("Retry-After", "10")
-		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "too many requests"})
+		httpjson.WriteError(w, http.StatusTooManyRequests, "too many requests")
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
@@ -126,11 +127,11 @@ const (
 
 func (a *API) resolveArticle(book, path, title string) (article, error) {
 	if book == "" || path == "" || len(path) > maxPath {
-		return article{}, badRequest("book and path are required")
+		return article{}, httpjson.Errorf(http.StatusBadRequest, "book and path are required")
 	}
 	dated, _, ok := a.cfg.Catalog().Resolve(book)
 	if !ok {
-		return article{}, &apiError{http.StatusNotFound, "unknown book"}
+		return article{}, httpjson.Errorf(http.StatusNotFound, "unknown book")
 	}
 	alias, version := dated, ""
 	if al, date, ok := kiwix.SplitDated(dated); ok {
@@ -211,22 +212,22 @@ func (a *API) listBookmarks(w http.ResponseWriter, r *http.Request) {
 		list = "bookmarks"
 	}
 	if list != "bookmarks" && list != "reading" {
-		a.fail(w, badRequest("list must be bookmarks or reading"))
+		a.fail(w, r, httpjson.Errorf(http.StatusBadRequest, "list must be bookmarks or reading"))
 		return
 	}
 	sort := q.Get("sort")
 	if sort != "" && sort != "newest" && sort != "oldest" && sort != "title" {
-		a.fail(w, badRequest("sort must be newest, oldest or title"))
+		a.fail(w, r, httpjson.Errorf(http.StatusBadRequest, "sort must be newest, oldest or title"))
 		return
 	}
 	limit, err := intParam(q.Get("limit"), 50)
 	if err != nil {
-		a.fail(w, err)
+		a.fail(w, r, err)
 		return
 	}
 	offset, err := intParam(q.Get("offset"), 0)
 	if err != nil {
-		a.fail(w, err)
+		a.fail(w, r, err)
 		return
 	}
 	// Pages keep the availability checks (ZIM lookups) to what's shown.
@@ -235,54 +236,54 @@ func (a *API) listBookmarks(w http.ResponseWriter, r *http.Request) {
 	if v := q.Get("read"); v != "" {
 		read, err := strconv.ParseBool(v)
 		if err != nil {
-			a.fail(w, badRequest("read must be true or false"))
+			a.fail(w, r, httpjson.Errorf(http.StatusBadRequest, "read must be true or false"))
 			return
 		}
 		bq.Read = &read
 	}
 	bs, total, err := a.cfg.Store.Bookmarks(r.Context(), userID(r), bq)
 	if err != nil {
-		a.fail(w, err)
+		a.fail(w, r, err)
 		return
 	}
 	out := make([]bookmarkJSON, 0, len(bs))
 	for _, b := range bs {
 		out = append(out, a.bookmarkJSON(b))
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"bookmarks": out, "total": total})
+	httpjson.Write(w, http.StatusOK, map[string]any{"bookmarks": out, "total": total})
 }
 
 func (a *API) addBookmark(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Book, Path, Title, List, Note string
 	}
-	if err := decode(r, &in); err != nil {
-		a.fail(w, err)
+	if err := httpjson.Decode(r, &in); err != nil {
+		a.fail(w, r, err)
 		return
 	}
 	if in.List == "" {
 		in.List = "bookmarks"
 	}
 	if in.List != "bookmarks" && in.List != "reading" {
-		a.fail(w, badRequest("list must be bookmarks or reading"))
+		a.fail(w, r, httpjson.Errorf(http.StatusBadRequest, "list must be bookmarks or reading"))
 		return
 	}
 	art, err := a.resolveArticle(in.Book, in.Path, in.Title)
 	if err != nil {
-		a.fail(w, err)
+		a.fail(w, r, err)
 		return
 	}
 	b, err := a.cfg.Store.AddBookmark(r.Context(), userID(r), store.Bookmark{Book: art.alias, Path: art.path, Title: art.title,
 		VersionDate: art.version, List: in.List, Note: truncate(in.Note, maxNote)}, a.cfg.Now())
 	switch {
 	case errors.Is(err, store.ErrExists):
-		writeJSON(w, http.StatusOK, a.bookmarkJSON(b))
+		httpjson.Write(w, http.StatusOK, a.bookmarkJSON(b))
 	case errors.Is(err, store.ErrFull):
-		a.fail(w, &apiError{http.StatusConflict, "you have reached the limit of " + strconv.Itoa(store.MaxBookmarks) + " bookmarks"})
+		a.fail(w, r, httpjson.Errorf(http.StatusConflict, "you have reached the limit of %d bookmarks", store.MaxBookmarks))
 	case err != nil:
-		a.fail(w, err)
+		a.fail(w, r, err)
 	default:
-		writeJSON(w, http.StatusCreated, a.bookmarkJSON(b))
+		httpjson.Write(w, http.StatusCreated, a.bookmarkJSON(b))
 	}
 }
 
@@ -291,33 +292,33 @@ func (a *API) checkBookmark(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	art, err := a.resolveArticle(q.Get("book"), q.Get("path"), "")
 	if err != nil {
-		a.fail(w, err)
+		a.fail(w, r, err)
 		return
 	}
 	bs, _, err := a.cfg.Store.Bookmarks(r.Context(), userID(r), store.BookmarkQuery{Book: art.alias, Path: art.path})
 	if err != nil {
-		a.fail(w, err)
+		a.fail(w, r, err)
 		return
 	}
 	out := map[string]any{"bookmarks": nil, "reading": nil}
 	for _, b := range bs {
 		out[b.List] = a.bookmarkJSON(b)
 	}
-	writeJSON(w, http.StatusOK, out)
+	httpjson.Write(w, http.StatusOK, out)
 }
 
 func (a *API) updateBookmark(w http.ResponseWriter, r *http.Request) {
 	id, err := pathID(r)
 	if err != nil {
-		a.fail(w, err)
+		a.fail(w, r, err)
 		return
 	}
 	var in struct {
 		Note *string `json:"note"`
 		Read *bool   `json:"read"`
 	}
-	if err := decode(r, &in); err != nil {
-		a.fail(w, err)
+	if err := httpjson.Decode(r, &in); err != nil {
+		a.fail(w, r, err)
 		return
 	}
 	if in.Note != nil {
@@ -326,10 +327,10 @@ func (a *API) updateBookmark(w http.ResponseWriter, r *http.Request) {
 	}
 	b, err := a.cfg.Store.UpdateBookmark(r.Context(), userID(r), id, store.BookmarkUpdate{Note: in.Note, Read: in.Read}, a.cfg.Now())
 	if err != nil {
-		a.fail(w, err)
+		a.fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, a.bookmarkJSON(b))
+	httpjson.Write(w, http.StatusOK, a.bookmarkJSON(b))
 }
 
 func (a *API) deleteBookmark(w http.ResponseWriter, r *http.Request) {
@@ -338,7 +339,7 @@ func (a *API) deleteBookmark(w http.ResponseWriter, r *http.Request) {
 		err = a.cfg.Store.DeleteBookmark(r.Context(), userID(r), id)
 	}
 	if err != nil {
-		a.fail(w, err)
+		a.fail(w, r, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -358,7 +359,7 @@ func (a *API) listHistory(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	limit, err := intParam(q.Get("limit"), 100)
 	if err != nil {
-		a.fail(w, err)
+		a.fail(w, r, err)
 		return
 	}
 	// The next page starts after the last entry shown: before=<its viewed_at>&before_id=<its id>.
@@ -366,13 +367,13 @@ func (a *API) listHistory(w http.ResponseWriter, r *http.Request) {
 	if v := q.Get("before"); v != "" {
 		sec, err := strconv.ParseInt(v, 10, 64)
 		if err != nil {
-			a.fail(w, badRequest("before must be a Unix time"))
+			a.fail(w, r, httpjson.Errorf(http.StatusBadRequest, "before must be a Unix time"))
 			return
 		}
 		after.ViewedAt, after.ID = time.Unix(sec, 0), math.MaxInt64
 		if v := q.Get("before_id"); v != "" {
 			if after.ID, err = strconv.ParseInt(v, 10, 64); err != nil {
-				a.fail(w, badRequest("before_id must be a number"))
+				a.fail(w, r, httpjson.Errorf(http.StatusBadRequest, "before_id must be a number"))
 				return
 			}
 		}
@@ -380,12 +381,12 @@ func (a *API) listHistory(w http.ResponseWriter, r *http.Request) {
 	uid := userID(r)
 	hs, err := a.cfg.Store.History(r.Context(), uid, after, min(max(limit, 1), 500))
 	if err != nil {
-		a.fail(w, err)
+		a.fail(w, r, err)
 		return
 	}
 	paused, err := a.cfg.Store.HistoryPaused(r.Context(), uid)
 	if err != nil {
-		a.fail(w, err)
+		a.fail(w, r, err)
 		return
 	}
 	out := make([]historyJSON, 0, len(hs))
@@ -394,21 +395,21 @@ func (a *API) listHistory(w http.ResponseWriter, r *http.Request) {
 		out = append(out, historyJSON{ID: h.ID, Book: h.Book, Version: h.VersionDate, Path: h.Path, Title: h.Title,
 			ViewedAt: h.ViewedAt.Unix(), URL: content.WikiURL(open, h.Path)})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"history": out, "paused": paused})
+	httpjson.Write(w, http.StatusOK, map[string]any{"history": out, "paused": paused})
 }
 
 // recordHistory is called by the reader after an article renders. The pause
 // is checked here, from the database, whatever the client thinks.
 func (a *API) recordHistory(w http.ResponseWriter, r *http.Request) {
 	var in struct{ Book, Path, Title string }
-	if err := decode(r, &in); err != nil {
-		a.fail(w, err)
+	if err := httpjson.Decode(r, &in); err != nil {
+		a.fail(w, r, err)
 		return
 	}
 	uid := userID(r)
 	paused, err := a.cfg.Store.HistoryPaused(r.Context(), uid)
 	if err != nil {
-		a.fail(w, err)
+		a.fail(w, r, err)
 		return
 	}
 	if paused {
@@ -421,7 +422,7 @@ func (a *API) recordHistory(w http.ResponseWriter, r *http.Request) {
 			Path: art.path, Title: art.title}, a.cfg.Now())
 	}
 	if err != nil {
-		a.fail(w, err)
+		a.fail(w, r, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -434,7 +435,7 @@ func (a *API) clearHistory(w http.ResponseWriter, r *http.Request) {
 		if v := r.URL.Query().Get(k); v != "" {
 			sec, err := strconv.ParseInt(v, 10, 64)
 			if err != nil {
-				a.fail(w, badRequest(k+" must be a Unix time"))
+				a.fail(w, r, httpjson.Errorf(http.StatusBadRequest, "%s must be a Unix time", k))
 				return
 			}
 			bounds[i] = time.Unix(sec, 0)
@@ -442,10 +443,10 @@ func (a *API) clearHistory(w http.ResponseWriter, r *http.Request) {
 	}
 	n, err := a.cfg.Store.DeleteHistory(r.Context(), userID(r), bounds[0], bounds[1])
 	if err != nil {
-		a.fail(w, err)
+		a.fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]int64{"deleted": n})
+	httpjson.Write(w, http.StatusOK, map[string]int64{"deleted": n})
 }
 
 func (a *API) deleteHistoryEntry(w http.ResponseWriter, r *http.Request) {
@@ -454,7 +455,7 @@ func (a *API) deleteHistoryEntry(w http.ResponseWriter, r *http.Request) {
 		err = a.cfg.Store.DeleteHistoryEntry(r.Context(), userID(r), id)
 	}
 	if err != nil {
-		a.fail(w, err)
+		a.fail(w, r, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -464,19 +465,19 @@ func (a *API) setPaused(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Paused *bool `json:"paused"`
 	}
-	if err := decode(r, &in); err != nil {
-		a.fail(w, err)
+	if err := httpjson.Decode(r, &in); err != nil {
+		a.fail(w, r, err)
 		return
 	}
 	if in.Paused == nil {
-		a.fail(w, badRequest("paused is required"))
+		a.fail(w, r, httpjson.Errorf(http.StatusBadRequest, "paused is required"))
 		return
 	}
 	if err := a.cfg.Store.SetHistoryPaused(r.Context(), userID(r), *in.Paused); err != nil {
-		a.fail(w, err)
+		a.fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"paused": *in.Paused})
+	httpjson.Write(w, http.StatusOK, map[string]bool{"paused": *in.Paused})
 }
 
 // Preferences sync the reader's look and the default book across devices.
@@ -494,13 +495,13 @@ func defaultPreferences() Preferences {
 func (p Preferences) validate() error {
 	switch {
 	case p.Theme != "system" && p.Theme != "light" && p.Theme != "dark":
-		return badRequest("theme must be system, light or dark")
+		return httpjson.Errorf(http.StatusBadRequest, "theme must be system, light or dark")
 	case p.FontSize < 14 || p.FontSize > 24:
-		return badRequest("font_size must be between 14 and 24")
+		return httpjson.Errorf(http.StatusBadRequest, "font_size must be between 14 and 24")
 	case p.Width != "narrow" && p.Width != "normal" && p.Width != "wide":
-		return badRequest("width must be narrow, normal or wide")
+		return httpjson.Errorf(http.StatusBadRequest, "width must be narrow, normal or wide")
 	case len(p.DefaultBook) > 200:
-		return badRequest("default_book is too long")
+		return httpjson.Errorf(http.StatusBadRequest, "default_book is too long")
 	}
 	return nil
 }
@@ -512,28 +513,28 @@ func (a *API) getPreferences(w http.ResponseWriter, r *http.Request) {
 	case err == nil:
 		_ = json.Unmarshal(b, &p) // a stored document always validated; unknown fields from older versions are dropped
 	case !errors.Is(err, store.ErrNotFound):
-		a.fail(w, err)
+		a.fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, p)
+	httpjson.Write(w, http.StatusOK, p)
 }
 
 func (a *API) putPreferences(w http.ResponseWriter, r *http.Request) {
 	p := defaultPreferences()
-	if err := decode(r, &p); err != nil {
-		a.fail(w, err)
+	if err := httpjson.Decode(r, &p); err != nil {
+		a.fail(w, r, err)
 		return
 	}
 	if err := p.validate(); err != nil {
-		a.fail(w, err)
+		a.fail(w, r, err)
 		return
 	}
 	b, _ := json.Marshal(p)
 	if err := a.cfg.Store.SavePreferences(r.Context(), userID(r), b); err != nil {
-		a.fail(w, err)
+		a.fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, p)
+	httpjson.Write(w, http.StatusOK, p)
 }
 
 // DeleteMe is DELETE /api/me: the user's account, sessions, bookmarks,
@@ -541,7 +542,7 @@ func (a *API) putPreferences(w http.ResponseWriter, r *http.Request) {
 func (a *API) DeleteMe(w http.ResponseWriter, r *http.Request) {
 	id := auth.FromContext(r.Context())
 	if err := a.cfg.Store.DeleteUser(r.Context(), id.User.ID); err != nil {
-		a.fail(w, err)
+		a.fail(w, r, err)
 		return
 	}
 	a.cfg.Log.Info("user deleted their data", "user_id", id.User.ID)
@@ -589,48 +590,18 @@ func (a *API) RunPurge(ctx context.Context, retention func() Retention) {
 	}
 }
 
-type apiError struct {
-	status int
-	msg    string
-}
-
-func (e *apiError) Error() string { return e.msg }
-
-func badRequest(msg string) error { return &apiError{http.StatusBadRequest, msg} }
-
-func (a *API) fail(w http.ResponseWriter, err error) {
-	var ae *apiError
-	var mbe *http.MaxBytesError
-	switch {
-	case errors.As(err, &ae):
-		writeJSON(w, ae.status, map[string]string{"error": ae.msg})
-	case errors.Is(err, store.ErrNotFound):
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
-	case errors.As(err, &mbe):
-		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "request too large"})
-	default:
-		a.cfg.Log.Error("user API", "err", err)
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal"})
+// fail answers err; a missing row is a 404.
+func (a *API) fail(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, store.ErrNotFound) {
+		err = httpjson.Errorf(http.StatusNotFound, "not found")
 	}
-}
-
-func decode(r *http.Request, v any) error {
-	dec := json.NewDecoder(r.Body)
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(v); err != nil {
-		var mbe *http.MaxBytesError
-		if errors.As(err, &mbe) {
-			return err
-		}
-		return badRequest("invalid JSON: " + err.Error())
-	}
-	return nil
+	httpjson.Fail(w, r, a.cfg.Log, err)
 }
 
 func pathID(r *http.Request) (int64, error) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || id <= 0 {
-		return 0, &apiError{http.StatusNotFound, "not found"}
+		return 0, httpjson.Errorf(http.StatusNotFound, "not found")
 	}
 	return id, nil
 }
@@ -641,7 +612,7 @@ func intParam(v string, def int) (int, error) {
 	}
 	n, err := strconv.Atoi(v)
 	if err != nil {
-		return 0, badRequest(v + " is not a number")
+		return 0, httpjson.Errorf(http.StatusBadRequest, "%s is not a number", v)
 	}
 	return n, nil
 }
@@ -654,11 +625,4 @@ func truncate(s string, n int) string {
 		n--
 	}
 	return s[:n]
-}
-
-func writeJSON(w http.ResponseWriter, code int, v any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "private, no-store")
-	w.WriteHeader(code)
-	_ = json.NewEncoder(w).Encode(v)
 }

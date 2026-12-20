@@ -13,6 +13,7 @@ import (
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
 
+	"github.com/abraham/lorehouse/internal/httpjson"
 	"github.com/abraham/lorehouse/internal/realip"
 	"github.com/abraham/lorehouse/internal/store"
 )
@@ -174,23 +175,23 @@ func (a *Auth) Callback(w http.ResponseWriter, r *http.Request) {
 func (a *Auth) Logout(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if !a.originOK(r) {
-		writeJSON(w, http.StatusForbidden, map[string]any{"error": "csrf"})
+		httpjson.Write(w, http.StatusForbidden, map[string]any{"error": "csrf"})
 		return
 	}
 	redirect := "/"
 	if a.Enabled() {
 		id, err := a.identify(r)
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "internal"})
+			httpjson.Write(w, http.StatusInternalServerError, map[string]any{"error": "internal"})
 			return
 		}
 		if id != nil {
 			if !csrfOK(r, id) {
-				writeJSON(w, http.StatusForbidden, map[string]any{"error": "csrf"})
+				httpjson.Write(w, http.StatusForbidden, map[string]any{"error": "csrf"})
 				return
 			}
 			if err := a.cfg.Store.DeleteSession(r.Context(), id.Session.ID); err != nil {
-				writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "internal"})
+				httpjson.Write(w, http.StatusInternalServerError, map[string]any{"error": "internal"})
 				return
 			}
 			if p := a.provider(); p != nil && p.endSession != "" {
@@ -208,7 +209,7 @@ func (a *Auth) Logout(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	clearCookie(w, sessionCookie)
-	writeJSON(w, http.StatusOK, map[string]any{"redirect": redirect})
+	httpjson.Write(w, http.StatusOK, map[string]any{"redirect": redirect})
 }
 
 const backchannelEvent = "http://schemas.openid.net/event/backchannel-logout"
@@ -220,13 +221,13 @@ func (a *Auth) Backchannel(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	p := a.provider()
 	if p == nil || !p.backchannel {
-		writeJSON(w, http.StatusNotFound, map[string]any{"error": "not_found"})
+		httpjson.Write(w, http.StatusNotFound, map[string]any{"error": "not_found"})
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
 	raw := r.PostFormValue("logout_token")
 	if raw == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_request"})
+		httpjson.Write(w, http.StatusBadRequest, map[string]any{"error": "invalid_request"})
 		return
 	}
 	ctx := oidc.ClientContext(r.Context(), a.client)
@@ -234,7 +235,7 @@ func (a *Auth) Backchannel(w http.ResponseWriter, r *http.Request) {
 	lt, err := p.op.Verifier(&oidc.Config{ClientID: a.cfg.ClientID, SkipExpiryCheck: true, Now: a.cfg.Now}).Verify(ctx, raw)
 	if err != nil {
 		a.cfg.Log.Warn("back-channel logout token rejected", "err", err)
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_request"})
+		httpjson.Write(w, http.StatusBadRequest, map[string]any{"error": "invalid_request"})
 		return
 	}
 	var c struct {
@@ -248,7 +249,7 @@ func (a *Auth) Backchannel(w http.ResponseWriter, r *http.Request) {
 		(lt.Subject == "" && c.SID == "") || lt.IssuedAt.IsZero() || lt.IssuedAt.After(now.Add(clockSkew)) ||
 		(c.Exp != nil && !now.Before(time.Unix(*c.Exp, 0).Add(clockSkew))) {
 		a.cfg.Log.Warn("back-channel logout token has invalid claims")
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_request"})
+		httpjson.Write(w, http.StatusBadRequest, map[string]any{"error": "invalid_request"})
 		return
 	}
 	var n int64
@@ -258,7 +259,7 @@ func (a *Auth) Backchannel(w http.ResponseWriter, r *http.Request) {
 		n, err = a.cfg.Store.DeleteSessionsBySubject(r.Context(), lt.Issuer, lt.Subject)
 	}
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "internal"})
+		httpjson.Write(w, http.StatusInternalServerError, map[string]any{"error": "internal"})
 		return
 	}
 	a.cfg.Log.Info("back-channel logout", "sessions", n)

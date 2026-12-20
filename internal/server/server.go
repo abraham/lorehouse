@@ -4,7 +4,6 @@
 package server
 
 import (
-	"encoding/json"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -13,6 +12,7 @@ import (
 
 	"github.com/abraham/lorehouse/internal/auth"
 	"github.com/abraham/lorehouse/internal/config"
+	"github.com/abraham/lorehouse/internal/httpjson"
 	"github.com/abraham/lorehouse/internal/metrics"
 	"github.com/abraham/lorehouse/internal/ratelimit"
 	"github.com/abraham/lorehouse/internal/realip"
@@ -126,26 +126,26 @@ func (m methods) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	slices.Sort(allow)
 	w.Header().Set("Allow", strings.Join(allow, ", "))
-	writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+	httpjson.WriteError(w, http.StatusMethodNotAllowed, "method not allowed")
 }
 
 // New returns the full handler: recover → realIP → log → security headers → limits → routes.
 func New(o Options) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+		httpjson.Write(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, _ *http.Request) {
 		if o.Ready() {
-			writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
+			httpjson.Write(w, http.StatusOK, map[string]string{"status": "ready"})
 			return
 		}
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "starting"})
+		httpjson.Write(w, http.StatusServiceUnavailable, map[string]string{"status": "starting"})
 	})
 	mux.Handle("/kiwix/", o.Kiwix)
 	mux.Handle("/kiwix", http.NotFoundHandler())
 	notFound := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+		httpjson.WriteError(w, http.StatusNotFound, "not found")
 	})
 	mux.Handle("/api/", notFound)
 	if o.Content != nil {
@@ -208,13 +208,4 @@ func New(o Options) http.Handler {
 	h = realip.New(cfg.TrustedProxies).Middleware(h)
 	h = recoverMiddleware(h, o.Log)
 	return h
-}
-
-func writeJSON(w http.ResponseWriter, code int, v any) {
-	w.Header().Set("Content-Type", "application/json")
-	if w.Header().Get("Cache-Control") == "" {
-		w.Header().Set("Cache-Control", "no-store")
-	}
-	w.WriteHeader(code)
-	_ = json.NewEncoder(w).Encode(v)
 }

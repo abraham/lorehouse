@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+
+	"github.com/abraham/lorehouse/internal/httpjson"
 )
 
 //go:embed openapi.json
@@ -39,10 +41,10 @@ func (s *Service) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			w.Header().Set("Allow", "GET, HEAD, OPTIONS")
-			writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+			httpjson.WriteError(w, http.StatusMethodNotAllowed, "method not allowed")
 			return
 		}
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+		httpjson.WriteError(w, http.StatusNotFound, "not found")
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
@@ -57,7 +59,7 @@ func (s *Service) handleBooks(w http.ResponseWriter, _ *http.Request) {
 		books = []BookInfo{}
 	}
 	w.Header().Set("Cache-Control", "no-cache")
-	writeJSON(w, http.StatusOK, map[string]any{"books": books})
+	httpjson.Write(w, http.StatusOK, map[string]any{"books": books})
 }
 
 func (s *Service) handleSuggest(w http.ResponseWriter, r *http.Request) {
@@ -89,7 +91,7 @@ func (s *Service) handleSuggest(w http.ResponseWriter, r *http.Request) {
 	if res == nil {
 		res = []Suggestion{}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"query": q.Get("q"), "results": res})
+	httpjson.Write(w, http.StatusOK, map[string]any{"query": q.Get("q"), "results": res})
 }
 
 func (s *Service) handleSearch(w http.ResponseWriter, r *http.Request) {
@@ -101,7 +103,7 @@ func (s *Service) handleSearch(w http.ResponseWriter, r *http.Request) {
 			var res SearchResults
 			if res, err = s.Search(r.Context(), q.Get("q"), q["book"], q.Get("lang"), start, count); err == nil {
 				w.Header().Set("Cache-Control", "public, max-age=60")
-				writeJSON(w, http.StatusOK, res)
+				httpjson.Write(w, http.StatusOK, res)
 				return
 			}
 		}
@@ -116,7 +118,7 @@ func (s *Service) handleArticle(w http.ResponseWriter, r *http.Request) {
 		format = "json"
 	}
 	if format != "json" && format != "markdown" && format != "html" {
-		s.fail(w, r, clientErr(http.StatusBadRequest, "format must be json, markdown or html"))
+		s.fail(w, r, httpjson.Errorf(http.StatusBadRequest, "format must be json, markdown or html"))
 		return
 	}
 	book, path := r.PathValue("book"), r.PathValue("path")
@@ -159,7 +161,7 @@ func (s *Service) handleArticle(w http.ResponseWriter, r *http.Request) {
 		if sec != "" {
 			var ok bool
 			if body, ok = a.Section(sec); !ok {
-				s.fail(w, r, clientErr(http.StatusNotFound, "no section %q", sec))
+				s.fail(w, r, httpjson.Errorf(http.StatusNotFound, "no section %q", sec))
 				return
 			}
 		}
@@ -174,11 +176,11 @@ func (s *Service) handleArticle(w http.ResponseWriter, r *http.Request) {
 		if sec != "" {
 			var ok bool
 			if out.HTML, ok = a.Section(sec); !ok {
-				s.fail(w, r, clientErr(http.StatusNotFound, "no section %q", sec))
+				s.fail(w, r, httpjson.Errorf(http.StatusNotFound, "no section %q", sec))
 				return
 			}
 		}
-		writeJSON(w, http.StatusOK, out)
+		httpjson.Write(w, http.StatusOK, out)
 	}
 }
 
@@ -188,7 +190,7 @@ func (s *Service) handleRandom(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, res)
+	httpjson.Write(w, http.StatusOK, res)
 }
 
 // OpenSearch serves /opensearch.xml, so browsers can add Lorehouse as a
@@ -230,19 +232,16 @@ func (s *Service) OpenSearch(w http.ResponseWriter, _ *http.Request) {
 
 func (s *Service) fail(w http.ResponseWriter, r *http.Request, err error) {
 	w.Header().Del("ETag")
-	var e *Error
-	switch {
-	case errors.As(err, &e):
+	if e, ok := errors.AsType[*Error](err); ok {
 		if e.Status == http.StatusServiceUnavailable {
 			w.Header().Set("Retry-After", "5")
 		}
-		writeJSON(w, e.Status, map[string]string{"error": e.Msg})
-	case r.Context().Err() != nil:
-		// The client went away.
-	default:
+	} else if r.Context().Err() == nil {
+		// Anything that isn't the client's doing is kiwix-serve's.
 		s.cfg.Log.Error("content API", "path", r.URL.Path, "err", err)
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "the content server failed; try again"})
+		err = httpjson.Errorf(http.StatusBadGateway, "the content server failed; try again")
 	}
+	httpjson.Fail(w, r, s.cfg.Log, err)
 }
 
 // etagMatches reports whether an If-None-Match header lists tag, weakly compared.
@@ -262,16 +261,7 @@ func intParam(v string, def int) (int, error) {
 	}
 	n, err := strconv.Atoi(v)
 	if err != nil {
-		return 0, clientErr(http.StatusBadRequest, "%q is not a number", v)
+		return 0, httpjson.Errorf(http.StatusBadRequest, "%q is not a number", v)
 	}
 	return n, nil
-}
-
-func writeJSON(w http.ResponseWriter, code int, v any) {
-	w.Header().Set("Content-Type", "application/json")
-	if w.Header().Get("Cache-Control") == "" || code >= 400 {
-		w.Header().Set("Cache-Control", "no-store")
-	}
-	w.WriteHeader(code)
-	_ = json.NewEncoder(w).Encode(v)
 }
