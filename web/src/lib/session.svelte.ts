@@ -1,4 +1,5 @@
 import { ApiError, request } from './api';
+import { page } from './location';
 import type { Me } from './types';
 
 // signed-out shows "Sign in"; unavailable (sign-in not configured, or the
@@ -28,7 +29,7 @@ export function send<T = unknown>(method: string, url: string, body?: unknown): 
 export async function signOut(): Promise<boolean> {
   try {
     const res = await send<{ redirect?: string }>('POST', '/auth/logout');
-    location.assign(res?.redirect ?? '/');
+    page.assign(res?.redirect ?? '/');
     return true;
   } catch {
     return false;

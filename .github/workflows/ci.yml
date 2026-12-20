@@ -89,6 +89,9 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - run: npm ci
       - run: npm run typecheck
+      - run: npx playwright install --with-deps chromium
+      - name: Unit tests, with coverage thresholds
+        run: npm run test:coverage
       - run: npm run build
 
   # Builds both architectures without pushing; no stage runs target-arch code,

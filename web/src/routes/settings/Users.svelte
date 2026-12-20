@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { page } from '../../lib/location';
   import { send } from '../../lib/session.svelte';
   import { admin, saveSettings } from './state.svelte';
 
@@ -21,7 +22,7 @@
     if (!confirm('Sign out everyone, including you?')) return;
     try {
       await send('POST', '/api/admin/sessions/revoke-all');
-      location.assign('/');
+      page.assign('/');
     } catch (err) {
       notice = err instanceof Error ? err.message : String(err);
     }

@@ -29,6 +29,7 @@
     current?.abort();
     current = new AbortController();
     items = [];
+    total = 0;
     load(0);
   });
 
@@ -38,6 +39,7 @@
     const q = new URLSearchParams({ list, sort, limit: String(pageSize), offset: String(offset) });
     if (list === 'reading') q.set('read', String(show === 'read'));
     if (search) q.set('q', search);
+    error = '';
     try {
       const r = await request<{ bookmarks: Bookmark[]; total: number }>(`/api/me/bookmarks?${q}`, {
         cache: 'no-store',

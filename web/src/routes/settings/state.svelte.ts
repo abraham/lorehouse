@@ -1,6 +1,7 @@
 // State shared by the Settings pages: the dashboard status, the settings
 // document, and live events from /api/admin/events.
 import { ApiError, request } from '../../lib/api';
+import { page } from '../../lib/location';
 import { send } from '../../lib/session.svelte';
 
 export type UpdaterStatus = {
@@ -105,7 +106,7 @@ async function adminRequest<T>(url: string, init?: RequestInit): Promise<T> {
     return await request<T>(url, { cache: 'no-store', ...init });
   } catch (err) {
     if (err instanceof ApiError && err.status === 401)
-      location.assign('/auth/login?step_up=1&rd=' + encodeURIComponent(location.pathname));
+      page.assign('/auth/login?step_up=1&rd=' + encodeURIComponent(location.pathname));
     throw err;
   }
 }

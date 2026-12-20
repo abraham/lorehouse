@@ -1,0 +1,73 @@
+import { expect, test } from 'vitest';
+import { json, mockFetch } from '../test/fetch';
+import { meFixture } from '../test/fixtures';
+import { applyPrefs, loadServerPrefs, prefs, prefsSync, savePrefs, storedPrefs } from './prefs.svelte';
+import { session } from './session.svelte';
+
+const stored = () => JSON.parse(localStorage.getItem('lorehouse.prefs') ?? 'null');
+const signIn = () => Object.assign(session, { status: 'signed-in', me: meFixture() });
+
+test('applyPrefs sets the theme and reader variables on the page', () => {
+  const root = document.documentElement;
+  Object.assign(prefs, { theme: 'dark', font_size: 20, width: 'wide' });
+  applyPrefs();
+  expect(root.dataset.theme).toBe('dark');
+  expect(root.style.getPropertyValue('--reader-size')).toBe('20px');
+  expect(root.style.getPropertyValue('--reader-width')).toBe('62rem');
+  prefs.theme = 'system';
+  applyPrefs();
+  expect(root.dataset.theme).toBeUndefined();
+});
+
+test('savePrefs keeps changes on the device when signed out', async () => {
+  const f = mockFetch();
+  await savePrefs({ width: 'narrow' });
+  expect(prefs.width).toBe('narrow');
+  expect(stored()).toMatchObject({ width: 'narrow' });
+  expect(f.calls).toHaveLength(0);
+});
+
+test('savePrefs syncs when signed in, and reports a failed sync', async () => {
+  signIn();
+  const f = mockFetch({ 'PUT /api/me/preferences': json(null, 204) });
+  await savePrefs({ font_size: 22 });
+  expect(f.calls[0].body).toMatchObject({ font_size: 22, theme: 'system' });
+  expect(prefsSync.error).toBe('');
+
+  mockFetch({ 'PUT /api/me/preferences': json({ error: 'busy' }, 503) });
+  await savePrefs({ font_size: 23 });
+  expect(prefsSync.error).toBe('busy');
+  expect(stored()).toMatchObject({ font_size: 23 });
+
+  mockFetch({ 'PUT /api/me/preferences': json(null, 204) });
+  await savePrefs({ font_size: 24 });
+  expect(prefsSync.error).toBe('');
+});
+
+test('loadServerPrefs takes the server’s and stores them', async () => {
+  const f = mockFetch({
+    'GET /api/me/preferences': { theme: 'light', font_size: 16, width: 'normal', default_book: 'k' },
+  });
+  await loadServerPrefs();
+  expect(f.calls).toHaveLength(0); // signed out: nothing to load
+  signIn();
+  await loadServerPrefs();
+  expect(prefs).toMatchObject({ theme: 'light', default_book: 'k' });
+  expect(stored()).toMatchObject({ default_book: 'k' });
+});
+
+test('loadServerPrefs keeps the local ones when the server fails', async () => {
+  signIn();
+  prefs.theme = 'dark';
+  mockFetch({ 'GET /api/me/preferences': json({ error: 'down' }, 503) });
+  await loadServerPrefs();
+  expect(prefs.theme).toBe('dark');
+});
+
+test('storedPrefs reads this device’s over the defaults', () => {
+  expect(storedPrefs()).toEqual({ theme: 'system', font_size: 18, width: 'normal', default_book: '' });
+  localStorage.setItem('lorehouse.prefs', JSON.stringify({ theme: 'dark' }));
+  expect(storedPrefs()).toMatchObject({ theme: 'dark', font_size: 18 });
+  localStorage.setItem('lorehouse.prefs', '{not json');
+  expect(storedPrefs().theme).toBe('system');
+});

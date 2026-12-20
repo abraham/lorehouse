@@ -25,6 +25,7 @@
   let facets = $state<Facets | null>(null);
   let loading = $state(false);
   let error = $state('');
+  let facetsError = $state('');
   let notice = $state('');
   let current: AbortController | undefined;
   let typing: ReturnType<typeof setTimeout> | undefined;
@@ -32,13 +33,16 @@
   $effect(() => {
     request<Facets>('/api/admin/catalog/facets')
       .then((f) => (facets = f))
-      .catch((err) => (error = err.message));
+      .catch((err) => (facetsError = err instanceof Error ? err.message : String(err)));
+    // Leaving the page cancels the catalog request in flight.
+    return () => current?.abort();
   });
 
   $effect(() => {
     const params = new URLSearchParams({ q: q.trim(), lang, category, count: '50' });
     clearTimeout(typing);
     typing = setTimeout(() => browse(params, 0), 250);
+    return () => clearTimeout(typing);
   });
 
   async function browse(params: URLSearchParams, start: number) {
@@ -126,6 +130,7 @@
       {/each}
     </select>
   </div>
+  {#if facetsError}<p class="error" role="alert">Couldn’t load the languages and categories: {facetsError}</p>{/if}
   {#if error}<p class="error" role="alert">{error}</p>{/if}
   <p class="muted">{loading ? 'Loading…' : `${total.toLocaleString()} ${total === 1 ? 'book' : 'books'}`}</p>
   <ul class="entries">

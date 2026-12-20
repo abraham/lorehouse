@@ -79,6 +79,7 @@ after copying `web/dist` to `internal/ui/dist`); during development, Vite serves
 | Vulnerabilities         | `govulncheck ./...`                                                                                             |
 | Go licenses             | `go tool go-licenses check ./... --disallowed_types=forbidden,restricted --ignore github.com/abraham/lorehouse` |
 | Web typecheck and build | `cd web && npm run typecheck && npm run build`                                                                  |
+| Web unit tests          | `cd web && npm test` (or `npm run test:coverage`; needs `npx playwright install chromium` once)                 |
 | npm licenses            | `cd web && npm run licenses:check`                                                                              |
 | Formatting (whole repo) | `cd web && npm run format` (or `format:check`); `.svelte` files through `prettier-plugin-svelte`                |
 | Web lint                | `cd web && npm run lint` (ESLint with `typescript-eslint` and `eslint-plugin-svelte`)                           |
@@ -101,6 +102,13 @@ keeps a trace in `web/test-results/` (`npx playwright show-trace …`).
 
 On macOS with Colima, only the home directory is shared with the VM, so run both scripts with
 `TMPDIR=$PWD/.cache/tmp` (create it first).
+
+The web unit tests (`npm test` in `web/`) are Vitest in browser mode: every `src/**/*.test.ts` runs in headless
+Chromium, with each file in fresh modules, and components render through `vitest-browser-svelte`. The helpers live
+in `web/src/test/`: `fetch.ts` replaces `fetch` with routes keyed `"METHOD /path"`, `fixtures.ts` builds API objects,
+and `setup.ts` resets the session, library, preferences, URL and storage between tests. Full page loads go through
+`src/lib/location.ts` so tests can spy on them. CI runs `npm run test:coverage`, which fails below the thresholds in
+`vite.config.ts`.
 
 ## Conventions
 
@@ -221,4 +229,5 @@ security), and a ruleset on `main` that requires `ci-required`.
   - `src/lib/`: the API client and types (hand-written from `internal/content/openapi.json`, as `openapi-typescript`
     doesn't support TypeScript 6 yet), routing, the session and CSRF writes, preferences and the book list;
   - `src/routes/`: home, search, the reader, and the lazily loaded My library (`routes/me/`) and Settings chunks;
+  - `src/test/`: helpers for the unit tests, which sit next to the files they test (`*.test.ts`);
   - `e2e/`: the Playwright suite.

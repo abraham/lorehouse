@@ -25,6 +25,9 @@
     if (autofocus) input.focus();
   });
 
+  // Closing the box drops the suggestions it was waiting for.
+  $effect(() => cancel);
+
   function onInput() {
     clearTimeout(timer);
     inflight?.abort();
@@ -34,11 +37,12 @@
       open = false;
       return;
     }
+    const text = q;
     timer = setTimeout(async () => {
       const ctl = new AbortController();
       inflight = ctl;
       try {
-        const got = await content.suggest(q, book || undefined, 8, ctl.signal);
+        const got = await content.suggest(text, book || undefined, 8, ctl.signal);
         if (ctl.signal.aborted) return;
         items = got;
         open = items.length > 0 && document.activeElement === input;

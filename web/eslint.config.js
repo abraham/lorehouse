@@ -6,7 +6,7 @@ import ts from 'typescript-eslint';
 import svelteConfig from './svelte.config.js';
 
 export default defineConfig(
-  { ignores: ['dist/', 'dist-licenses/', 'test-results/', 'playwright-report/'] },
+  { ignores: ['dist/', 'dist-licenses/', 'test-results/', 'playwright-report/', 'coverage/', '.vitest/'] },
   js.configs.recommended,
   ts.configs.recommended,
   svelte.configs.recommended,

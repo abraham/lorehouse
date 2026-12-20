@@ -6,10 +6,11 @@
   let level = $state('INFO');
   let audit = $state<Entry[]>([]);
   let auditError = $state('');
+  let logsError = $state('');
   let whoami = $state('');
 
   $effect(() => {
-    loadLogs();
+    loadLogs().catch((err) => (logsError = err instanceof Error ? err.message : String(err)));
     request('/api/admin/whoami', { cache: 'no-store' })
       .then((w) => (whoami = JSON.stringify(w, null, 2)))
       .catch((err) => (whoami = `Couldn’t load it: ${err instanceof Error ? err.message : String(err)}`));
@@ -44,6 +45,7 @@
       <option value="ERROR">Errors</option>
     </select>
   </div>
+  {#if logsError}<p class="error" role="alert">Couldn’t load the logs: {logsError}</p>{/if}
   <div class="log card" role="log" aria-live="polite">
     {#each shown as r, i (i)}
       <div class="line {r.level.toLowerCase()}">
@@ -53,7 +55,7 @@
         <span class="muted">{attrs(r.attrs)}</span>
       </div>
     {:else}
-      <p class="muted">No log lines yet.</p>
+      {#if !logsError}<p class="muted">No log lines yet.</p>{/if}
     {/each}
   </div>
 </section>

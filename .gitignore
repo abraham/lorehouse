@@ -26,3 +26,5 @@ oidc_client_secret
 !.vscode/extensions.json
 *.swp
 /dev-certs/
+/web/.vitest/
+/web/coverage/

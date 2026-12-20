@@ -5,7 +5,8 @@ import type { Preferences } from './types';
 const key = 'lorehouse.prefs';
 const defaults: Preferences = { theme: 'system', font_size: 18, width: 'normal', default_book: '' };
 
-function stored(): Preferences {
+/** The preferences kept on this device, over the defaults. */
+export function storedPrefs(): Preferences {
   try {
     return { ...defaults, ...JSON.parse(localStorage.getItem(key) ?? '{}') };
   } catch {
@@ -14,7 +15,7 @@ function stored(): Preferences {
 }
 
 // Kept in localStorage for everyone, and synced across devices when signed in.
-export const prefs = $state<Preferences>(stored());
+export const prefs = $state<Preferences>(storedPrefs());
 /** Why the last change didn't reach the server, if it didn't. */
 export const prefsSync = $state({ error: '' });
 

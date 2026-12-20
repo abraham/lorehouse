@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { page } from '../../lib/location';
   import { send, session, signOut } from '../../lib/session.svelte';
   import { prefs, prefsSync, savePrefs } from '../../lib/prefs.svelte';
   import type { Preferences } from '../../lib/types';
@@ -24,7 +25,7 @@
       return;
     try {
       await send('DELETE', '/api/me');
-      location.assign('/');
+      page.assign('/');
     } catch {
       notice = 'That didn’t work. Reload and try again.';
     }

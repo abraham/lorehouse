@@ -84,6 +84,14 @@
 
   {#if !q}
     <p class="muted">Type in the search box above.</p>
+  {:else if !book}
+    {#if !library.loaded}
+      <p class="muted" aria-live="polite">Searching…</p>
+    {:else if library.error}
+      <p class="error" role="alert">Couldn’t load the books: {library.error}</p>
+    {:else}
+      <p class="muted">No books are installed yet.</p>
+    {/if}
   {:else if error}
     <p class="error" role="alert">{error}</p>
   {:else if !loading && hits.length === 0}
