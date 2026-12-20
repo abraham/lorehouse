@@ -1,9 +1,10 @@
 <script lang="ts">
+  import { dismissible } from '../lib/dismiss';
   import { prefs, savePrefs } from '../lib/prefs.svelte';
   import type { Preferences } from '../lib/types';
 </script>
 
-<details class="display">
+<details class="display" {@attach dismissible}>
   <summary class="chip" aria-label="Display settings">Aa</summary>
   <div class="panel">
     <label

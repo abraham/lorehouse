@@ -258,3 +258,40 @@ test("the reader's title, contents and display menu follow the page", async ({ p
   await expect(page.getByRole('heading', { name: 'Article not found' })).toBeVisible();
   await expect(page).toHaveTitle('Article not found – Lorehouse');
 });
+
+test('suggestions, results and menus work from the keyboard', async ({ page }) => {
+  // Suggestions are options, not links; clicking one opens it.
+  await page.goto('/');
+  await page.getByRole('combobox', { name: 'Search', exact: true }).fill('bowlnie');
+  await expect(page.getByRole('option').first()).toContainText('Bowline');
+  await expect(page.getByRole('listbox').getByRole('link')).toHaveCount(0);
+  await page.getByRole('option').first().click();
+  await expect(page).toHaveURL(`/wiki/${book}/Bowline`);
+
+  // The arrow keys scroll the results page until a result has focus.
+  await page.goto(`/search?q=bowline&book=${book}`);
+  const results = page.locator('.results a');
+  await expect(results.nth(1)).toBeVisible();
+  await page.keyboard.press('ArrowDown');
+  await expect(results.first()).not.toBeFocused();
+  await results.first().focus();
+  await page.keyboard.press('ArrowDown');
+  await expect(results.nth(1)).toBeFocused();
+  await page.keyboard.press('ArrowUp');
+  await expect(results.first()).toBeFocused();
+
+  // Menus close on Escape (focus returns to the button) and on a click outside.
+  await signIn(page, 'bob');
+  const account = page.getByLabel('Account menu');
+  await expect(account).toHaveAccessibleName(/^bob/i);
+  await account.click();
+  const bookmarks = page.getByRole('link', { name: 'Bookmarks' });
+  await expect(bookmarks).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(bookmarks).toBeHidden();
+  await expect(account).toBeFocused();
+  await account.click();
+  await expect(bookmarks).toBeVisible();
+  await page.mouse.click(5, 500);
+  await expect(bookmarks).toBeHidden();
+});

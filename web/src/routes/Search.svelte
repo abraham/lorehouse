@@ -14,8 +14,6 @@
   let total = $state(0);
   let loading = $state(false);
   let error = $state('');
-  let active = $state(-1);
-  let list: HTMLOListElement | undefined = $state();
 
   // Each query (or book) cancels the previous one's requests, so a slow
   // answer to an earlier search can't replace the current results.
@@ -27,7 +25,6 @@
     current = new AbortController();
     hits = [];
     total = 0;
-    active = -1;
     load(0);
   });
 
@@ -53,19 +50,18 @@
     navigate(`/search?${new URLSearchParams({ q, book: next })}`);
   }
 
-  function onKey(event: KeyboardEvent) {
-    const t = event.target as HTMLElement;
-    if (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || !hits.length) return;
-    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-      event.preventDefault();
-      active = event.key === 'ArrowDown' ? Math.min(active + 1, hits.length - 1) : Math.max(active - 1, 0);
-      list?.querySelectorAll('a')[active]?.focus();
-    }
+  // On a result, ↑↓ move to the next or previous one; elsewhere the arrow
+  // keys keep scrolling the page.
+  function onKey(event: KeyboardEvent & { currentTarget: HTMLAnchorElement }) {
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+    const links = [...(event.currentTarget.closest('ol')?.querySelectorAll<HTMLAnchorElement>(':scope > li > a') ?? [])];
+    const at = links.indexOf(event.currentTarget);
+    event.preventDefault();
+    links[event.key === 'ArrowDown' ? Math.min(at + 1, links.length - 1) : Math.max(at - 1, 0)]?.focus();
   }
 </script>
 
 <svelte:head><title>{q ? `${q} – Lorehouse` : 'Search – Lorehouse'}</title></svelte:head>
-<svelte:window onkeydown={onKey} />
 
 <div class="page">
   {#if q}
@@ -92,10 +88,10 @@
     <p class="muted">No results in {findBook(book)?.title ?? book}.</p>
   {:else}
     {#if total}<p class="muted">{total.toLocaleString()} results</p>{/if}
-    <ol class="results" bind:this={list}>
+    <ol class="results">
       {#each hits as h, i (h.book + h.path + i)}
-        <li class={{ active: i === active }}>
-          <a href={h.url}>{h.title}</a>
+        <li>
+          <a href={h.url} onkeydown={onKey}>{h.title}</a>
           <!-- Snippets are sanitized server-side to <b> highlights only. -->
           <p class="snippet">{@html h.snippet}</p>
           <span class="meta">{h.word_count.toLocaleString()} words</span>
@@ -145,7 +141,7 @@
     border-radius: 0.5rem;
   }
 
-  .results li.active {
+  .results li:focus-within {
     background: var(--hover);
   }
 

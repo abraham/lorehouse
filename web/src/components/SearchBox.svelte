@@ -19,7 +19,7 @@
   let input: HTMLInputElement;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let inflight: AbortController | undefined;
-  const id = `suggest-${Math.random().toString(36).slice(2)}`;
+  const id = $props.id();
 
   $effect(() => {
     if (autofocus) input.focus();
@@ -117,19 +117,18 @@
   {#if open}
     <ul class="suggestions" role="listbox" id={id}>
       {#each items as s, i (s.book + s.path)}
-        <li id="{id}-{i}" role="option" aria-selected={i === active}>
-          <a
-            href={s.url}
-            class={{ active: i === active }}
-            onmousedown={(e) => e.preventDefault()}
-            onclick={() => {
-              cancel();
-              open = false;
-            }}
-          >
-            <span class="title">{s.title}</span>
-            {#if s.redirect_from}<span class="via">{s.redirect_from}</span>{/if}
-          </a>
+        <!-- Options hold no links: the input keeps focus and handles the keys (↑↓, Enter). -->
+        <!-- svelte-ignore a11y_click_events_have_key_events -->
+        <li
+          id="{id}-{i}"
+          role="option"
+          aria-selected={i === active}
+          class={{ active: i === active }}
+          onmousedown={(e) => e.preventDefault()}
+          onclick={() => go(s.url)}
+        >
+          <span class="title">{s.title}</span>
+          {#if s.redirect_from}<span class="via">{s.redirect_from}</span>{/if}
         </li>
       {/each}
     </ul>
@@ -178,18 +177,18 @@
     box-shadow: 0 8px 24px var(--shadow);
   }
 
-  .suggestions a {
+  [role='option'] {
     display: flex;
     gap: 0.6rem;
     align-items: baseline;
     padding: 0.45rem 0.7rem;
     border-radius: 0.4rem;
-    text-decoration: none;
     color: var(--fg);
+    cursor: pointer;
   }
 
-  .suggestions a.active,
-  .suggestions a:hover {
+  [role='option'].active,
+  [role='option']:hover {
     background: var(--hover);
   }
 

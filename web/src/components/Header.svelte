@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { dismissible } from '../lib/dismiss';
   import { loginURL, route } from '../lib/router.svelte';
   import { session, signOut } from '../lib/session.svelte';
   import SearchBox from './SearchBox.svelte';
@@ -6,6 +7,7 @@
   let { query = '' }: { query?: string } = $props();
   let notice = $state('');
   let menu: HTMLDetailsElement | undefined = $state();
+  const who = $derived(session.me ? session.me.name || session.me.email : '');
 
   async function onSignOut() {
     if (!(await signOut())) notice = 'Couldn’t sign out. Reload the page and try again.';
@@ -24,10 +26,11 @@
   {/if}
   <nav aria-label="Account">
     {#if session.status === 'signed-in' && session.me}
-      <details class="menu" bind:this={menu}>
-        <summary aria-label="Account menu">
-          <span class="avatar" aria-hidden="true">{(session.me.name || session.me.email || '?').slice(0, 1).toUpperCase()}</span>
-          <span class="name">{session.me.name || session.me.email}</span>
+      <details class="menu" bind:this={menu} {@attach dismissible}>
+        <!-- The label starts with the visible name, for voice control. -->
+        <summary aria-label="{who}, Account menu">
+          <span class="avatar" aria-hidden="true">{(who || '?').slice(0, 1).toUpperCase()}</span>
+          <span class="name">{who}</span>
         </summary>
         <ul>
           <li><a href="/me">Bookmarks</a></li>
