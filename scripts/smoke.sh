@@ -19,11 +19,12 @@ if [ ! -f "$zim_dir/$zim.zim" ]; then
   mv "$zim_dir/$zim.zim.part" "$zim_dir/$zim.zim"
 fi
 
-# A host directory the container's uid 65532 can write to.
+# A host directory for /data. The container runs as its owner, the way
+# compose.yaml documents for bind mounts (`user:`): what Lorehouse writes
+# there (0700 backups, the title index) stays readable and removable here.
 data=$(mktemp -d "${TMPDIR:-/tmp}/lorehouse-smoke.XXXXXX")
 mkdir -p "$data/zim"
 cp "$zim_dir/$zim.zim" "$data/zim/"
-chmod -R a+rwX "$data"
 
 cleanup() {
   status=$?
@@ -37,7 +38,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-docker run -d --name "$name" \
+docker run -d --name "$name" --user "$(id -u):$(id -g)" \
   --read-only --tmpfs /tmp:size=64m --cap-drop ALL --security-opt no-new-privileges \
   -p "127.0.0.1:$port:8080" -p "127.0.0.1:$metrics_port:9090" \
   -e PUBLIC_URL="http://localhost:$port" -e TRUSTED_PROXIES=127.0.0.1/32 -e METRICS_ADDR=:9090 \
