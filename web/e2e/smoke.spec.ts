@@ -370,3 +370,13 @@ test('the Collections page lists the library and opens a collection’s main pag
   expect(await card.evaluate((a) => getComputedStyle(a.parentElement!).columnWidth)).not.toBe('auto');
   expect(await card.locator('figcaption').evaluate((f) => getComputedStyle(f).position)).toBe('absolute');
 });
+
+test('the header is the same height with or without its search box', async ({ page }) => {
+  const height = () => page.locator('header').evaluate((h) => h.getBoundingClientRect().height);
+  await page.goto('/');
+  await expect(page.getByRole('combobox', { name: 'Search', exact: true })).toBeVisible();
+  const home = await height(); // the page's own search box; none in the header
+  await page.goto('/collections');
+  await expect(page.locator('header').getByRole('combobox', { name: 'Search' })).toBeVisible();
+  expect(await height()).toBe(home);
+});

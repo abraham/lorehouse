@@ -59,6 +59,9 @@
     display: flex;
     align-items: center;
     gap: 1rem;
+    /* As tall without the search box (on Home) as with it: its 2.625rem
+       input, the padding and the border. */
+    min-height: calc(2.625rem + 1.2rem + 1px);
     padding: 0.6rem 1.25rem;
     background: var(--bg);
     border-bottom: 1px solid var(--border);
