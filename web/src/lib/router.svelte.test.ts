@@ -5,6 +5,7 @@ test('sectionOf maps paths to the app’s pages', () => {
   expect(sectionOf('/')).toBe('home');
   expect(sectionOf('/search')).toBe('search');
   expect(sectionOf('/collections')).toBe('collections');
+  expect(sectionOf('/developers')).toBe('developers');
   expect(sectionOf('/wiki/k/Bowline')).toBe('reader');
   expect(sectionOf('/me')).toBe('me');
   expect(sectionOf('/me/history')).toBe('me');

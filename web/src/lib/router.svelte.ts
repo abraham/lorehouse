@@ -1,7 +1,7 @@
 // Client-side routing: the current location as reactive state.
 export const route = $state({ path: location.pathname, search: location.search, hash: location.hash });
 
-export type Section = 'home' | 'search' | 'collections' | 'reader' | 'me' | 'settings';
+export type Section = 'home' | 'search' | 'collections' | 'developers' | 'reader' | 'me' | 'settings';
 
 const under = (path: string, root: string) => path === root || path.startsWith(`${root}/`);
 
@@ -10,6 +10,7 @@ export function sectionOf(path: string): Section | null {
   if (path === '/') return 'home';
   if (path === '/search') return 'search';
   if (path === '/collections') return 'collections';
+  if (path === '/developers') return 'developers';
   if (path.startsWith('/wiki/')) return 'reader';
   if (under(path, '/me')) return 'me';
   if (under(path, '/settings')) return 'settings';

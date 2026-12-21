@@ -10,6 +10,7 @@
   import Reader from './routes/Reader.svelte';
   import Search from './routes/Search.svelte';
   import Collections from './routes/Collections.svelte';
+  import Developers from './routes/Developers.svelte';
 
   // The signed-in pages and Settings are separate chunks, so the public
   // bundle stays small.
@@ -33,6 +34,7 @@
       case 'home':
       case 'search':
       case 'collections':
+      case 'developers':
       case 'reader':
         return true;
       case 'me':
@@ -96,6 +98,8 @@
     <Search />
   {:else if section === 'collections'}
     <Collections />
+  {:else if section === 'developers'}
+    <Developers />
   {:else if section === 'reader'}
     <Reader />
   {:else if section === 'me'}
@@ -116,6 +120,7 @@
 </main>
 
 <footer>
+  <a href="/developers">API</a> ·
   <a href="https://github.com/abraham/lorehouse" rel="noreferrer">Lorehouse on GitHub</a>
 </footer>
 

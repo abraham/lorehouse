@@ -842,6 +842,7 @@ func TestRouteSplit(t *testing.T) {
 		{"GET", "/wiki/collection/A", [4]want{w(200), w(200), w(200), w(200)}},
 		{"GET", "/wiki/collection", [4]want{w(200), w(200), w(200), w(200)}},
 		{"GET", "/collections", [4]want{w(200), w(200), w(200), w(200)}},
+		{"GET", "/developers", [4]want{w(200), w(200), w(200), w(200)}},
 		{"GET", "/random", [4]want{w(404), w(404), w(404), w(404)}},
 		{"GET", "/me", [4]want{redirect(login), w(200), w(200), w(200)}},
 		{"GET", "/me/history", [4]want{redirect(login), w(200), w(200), w(200)}},

@@ -4,7 +4,8 @@ Lorehouse is a [Model Context Protocol](https://modelcontextprotocol.io) server 
 assistants and agents can search and read your library. It's anonymous and read-only, and it can't see anyone's
 bookmarks or history.
 
-The transport is streamable HTTP, without sessions: every request stands alone and gets a JSON answer.
+The transport is streamable HTTP, without sessions: every request stands alone and gets a JSON answer. The **API**
+link in the app's footer (`/developers`) shows the address and the client setups below for your server.
 
 ## Tools
 

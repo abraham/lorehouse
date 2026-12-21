@@ -74,10 +74,17 @@ test('a page that fails to load offers a reload', async () => {
   await expect.element(screen.getByRole('button', { name: 'Reload' })).toBeVisible();
 });
 
-test('every page ends with a link to the project on GitHub', async () => {
+test('every page ends with links to the API page and the project on GitHub', async () => {
   const { screen } = await open('/collections');
-  const link = screen.getByRole('contentinfo').getByRole('link', { name: 'Lorehouse on GitHub' });
-  await expect.element(link).toHaveAttribute('href', 'https://github.com/abraham/lorehouse');
+  const footer = screen.getByRole('contentinfo');
+  await expect
+    .element(footer.getByRole('link', { name: 'Lorehouse on GitHub' }))
+    .toHaveAttribute('href', 'https://github.com/abraham/lorehouse');
+  const api = footer.getByRole('link', { name: 'API' });
+  await expect.element(api).toHaveAttribute('href', '/developers');
+  expect(click(api.element())).toBe(true);
+  await expect.element(screen.getByRole('heading', { name: 'API', level: 1 })).toBeVisible();
+  expect(document.title).toBe('API – Lorehouse');
 });
 
 test('the home page, without a search box in the header', async () => {

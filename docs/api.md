@@ -3,7 +3,8 @@
 A stable, public, read-only JSON API at `/api/v1`. The UI and the MCP server use the same layer, and homelab scripts can
 use it too. It needs no account. Responses allow every origin (`Access-Control-Allow-Origin: *`, no credentials).
 
-The machine-readable spec is at [`/api/v1/openapi.json`](../internal/content/openapi.json) (OpenAPI 3.1).
+The machine-readable spec is at [`/api/v1/openapi.json`](../internal/content/openapi.json) (OpenAPI 3.1). The **API**
+link in the app's footer (`/developers`) sums this up with your server's address filled in.
 
 ## Naming collections
 

@@ -25,7 +25,14 @@ async function visit(page: Page, paths: string[], ready: (path: string) => Promi
 
 test('public pages', async ({ page }) => {
   const problems = watch(page);
-  await visit(page, ['/', `/search?q=bowline&collection=${collection}`, `/wiki/${collection}/Bowline`, '/nowhere']);
+  await visit(page, [
+    '/',
+    `/search?q=bowline&collection=${collection}`,
+    `/wiki/${collection}/Bowline`,
+    '/collections',
+    '/developers',
+    '/nowhere',
+  ]);
   await page.goto(`/wiki/${collection}/Bowline`);
   await page.getByRole('button', { name: 'Original view' }).click();
   await page.getByLabel('Display settings').click();

@@ -232,7 +232,8 @@ security), and a ruleset on `main` that requires `ci-required`.
 - `web/`: the Vite + TypeScript + Svelte app, with no router or UI library:
   - `src/lib/`: the API client and types (hand-written from `internal/content/openapi.json`, as `openapi-typescript`
     doesn't support TypeScript 6 yet), routing, the session and CSRF writes, preferences and the collection list;
-  - `src/routes/`: home, search, the collection list (`/collections`), the reader (`/wiki/{collection}` is a collection's main page), and the
+  - `src/routes/`: home, search, the collection list (`/collections`), the API page (`/developers`, linked from the
+    footer), the reader (`/wiki/{collection}` is a collection's main page), and the
     lazily loaded My library (`routes/me/`) and Settings chunks;
   - `src/test/`: helpers for the unit tests, which sit next to the files they test (`*.test.ts`);
   - `e2e/`: the Playwright suite.
