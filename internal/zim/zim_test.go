@@ -3,7 +3,9 @@
 package zim_test
 
 import (
+	"encoding/binary"
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -93,6 +95,52 @@ func TestNotAZIM(t *testing.T) {
 	if _, err := zim.Open(p); !errors.Is(err, zim.ErrFormat) {
 		t.Errorf("err = %v, want ErrFormat", err)
 	}
+}
+
+// Offsets read from the file must not overflow the bounds checks.
+func TestOffsetOverflow(t *testing.T) {
+	// Writes v at file offset at, or at the first path pointer when at is -1.
+	corrupt := func(t *testing.T, at int64, v uint64) string {
+		t.Helper()
+		p := filepath.Join(t.TempDir(), "t.zim")
+		zimtest.Write(t, p, entries, zimtest.Options{})
+		if at < 0 {
+			a, err := zim.Open(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			at = int64(a.Header().PathPtrPos) + 8 // the second entry's, so the window has been filled
+			_ = a.Close()
+		}
+		f, err := os.OpenFile(p, os.O_WRONLY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = f.Close() }()
+		if _, err := f.WriteAt(binary.LittleEndian.AppendUint64(nil, v), at); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+
+	t.Run("path pointer list position", func(t *testing.T) {
+		if _, err := zim.Open(corrupt(t, 32, math.MaxUint64-7)); !errors.Is(err, zim.ErrFormat) {
+			t.Errorf("Open: err = %v, want ErrFormat", err)
+		}
+	})
+	t.Run("directory entry pointer", func(t *testing.T) {
+		a, err := zim.Open(corrupt(t, -1, math.MaxInt64-3))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = a.Close() }()
+		if err := a.Scan(func(zim.Entry) error { return nil }); !errors.Is(err, zim.ErrFormat) {
+			t.Errorf("Scan: err = %v, want ErrFormat", err)
+		}
+		if _, err := a.Entry(1); !errors.Is(err, zim.ErrFormat) {
+			t.Errorf("Entry: err = %v, want ErrFormat", err)
+		}
+	})
 }
 
 // TestRealZIM reads the knots ZIM that scripts/smoke.sh downloads, if present.

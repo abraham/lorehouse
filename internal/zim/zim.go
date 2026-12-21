@@ -97,7 +97,8 @@ func newArchive(f *os.File) (*Archive, error) {
 	h.PathPtrPos, h.TitlePtrPos = le.Uint64(b[32:]), le.Uint64(b[40:])
 	h.ClusterPtr, h.MIMEListPos = le.Uint64(b[48:]), le.Uint64(b[56:])
 	h.MainPage = le.Uint32(b[64:])
-	if h.PathPtrPos+8*uint64(h.EntryCount) > uint64(a.size) || h.MIMEListPos >= uint64(a.size) {
+	size := uint64(a.size)
+	if h.PathPtrPos > size || uint64(h.EntryCount) > (size-h.PathPtrPos)/8 || h.MIMEListPos >= size {
 		return nil, ErrFormat
 	}
 
@@ -309,7 +310,8 @@ type window struct {
 // at returns the buffered bytes from off on: at least need of them, refilling
 // the window at off when they aren't buffered.
 func (w *window) at(off int64, need int) ([]byte, error) {
-	if off >= w.off && off+int64(need) <= w.off+int64(w.n) {
+	// Compared as a difference: off comes from the file and off+need can overflow.
+	if off >= w.off && off-w.off <= int64(w.n)-int64(need) {
 		return w.buf[off-w.off : w.n], nil
 	}
 	b, err := w.refill(off)
