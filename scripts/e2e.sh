@@ -25,7 +25,6 @@ fi
 work=$(mktemp -d "${TMPDIR:-/tmp}/lorehouse-e2e.XXXXXX")
 mkdir -p "$work/data/zim" "$work/bin"
 cp "$zim_dir/$zim.zim" "$work/data/zim/"
-chmod -R a+rwX "$work/data"
 
 # A static fake provider for the image's architecture; the image has no shell.
 arch=$(docker image inspect -f '{{.Architecture}}' "$image")
@@ -46,7 +45,9 @@ cleanup() {
 }
 trap cleanup EXIT
 
-docker run -d --name "$name" \
+# As the owner of the data directory, as compose.yaml documents for bind
+# mounts, so cleanup can remove what Lorehouse wrote there.
+docker run -d --name "$name" --user "$(id -u):$(id -g)" \
   --read-only --tmpfs /tmp:size=64m --cap-drop ALL --security-opt no-new-privileges \
   -p "127.0.0.1:$port:8080" -p "127.0.0.1:$idp_port:$idp_port" \
   -e PUBLIC_URL="http://localhost:$port" -e TRUSTED_PROXIES=127.0.0.1/32 \
