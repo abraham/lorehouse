@@ -27,6 +27,9 @@
   let error = $state('');
   let facetsError = $state('');
   let notice = $state('');
+  // One save at a time: each sends the whole list, so a second sent before the
+  // first answers would leave out the first's change.
+  let saving = $state(false);
   let current: AbortController | undefined;
   let typing: ReturnType<typeof setTimeout> | undefined;
 
@@ -70,12 +73,16 @@
   const has = (e: { name: string; flavour: string }) => packs.some((p) => p.name === e.name && p.flavour === e.flavour);
 
   async function setPacks(next: Pack[], done: string) {
+    if (saving) return;
+    saving = true;
     notice = '';
     try {
       await saveSettings({ packs: next });
       notice = done;
     } catch (err) {
       notice = err instanceof Error ? err.message : String(err);
+    } finally {
+      saving = false;
     }
   }
 </script>
@@ -95,6 +102,7 @@
             <td>
               <button
                 class="link danger"
+                disabled={saving}
                 onclick={() =>
                   confirm(`Stop updating ${p.name}? Installed versions stay until you delete them.`) &&
                   setPacks(
@@ -154,6 +162,7 @@
           {:else}
             <button
               class="secondary"
+              disabled={saving}
               onclick={() =>
                 setPacks(
                   [...packs, { name: e.name, flavour: e.flavour }],

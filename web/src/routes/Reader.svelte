@@ -25,7 +25,13 @@
 
   $effect(() => {
     const t = target;
-    if (!t) return;
+    if (!t) {
+      // /wiki/ alone, or a path that isn't valid percent-encoding.
+      article = null;
+      loading = false;
+      error = { status: 404, message: 'This address doesn’t name an article.' };
+      return;
+    }
     const ctl = new AbortController();
     loading = true;
     error = null;
@@ -55,8 +61,13 @@
 
   function scrollToHash() {
     if (!route.hash || !body) return;
-    const el = document.getElementById(decodeURIComponent(route.hash.slice(1)));
-    el?.scrollIntoView();
+    let id = route.hash.slice(1);
+    try {
+      id = decodeURIComponent(id);
+    } catch {
+      // not valid percent-encoding: look it up as typed
+    }
+    document.getElementById(id)?.scrollIntoView();
   }
 
   // History is recorded once per article after it renders, and only when

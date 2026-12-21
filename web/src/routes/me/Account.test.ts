@@ -49,7 +49,8 @@ test('shows the current preferences', async () => {
   await expect.element(screen.getByRole('slider', { name: /Text size/ })).toHaveValue('20');
   await expect.element(screen.getByText('20px')).toBeVisible();
   await expect.element(screen.getByRole('combobox', { name: 'Page width' })).toHaveValue('wide');
-  await expect.element(screen.getByRole('combobox', { name: /Default collection/ })).toHaveValue('knots_en_all');
+  await expect.element(screen.getByRole('combobox', { name: 'Default collection' })).toHaveValue('knots_en_all');
+  expect(screen.container.querySelector('label label')).toBeNull();
   await expect.element(screen.getByRole('alert')).not.toBeInTheDocument();
 });
 
@@ -108,6 +109,16 @@ test('Sign out leaves for where the server says', async () => {
   await screen.getByRole('button', { name: 'Sign out', exact: true }).click();
   await expect.poll(() => assign.mock.calls).toEqual([['/goodbye']]);
   expect(f.to('POST', '/auth/logout')).toHaveLength(1);
+});
+
+test('a failed sign-out says so', async () => {
+  const assign = vi.spyOn(browserPage, 'assign').mockImplementation(() => {});
+  const { screen } = await setup({ 'POST /auth/logout': json({ error: 'no' }, 500) });
+  await screen.getByRole('button', { name: 'Sign out', exact: true }).click();
+  await expect
+    .element(screen.getByRole('status'))
+    .toHaveTextContent('Couldn’t sign out. Reload the page and try again.');
+  expect(assign).not.toHaveBeenCalled();
 });
 
 test('deleting data asks first and does nothing when declined', async () => {

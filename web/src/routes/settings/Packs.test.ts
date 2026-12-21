@@ -305,6 +305,33 @@ test('adding a pack from the catalog', async () => {
   expect(s.getByRole('button', { name: 'Add' }).elements()).toHaveLength(0);
 });
 
+test('one save at a time, so a second add can’t drop the first', async () => {
+  let finish!: (body: unknown) => void;
+  const { f, s } = await setup({
+    [catalog]: { total: 2, entries: [entry(), entry({ name: 'wiktionary_en_all', title: 'Wiktionary' })] },
+    'PUT /api/admin/settings': (call: Call) =>
+      new Promise((resolve) => (finish = () => resolve(settingsFixture(call.body as Partial<Settings>)))),
+  });
+  await expect.element(s.getByRole('button', { name: 'Add' }).last()).toBeVisible();
+  const [wikipedia, wiktionary] = s.getByRole('button', { name: 'Add' }).elements() as HTMLButtonElement[];
+  wikipedia.click();
+  wiktionary.click();
+  await expect.element(s.getByRole('button', { name: 'Add' }).last()).toBeDisabled();
+  await expect.element(s.getByRole('button', { name: 'Remove' })).toBeDisabled();
+  expect(f.to('PUT', '/api/admin/settings')).toHaveLength(1);
+  finish(null);
+  await expect.element(s.getByRole('status')).toHaveTextContent('Wikipedia added; the next update downloads it.');
+  await s.getByRole('button', { name: 'Add' }).click();
+  await expect.poll(() => f.to('PUT', '/api/admin/settings')).toHaveLength(2);
+  expect(f.to('PUT', '/api/admin/settings')[1].body).toEqual({
+    packs: [
+      { name: 'knots_en_all', flavour: '' },
+      { name: 'wikipedia_en_all', flavour: 'maxi' },
+      { name: 'wiktionary_en_all', flavour: 'maxi' },
+    ],
+  });
+});
+
 test('a pack with the same name in another flavour isn’t added yet', async () => {
   const { s } = await setup(
     { [catalog]: { total: 1, entries: [entry({ flavour: 'nopic' })] } },

@@ -15,7 +15,7 @@ async function setup() {
     width: screen.getByRole('combobox', { name: 'Width' }),
     smaller: screen.getByRole('button', { name: 'Smaller text' }),
     larger: screen.getByRole('button', { name: 'Larger text' }),
-    size: screen.getByText(/Text size/),
+    size: screen.getByRole('group', { name: 'Text size' }),
   };
 }
 
@@ -46,6 +46,13 @@ test('steps the text size between 14 and 24', async () => {
   await smaller.click();
   await expect.element(size).toMatchTextContent(/\b14\b/);
   expect(stored().font_size).toBe(14);
+});
+
+test('clicking the text size’s name changes nothing', async () => {
+  const { screen, size } = await setup();
+  await screen.getByText('Text size', { exact: true }).click();
+  await expect.element(size).toMatchTextContent(/\b18\b/);
+  expect(prefs.font_size).toBe(18);
 });
 
 test('syncs changes when signed in', async () => {

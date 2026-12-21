@@ -45,10 +45,15 @@ test('shows Loading… until the article arrives', async () => {
   expect(document.title).toBe('Lorehouse');
 });
 
-test('a path that isn’t an article loads nothing', async () => {
-  const { screen, f } = await open('/wiki/', {});
-  await expect.element(screen.getByText('Loading…')).toBeVisible();
-  expect(f.calls).toHaveLength(0);
+test('a path that isn’t an article loads nothing and says so', async () => {
+  for (const path of ['/wiki/', '/wiki/%E0']) {
+    const { screen, f } = await open(path, {});
+    await expect.element(screen.getByRole('heading', { name: 'Article not found' })).toBeVisible();
+    await expect.element(screen.getByText('This address doesn’t name an article.')).toBeVisible();
+    await expect.element(screen.getByRole('link', { name: /Search for/ })).not.toBeInTheDocument();
+    expect(f.calls).toHaveLength(0);
+    screen.unmount();
+  }
 });
 
 test('renders the article with its contents', async () => {
@@ -304,4 +309,12 @@ test('scrolls to the heading in the URL’s hash', async () => {
   navigate('/wiki/knots_en_all/Bowline#Nowhere');
   navigate('/wiki/knots_en_all/Bowline#Early%20history');
   await expect.poll(() => scroll.mock.contexts.map((el) => (el as Element).id)).toEqual(['Early history']);
+});
+
+test('a hash that isn’t valid percent-encoding is looked up as typed', async () => {
+  const scroll = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => {});
+  const article = articleFixture({ html: '<h2 id="100%">100%</h2>' });
+  const { screen } = await open('/wiki/knots_en_all/Bowline#100%', { [bowline]: article });
+  await expect.element(screen.getByRole('heading', { level: 2, name: '100%' })).toBeVisible();
+  await expect.poll(() => scroll.mock.contexts.map((el) => (el as Element).id)).toContain('100%');
 });

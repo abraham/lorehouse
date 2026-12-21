@@ -53,6 +53,27 @@ test('lists bookmarks with their notes', async () => {
   expect(urls()).toEqual(['/api/me/bookmarks?list=bookmarks&sort=newest&limit=50&offset=0']);
 });
 
+test('a second click on More while a page loads asks for it once', async () => {
+  const next = slow();
+  const { screen, urls } = await setup({
+    [list]: page(
+      Array.from({ length: 50 }, (_, i) => bm(i + 1)),
+      52,
+    ),
+    'GET /api/me/bookmarks?list=bookmarks&sort=newest&limit=50&offset=50': next.response,
+  });
+  const more = screen.getByRole('button', { name: 'More (2)' });
+  await expect.element(more).toBeVisible();
+  const button = more.element() as HTMLButtonElement;
+  button.click();
+  button.click();
+  await expect.element(more).toBeDisabled();
+  next.finish(page([bm(51), bm(52)], 52));
+  await expect.element(screen.getByRole('link', { name: 'Knot 52' })).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Knot 52' }).elements()).toHaveLength(1);
+  expect(urls()).toHaveLength(2);
+});
+
 test('says which bookmarks are only in an old version, or gone', async () => {
   const { screen } = await setup({
     [list]: page([

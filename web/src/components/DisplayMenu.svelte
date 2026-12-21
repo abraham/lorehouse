@@ -2,6 +2,8 @@
   import { dismissible } from '../lib/dismiss';
   import { prefs, savePrefs } from '../lib/prefs.svelte';
   import type { Preferences } from '../lib/types';
+
+  const id = $props.id();
 </script>
 
 <details class="display" {@attach dismissible}>
@@ -15,8 +17,9 @@
         <option value="dark">Dark</option>
       </select>
     </label>
-    <label>
-      Text size
+    <!-- A group, not a label: a label would pass clicks on its text to the first button. -->
+    <div class="field" role="group" aria-labelledby="{id}-size">
+      <span id="{id}-size">Text size</span>
       <span class="stepper">
         <button onclick={() => savePrefs({ font_size: Math.max(14, prefs.font_size - 1) })} aria-label="Smaller text">
           −
@@ -26,7 +29,7 @@
           +
         </button>
       </span>
-    </label>
+    </div>
     <label>
       Width
       <select bind:value={() => prefs.width, (width: Preferences['width']) => savePrefs({ width })}>
@@ -67,7 +70,8 @@
     color: var(--fg);
   }
 
-  label {
+  label,
+  .field {
     display: flex;
     justify-content: space-between;
     align-items: center;

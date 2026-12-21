@@ -9,10 +9,12 @@
   let more = $state(false);
   let loaded = $state(false);
   let error = $state('');
+  let loading = $state(false);
   let filter = $state('');
 
   // The next page starts after the last entry shown; several views can share a second.
   async function load(after?: HistoryEntry) {
+    loading = true;
     try {
       const q = new URLSearchParams({ limit: String(pageSize) });
       if (after) {
@@ -28,6 +30,7 @@
     } catch (err) {
       error = err instanceof Error ? err.message : String(err);
     }
+    loading = false;
     loaded = true;
   }
 
@@ -137,7 +140,10 @@
   </section>
 {/each}
 {#if more}
-  <button class="secondary" onclick={() => load(entries[entries.length - 1])}>Older</button>
+  <!-- A second click while a page loads would add that page twice. -->
+  <button class="secondary" onclick={() => loading || load(entries[entries.length - 1])} disabled={loading}>
+    Older
+  </button>
 {/if}
 
 <style>

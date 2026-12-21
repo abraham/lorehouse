@@ -16,6 +16,10 @@
     }
   }
 
+  async function onSignOut() {
+    if (!(await signOut())) notice = 'Couldn’t sign out. Reload the page and try again.';
+  }
+
   async function deleteData() {
     if (
       !confirm(
@@ -73,19 +77,19 @@
       <option value="wide">Wide</option>
     </select>
   </label>
-  <label>
-    Default collection <CollectionPicker
-      bind:value={() => prefs.default_collection, (collection) => savePrefs({ default_collection: collection })}
-      label="Default collection"
-      all="The largest installed"
-    />
-  </label>
+  <!-- The picker is its own label: labels can't be nested. -->
+  <CollectionPicker
+    bind:value={() => prefs.default_collection, (collection) => savePrefs({ default_collection: collection })}
+    label="Default collection"
+    all="The largest installed"
+    showLabel
+  />
 </div>
 
 <h2>Sessions</h2>
 <div class="row">
   <button class="secondary" onclick={revokeOthers}>Sign out other devices</button>
-  <button class="secondary" onclick={signOut}>Sign out</button>
+  <button class="secondary" onclick={onSignOut}>Sign out</button>
 </div>
 
 <h2>Your data</h2>

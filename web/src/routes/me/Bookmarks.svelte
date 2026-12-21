@@ -11,6 +11,7 @@
   let total = $state(0);
   let loaded = $state(false);
   let error = $state('');
+  let loading = $state(false);
   let filter = $state('');
   let search = $state('');
   let sort = $state<'newest' | 'oldest' | 'title'>('newest');
@@ -36,6 +37,7 @@
   async function load(offset: number) {
     const ctl = current;
     if (!ctl) return;
+    loading = true;
     const q = new URLSearchParams({ list, sort, limit: String(pageSize), offset: String(offset) });
     if (list === 'reading') q.set('read', String(show === 'read'));
     if (search) q.set('q', search);
@@ -51,6 +53,8 @@
       loaded = true;
     } catch (err) {
       if (!ctl.signal.aborted) error = err instanceof Error ? err.message : String(err);
+    } finally {
+      if (ctl === current) loading = false;
     }
   }
 
@@ -149,7 +153,10 @@
   {/each}
 </ul>
 {#if items.length < total}
-  <button class="secondary" onclick={() => load(items.length)}>More ({total - items.length})</button>
+  <!-- A second click while a page loads would add that page twice. -->
+  <button class="secondary" onclick={() => loading || load(items.length)} disabled={loading}>
+    More ({total - items.length})
+  </button>
 {/if}
 
 <style>

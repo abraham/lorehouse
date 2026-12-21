@@ -94,6 +94,27 @@ test('Older loads the page after the last entry', async () => {
   expect(f.calls[1].url).toBe(`/api/me/history?limit=100&before=${last.viewed_at}&before_id=101`);
 });
 
+test('a second click on Older while a page loads asks for it once', async () => {
+  const page1 = Array.from({ length: 100 }, (_, i) => entry(200 - i, noon(1) - i));
+  const last = page1[99];
+  let finish!: (body: unknown) => void;
+  const { screen, f } = await setup({
+    [first]: { history: page1, paused: false },
+    [`GET /api/me/history?limit=100&before=${last.viewed_at}&before_id=${last.id}`]: () =>
+      new Promise((resolve) => (finish = resolve)),
+  });
+  const olderButton = screen.getByRole('button', { name: 'Older' });
+  await expect.element(olderButton).toBeVisible();
+  const button = olderButton.element() as HTMLButtonElement;
+  button.click();
+  button.click();
+  await expect.element(olderButton).toBeDisabled();
+  finish({ history: [entry(1, older)], paused: false });
+  await expect.element(screen.getByRole('link', { name: 'Knot 1', exact: true })).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Knot 1', exact: true }).elements()).toHaveLength(1);
+  expect(f.calls).toHaveLength(2);
+});
+
 test('a failed load says why', async () => {
   const { screen } = await setup({ [first]: json({ error: 'database busy' }, 503) });
   await expect.element(screen.getByRole('alert')).toHaveTextContent('database busy');

@@ -5,11 +5,12 @@
     value = $bindable(''),
     label = 'Collection',
     all = '',
-  }: { value?: string; label?: string; all?: string } = $props();
+    showLabel = false,
+  }: { value?: string; label?: string; all?: string; showLabel?: boolean } = $props();
 </script>
 
 <label class="picker">
-  <span class="visually-hidden">{label}</span>
+  <span class={{ 'visually-hidden': !showLabel }}>{label}</span>
   <select bind:value>
     {#if all}<option value="">{all}</option>{/if}
     {#each collectionsByLanguage() as [language, collections] (language)}
@@ -27,7 +28,12 @@
      buttons beside it (a select ignores line-height, so padding can't match). */
   .picker {
     display: flex;
+    gap: 0.8rem;
     max-width: 100%;
+  }
+
+  span {
+    align-self: center;
   }
 
   select {
