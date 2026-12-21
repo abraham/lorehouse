@@ -18,6 +18,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/abraham/lorehouse/internal/kiwix"
@@ -391,68 +392,79 @@ func TestCORSAndMisc(t *testing.T) {
 	}
 }
 
+// handlerTransport serves requests with a handler in memory, so a test can
+// run in a synctest bubble, where a goroutine waiting on a socket would keep
+// the fake clock from advancing.
+type handlerTransport struct{ h http.Handler }
+
+func (t handlerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	rec := httptest.NewRecorder()
+	t.h.ServeHTTP(rec, r)
+	return rec.Result(), nil
+}
+
 func TestArticleProcessingIsBounded(t *testing.T) {
-	var inflight, peak, hits atomic.Int32
-	kiwixSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		hits.Add(1)
-		n := inflight.Add(1)
-		defer inflight.Add(-1)
-		for p := peak.Load(); n > p && !peak.CompareAndSwap(p, n); p = peak.Load() {
+	synctest.Test(t, func(t *testing.T) {
+		var inflight, peak, hits atomic.Int32
+		kiwixSrv := handlerTransport{http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			hits.Add(1)
+			n := inflight.Add(1)
+			defer inflight.Add(-1)
+			for p := peak.Load(); n > p && !peak.CompareAndSwap(p, n); p = peak.Load() {
+			}
+			time.Sleep(20 * time.Millisecond) // a slow kiwix-serve, on the bubble's clock
+			w.Header().Set("Content-Type", "text/html")
+			_, _ = io.WriteString(w, "<html><head><title>T</title></head><body><p>text</p></body></html>")
+		})}
+		cat := kiwix.NewCatalog(&kiwix.Library{Collections: []kiwix.Collection{
+			{ID: "2", Path: "/data/zim/" + knotsNew + ".zim", Name: "knots_en", Title: "Knots", Language: "eng", Flavour: "maxi", Date: "2026-10-01"},
+		}})
+		svc := New(Config{
+			Kiwix: kiwix.NewClient("kiwix.test", &http.Client{Transport: kiwixSrv}), Ready: func() bool { return true }, MaxProcessing: 2,
+			Catalog: func() *kiwix.Catalog { return cat }, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		})
+
+		var wg sync.WaitGroup
+		for i := range 8 {
+			wg.Go(func() {
+				if _, err := svc.Article(t.Context(), "knots_en_maxi", fmt.Sprintf("A%d", i)); err != nil {
+					t.Error(err)
+				}
+			})
 		}
-		time.Sleep(20 * time.Millisecond)
-		w.Header().Set("Content-Type", "text/html")
-		_, _ = io.WriteString(w, "<html><head><title>T</title></head><body><p>text</p></body></html>")
-	}))
-	t.Cleanup(kiwixSrv.Close)
-	cat := kiwix.NewCatalog(&kiwix.Library{Collections: []kiwix.Collection{
-		{ID: "2", Path: "/data/zim/" + knotsNew + ".zim", Name: "knots_en", Title: "Knots", Language: "eng", Flavour: "maxi", Date: "2026-10-01"},
-	}})
-	u, _ := url.Parse(kiwixSrv.URL)
-	svc := New(Config{
-		Kiwix: kiwix.NewClient(u.Host, nil), Ready: func() bool { return true }, MaxProcessing: 2,
-		Catalog: func() *kiwix.Catalog { return cat }, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		wg.Wait()
+		if got := peak.Load(); got != 2 {
+			t.Errorf("peak concurrent fetches = %d, want 2", got)
+		}
+
+		// Requests for one article that queue behind each other share the first one's result.
+		hits.Store(0)
+		svc.work <- struct{}{}
+		svc.work <- struct{}{}
+		for range 4 {
+			wg.Go(func() {
+				if _, err := svc.Article(t.Context(), "knots_en_maxi", "Same"); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+		synctest.Wait() // all four are queued
+		<-svc.work
+		wg.Wait()
+		<-svc.work
+		if got := hits.Load(); got != 1 {
+			t.Errorf("fetches for one article = %d, want 1", got)
+		}
+
+		// A request that gives up while queued returns at once.
+		svc.work <- struct{}{}
+		svc.work <- struct{}{}
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
+		defer cancel()
+		if _, err := svc.Article(ctx, "knots_en_maxi", "Queued"); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("queued article after deadline: %v", err)
+		}
 	})
-
-	var wg sync.WaitGroup
-	for i := range 8 {
-		wg.Go(func() {
-			if _, err := svc.Article(t.Context(), "knots_en_maxi", fmt.Sprintf("A%d", i)); err != nil {
-				t.Error(err)
-			}
-		})
-	}
-	wg.Wait()
-	if got := peak.Load(); got != 2 {
-		t.Errorf("peak concurrent fetches = %d, want 2", got)
-	}
-
-	// Requests for one article that queue behind each other share the first one's result.
-	hits.Store(0)
-	svc.work <- struct{}{}
-	svc.work <- struct{}{}
-	for range 4 {
-		wg.Go(func() {
-			if _, err := svc.Article(t.Context(), "knots_en_maxi", "Same"); err != nil {
-				t.Error(err)
-			}
-		})
-	}
-	time.Sleep(20 * time.Millisecond)
-	<-svc.work
-	wg.Wait()
-	<-svc.work
-	if got := hits.Load(); got != 1 {
-		t.Errorf("fetches for one article = %d, want 1", got)
-	}
-
-	// A request that gives up while queued returns at once.
-	svc.work <- struct{}{}
-	svc.work <- struct{}{}
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
-	defer cancel()
-	if _, err := svc.Article(ctx, "knots_en_maxi", "Queued"); !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("queued article after deadline: %v", err)
-	}
 }
 
 // The title shows above the article, so a heading in the content that repeats
