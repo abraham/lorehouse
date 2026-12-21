@@ -220,8 +220,6 @@ func (x *dl) restart() error {
 	return nil
 }
 
-// checkpoint makes the data durable before recording how far it got, so the
-// saved state is never ahead of what's on disk.
 // checkpointOnStop saves a checkpoint as the download stops. If that fails,
 // the next run resumes from the previous checkpoint instead, so it's logged
 // rather than returned over the reason for stopping.
@@ -232,6 +230,8 @@ func (x *dl) checkpointOnStop() {
 	}
 }
 
+// checkpoint makes the data durable before recording how far it got, so the
+// saved state is never ahead of what's on disk.
 func (x *dl) checkpoint() error {
 	if x.off == 0 {
 		return nil
