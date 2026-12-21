@@ -1,6 +1,6 @@
 <script lang="ts">
   import { request } from '../lib/api';
-  import { packName } from '../lib/books.svelte';
+  import { packName } from '../lib/collections.svelte';
   import { send } from '../lib/session.svelte';
   import type { Article, Bookmark } from '../lib/types';
 
@@ -18,7 +18,7 @@
     error = '';
     if (!a) return;
     const ctl = new AbortController();
-    request<Marks>(`/api/me/bookmarks/check?${new URLSearchParams({ book: a.book, path: a.path })}`, {
+    request<Marks>(`/api/me/bookmarks/check?${new URLSearchParams({ collection: a.collection, path: a.path })}`, {
       cache: 'no-store',
       signal: ctl.signal,
     })
@@ -40,13 +40,13 @@
     try {
       const existing = marks[list];
       // A bookmark is only ever deleted when it is this article's.
-      if (existing && (existing.path !== a.path || existing.book !== packName(a.version)))
+      if (existing && (existing.path !== a.path || existing.collection !== packName(a.version)))
         throw new Error('Reload and try again.');
       let next: Bookmark | null = null;
       if (existing) await send('DELETE', `/api/me/bookmarks/${existing.id}`);
       else
         next = await send<Bookmark>('POST', '/api/me/bookmarks', {
-          book: a.version,
+          collection: a.version,
           path: a.path,
           title: a.title,
           list,

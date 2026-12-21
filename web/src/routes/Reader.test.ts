@@ -1,10 +1,10 @@
 import { expect, test, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
-import { library } from '../lib/books.svelte';
+import { library } from '../lib/collections.svelte';
 import { navigate } from '../lib/router.svelte';
 import { session } from '../lib/session.svelte';
 import { json, mockFetch, pending } from '../test/fetch';
-import { articleFixture, bookFixture, meFixture } from '../test/fixtures';
+import { articleFixture, collectionFixture, meFixture } from '../test/fixtures';
 import Reader from './Reader.svelte';
 
 const bowline = 'GET /api/v1/article/knots_en_all/Bowline';
@@ -12,9 +12,9 @@ const check = 'GET /api/me/bookmarks/check';
 const record = 'POST /api/me/history';
 
 const versions = [
-  bookFixture(),
-  bookFixture({ id: 'id-08', book: 'knots_en_all_2026-08', alias: '', latest: false }),
-  bookFixture({ id: 'id-undated', book: 'knots_en_all', alias: '', latest: false }),
+  collectionFixture(),
+  collectionFixture({ id: 'id-08', collection: 'knots_en_all_2026-08', alias: '', latest: false }),
+  collectionFixture({ id: 'id-undated', collection: 'knots_en_all', alias: '', latest: false }),
 ];
 
 /** A response whose body arrives only when finish() is called. */
@@ -52,7 +52,7 @@ test('a path that isn’t an article loads nothing', async () => {
 });
 
 test('renders the article with its contents', async () => {
-  library.books = [bookFixture()];
+  library.collections = [collectionFixture()];
   library.loaded = true;
   const { screen } = await open('/wiki/knots_en_all/Bowline', { [bowline]: articleFixture() });
   await expect.element(screen.getByRole('heading', { level: 1, name: 'Bowline' })).toBeVisible();
@@ -65,7 +65,7 @@ test('renders the article with its contents', async () => {
   await expect.element(screen.getByText(/switch to/)).not.toBeInTheDocument();
 });
 
-test('without the library it names the book from the article, without contents or a date', async () => {
+test('without the library it names the collection from the article, without contents or a date', async () => {
   const article = articleFixture({ version: 'knots_en_all', toc: [] });
   const { screen } = await open('/wiki/knots_en_all/Bowline', { [bowline]: article });
   await expect.element(screen.getByRole('heading', { level: 1, name: 'Bowline' })).toBeVisible();
@@ -74,7 +74,7 @@ test('without the library it names the book from the article, without contents o
 });
 
 test('offers the other installed versions', async () => {
-  library.books = versions;
+  library.collections = versions;
   library.loaded = true;
   const { screen } = await open('/wiki/knots_en_all/Bowline', { [bowline]: articleFixture() });
   await expect.element(screen.getByText(/switch to/)).toBeVisible();
@@ -88,9 +88,9 @@ test('offers the other installed versions', async () => {
 });
 
 test('an old version links to the newest', async () => {
-  library.books = versions.slice(0, 2);
+  library.collections = versions.slice(0, 2);
   library.loaded = true;
-  const old = articleFixture({ version: 'knots_en_all_2026-08', book: 'knots_en_all_2026-08' });
+  const old = articleFixture({ version: 'knots_en_all_2026-08', collection: 'knots_en_all_2026-08' });
   const { screen } = await open('/wiki/knots_en_all_2026-08/Bowline', {
     'GET /api/v1/article/knots_en_all_2026-08/Bowline': old,
   });
@@ -148,7 +148,7 @@ test('Original view shows kiwix-serve’s page in a sandbox, and back', async ()
   await expect.element(screen.getByText('Old.')).toBeVisible();
 });
 
-test('a book’s own URL shows its main page', async () => {
+test('a collection’s own URL shows its main page', async () => {
   const { screen, f } = await open('/wiki/knots_en_all', {
     'GET /api/v1/article/knots_en_all/': articleFixture({ path: 'Main_Page', title: 'Knots' }),
   });
@@ -156,7 +156,7 @@ test('a book’s own URL shows its main page', async () => {
   expect(f.calls[0].url).toBe('/api/v1/article/knots_en_all/');
 });
 
-test('a book without a main page offers no search', async () => {
+test('a collection without a main page offers no search', async () => {
   const { screen } = await open('/wiki/knots_en_all', {
     'GET /api/v1/article/knots_en_all/': json({ error: 'knots_en_all has no main page' }, 404),
   });
@@ -172,7 +172,7 @@ test('a missing article offers a search for its title', async () => {
   await expect.element(screen.getByText('no such article')).toBeVisible();
   await expect
     .element(screen.getByRole('link', { name: 'Search for “Running bowline”' }))
-    .toHaveAttribute('href', '/search?q=Running+bowline&book=knots_en_all');
+    .toHaveAttribute('href', '/search?q=Running+bowline&collection=knots_en_all');
   expect(document.title).toBe('Article not found – Lorehouse');
 });
 
@@ -222,7 +222,7 @@ test('signed in, it shows bookmarks and records the visit once', async () => {
   await expect.element(screen.getByRole('button', { name: '☆ Bookmark' })).toBeEnabled();
   await expect.poll(() => f.to('POST', '/api/me/history')).toHaveLength(1);
   expect(f.to('POST', '/api/me/history')[0].body).toEqual({
-    book: 'knots_en_all_2026-10',
+    collection: 'knots_en_all_2026-10',
     path: 'Bowline',
     title: 'Bowline',
   });

@@ -8,21 +8,21 @@ The transport is streamable HTTP, without sessions: every request stands alone a
 
 ## Tools
 
-| Tool             | Arguments                                           | Returns                                                                          |
-| ---------------- | --------------------------------------------------- | -------------------------------------------------------------------------------- |
-| `list_books`     |                                                     | Installed books and versions                                                     |
-| `suggest_titles` | `prefix`, `book?`, `limit?` (≤ 20)                  | Articles whose title starts with `prefix`; tolerates typos                       |
-| `search`         | `query`, `book?`, `limit?` (≤ 20)                   | Full-text matches with snippets (default book: the largest)                      |
-| `get_summary`    | `book`, `path`                                      | The introduction as plain text                                                   |
-| `get_sections`   | `book`, `path`                                      | The table of contents, with section ids                                          |
-| `get_article`    | `book`, `path`, `section?`, `max_chars?`, `offset?` | Markdown, 8,000 characters at a time (up to 50,000); continue with `next_offset` |
-| `random_article` | `book?`                                             | A random article                                                                 |
+| Tool               | Arguments                                                 | Returns                                                                          |
+| ------------------ | --------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| `list_collections` |                                                           | Installed collections and versions                                               |
+| `suggest_titles`   | `prefix`, `collection?`, `limit?` (≤ 20)                  | Articles whose title starts with `prefix`; tolerates typos                       |
+| `search`           | `query`, `collection?`, `limit?` (≤ 20)                   | Full-text matches with snippets (default collection: the largest)                |
+| `get_summary`      | `collection`, `path`                                      | The introduction as plain text                                                   |
+| `get_sections`     | `collection`, `path`                                      | The table of contents, with section ids                                          |
+| `get_article`      | `collection`, `path`, `section?`, `max_chars?`, `offset?` | Markdown, 8,000 characters at a time (up to 50,000); continue with `next_offset` |
+| `random_article`   | `collection?`                                             | A random article                                                                 |
 
-Books are named as in `list_books`: `wikipedia_en_all_maxi` is always the newest version, and a dated name
+Collections are named as in `list_collections`: `wikipedia_en_all_maxi` is always the newest version, and a dated name
 (`wikipedia_en_all_maxi_2026-08`) is one version. Every article result carries its Lorehouse `url`, the original
 `source_url`, the `license` and the attribution text; Wikipedia is CC BY-SA, so keep them when you quote.
 
-There's also a resource template, `lorehouse://{book}/{+path}`, which returns a whole article as Markdown (e.g.
+There's also a resource template, `lorehouse://{collection}/{+path}`, which returns a whole article as Markdown (e.g.
 `lorehouse://wikipedia_en_all_maxi/Bowline`).
 
 ## Connect a client

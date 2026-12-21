@@ -58,7 +58,7 @@ beforeEach(() => {
   Object.assign(admin, {
     status: null,
     settings: null,
-    index: { book: '', progress: 0 },
+    index: { collection: '', progress: 0 },
     logs: [],
     auditVersion: 0,
     live: false,
@@ -283,10 +283,10 @@ describe('live events', () => {
     admin.status = statusFixture();
     es.emit('progress', { updater: { running: true, phase: 'download', done: 5, total: 10 } });
     expect(admin.status.updater).toEqual({ running: true, phase: 'download', done: 5, total: 10 });
-    expect(admin.index).toEqual({ book: '', progress: 0 });
+    expect(admin.index).toEqual({ collection: '', progress: 0 });
 
-    es.emit('progress', { index: { book: 'knots', progress: 0.5 } });
-    expect(admin.index).toEqual({ book: 'knots', progress: 0.5 });
+    es.emit('progress', { index: { collection: 'knots', progress: 0.5 } });
+    expect(admin.index).toEqual({ collection: 'knots', progress: 0.5 });
     expect(admin.status.updater?.done).toBe(5);
   });
 

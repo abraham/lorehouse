@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 
 // The image runs with wikipedia_en_knots_maxi and a fake OIDC provider whose
 // sign-in page lists ada (admins) and bob (no groups).
-const book = 'wikipedia_en_knots_maxi';
+const collection = 'wikipedia_en_knots_maxi';
 
 async function signIn(page: Page, user: 'ada' | 'bob') {
   await page.getByRole('link', { name: 'Sign in', exact: true }).click();
@@ -18,43 +18,43 @@ test('typeahead suggests titles, with typos, and opens the reader', async ({ pag
   await expect(page.getByRole('option').first()).toContainText('Bowline');
   await box.press('ArrowDown');
   await box.press('Enter');
-  await expect(page).toHaveURL(`/wiki/${book}/Bowline`);
+  await expect(page).toHaveURL(`/wiki/${collection}/Bowline`);
   await expect(page.getByRole('heading', { level: 1, name: 'Bowline' })).toBeVisible();
 });
 
 test('search results open the reader, with contents and the original view', async ({ page }) => {
-  await page.goto(`/search?q=bowline&book=${book}`);
+  await page.goto(`/search?q=bowline&collection=${collection}`);
   await expect(page.getByRole('heading', { name: 'Results for “bowline”' })).toBeVisible();
   const first = page.locator('.results a').first();
   const title = await first.textContent();
   await first.click();
   await expect(page.getByRole('heading', { level: 1, name: title ?? '' })).toBeVisible();
 
-  await page.goto(`/wiki/${book}/Bowline`);
+  await page.goto(`/wiki/${collection}/Bowline`);
   const contents = page.getByRole('complementary', { name: 'Contents' });
   await expect(contents.getByRole('link', { name: 'History' })).toBeVisible();
   // Internal links stay in the app.
   await page.locator('.article-body a[href^="/wiki/"]').first().click();
-  await expect(page).toHaveURL(new RegExp(`/wiki/${book}/`));
+  await expect(page).toHaveURL(new RegExp(`/wiki/${collection}/`));
 
-  await page.goto(`/wiki/${book}/Bowline`);
+  await page.goto(`/wiki/${collection}/Bowline`);
   await page.getByRole('button', { name: 'Original view' }).click();
   const frame = page.locator('iframe.original');
   await expect(frame).toHaveAttribute('sandbox', 'allow-scripts allow-popups');
-  await expect(frame).toHaveAttribute('src', `/kiwix/content/${book}_2026-10/Bowline`);
+  await expect(frame).toHaveAttribute('src', `/kiwix/content/${collection}_2026-10/Bowline`);
 });
 
 test('anonymous readers are invited to sign in to bookmark', async ({ page }) => {
-  await page.goto(`/wiki/${book}/Bowline`);
+  await page.goto(`/wiki/${collection}/Bowline`);
   await expect(page.getByRole('link', { name: 'Sign in to bookmark' })).toBeVisible();
   const res = await page.request.get('/me', { maxRedirects: 0 });
   expect(res.status()).toBe(302);
 });
 
 test('a user bookmarks an article and finds it in their library; Settings is forbidden', async ({ page }) => {
-  await page.goto(`/wiki/${book}/Bowline`);
+  await page.goto(`/wiki/${collection}/Bowline`);
   await signIn(page, 'bob');
-  await expect(page).toHaveURL(`/wiki/${book}/Bowline`); // sign-in returns to the article
+  await expect(page).toHaveURL(`/wiki/${collection}/Bowline`); // sign-in returns to the article
 
   const bookmark = page.getByRole('button', { name: '☆ Bookmark' });
   await bookmark.click();
@@ -105,7 +105,7 @@ test('an admin manages the library in Settings', async ({ page }) => {
   const mcp = () =>
     page.request.post('/mcp', {
       headers: { Accept: 'application/json, text/event-stream' },
-      data: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'list_books', arguments: {} } },
+      data: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'list_collections', arguments: {} } },
     });
   expect((await mcp()).status()).toBe(200);
   await page.getByRole('link', { name: 'MCP', exact: true }).click();
@@ -127,7 +127,7 @@ async function delay(page: Page, url: string | RegExp, ms: number) {
 }
 
 test("the next article never shows (or deletes) the previous article's bookmark", async ({ page }) => {
-  await page.goto(`/wiki/${book}/Bowline`);
+  await page.goto(`/wiki/${collection}/Bowline`);
   await signIn(page, 'ada');
   if (await page.getByRole('button', { name: '☆ Bookmark' }).isVisible()) {
     await page.getByRole('button', { name: '☆ Bookmark' }).click();
@@ -145,7 +145,7 @@ test("the next article never shows (or deletes) the previous article's bookmark"
 
 test('a slow answer to an earlier search never replaces the current results', async ({ page }) => {
   await delay(page, /\/api\/v1\/search\?.*q=bowline/, 2000);
-  await page.goto(`/search?q=bowline&book=${book}`);
+  await page.goto(`/search?q=bowline&collection=${collection}`);
   const box = page.getByRole('combobox', { name: 'Search', exact: true });
   await box.fill('sheet bend');
   await box.press('Enter');
@@ -158,7 +158,7 @@ test('a slow answer to an earlier search never replaces the current results', as
 });
 
 test('hovering prefetches only the link the pointer rests on', async ({ page }) => {
-  await page.goto(`/wiki/${book}/Bowline`);
+  await page.goto(`/wiki/${collection}/Bowline`);
   const links = page.locator('.article-body a[href^="/wiki/"]');
   await expect(links.first()).toBeVisible();
   const prefetches: string[] = [];
@@ -186,19 +186,19 @@ test('hovering prefetches only the link the pointer rests on', async ({ page }) 
   expect(prefetches).toHaveLength(1);
 });
 
-const serverDefaultBook = (p: Page) =>
+const serverDefaultCollection = (p: Page) =>
   p.evaluate(async () => {
     const res = await fetch('/api/me/preferences', { cache: 'no-store' });
-    return ((await res.json()) as { default_book: string }).default_book;
+    return ((await res.json()) as { default_collection: string }).default_collection;
   });
 
 // Preferences sync across devices: a device with nothing stored yet takes the
-// default book from the server, and never writes its own empty one back.
-test('a new device keeps the default book chosen on another', async ({ page, browser }) => {
+// default collection from the server, and never writes its own empty one back.
+test('a new device keeps the default collection chosen on another', async ({ page, browser }) => {
   await page.goto('/');
   await signIn(page, 'bob');
-  await page.getByLabel('Search in').selectOption(book);
-  await expect.poll(() => serverDefaultBook(page)).toBe(book);
+  await page.getByLabel('Search in').selectOption(collection);
+  await expect.poll(() => serverDefaultCollection(page)).toBe(collection);
 
   // A second browser: empty localStorage, so Home renders before the
   // server's preferences arrive.
@@ -208,19 +208,19 @@ test('a new device keeps the default book chosen on another', async ({ page, bro
   await signIn(second, 'bob');
   await expect(second.getByLabel('Account menu')).toBeVisible();
   await second.waitForTimeout(500); // room for a stray write to land
-  expect(await serverDefaultBook(second)).toBe(book);
-  await expect(second.getByLabel('Search in')).toHaveValue(book);
+  expect(await serverDefaultCollection(second)).toBe(collection);
+  await expect(second.getByLabel('Search in')).toHaveValue(collection);
 
   // The same for the account page, opened directly with nothing stored.
   await second.evaluate(() => localStorage.clear());
   await second.goto(new URL('/me/account', page.url()).href);
-  await expect(second.getByLabel('Default book')).toHaveValue(book);
+  await expect(second.getByLabel('Default collection')).toHaveValue(collection);
   await second.waitForTimeout(500);
-  expect(await serverDefaultBook(second)).toBe(book);
+  expect(await serverDefaultCollection(second)).toBe(collection);
 
   await second.goto(new URL('/', page.url()).href);
   await second.getByLabel('Search in').selectOption('');
-  await expect.poll(() => serverDefaultBook(second)).toBe('');
+  await expect.poll(() => serverDefaultCollection(second)).toBe('');
   await other.close();
 });
 
@@ -240,7 +240,7 @@ test('a page whose chunk fails to load offers a reload', async ({ page }) => {
 
 test("the reader's title, contents and display menu follow the page", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
-  await page.goto(`/wiki/${book}/Bowline`);
+  await page.goto(`/wiki/${collection}/Bowline`);
   await expect(page).toHaveTitle('Bowline – Lorehouse');
   const history = page.getByRole('complementary', { name: 'Contents' }).getByRole('link', { name: 'History' });
   await expect(history).toBeVisible();
@@ -254,7 +254,7 @@ test("the reader's title, contents and display menu follow the page", async ({ p
   await page.getByLabel('Theme').selectOption('dark');
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
 
-  await page.goto(`/wiki/${book}/No_such_article`);
+  await page.goto(`/wiki/${collection}/No_such_article`);
   await expect(page.getByRole('heading', { name: 'Article not found' })).toBeVisible();
   await expect(page).toHaveTitle('Article not found – Lorehouse');
 });
@@ -266,10 +266,10 @@ test('suggestions, results and menus work from the keyboard', async ({ page }) =
   await expect(page.getByRole('option').first()).toContainText('Bowline');
   await expect(page.getByRole('listbox').getByRole('link')).toHaveCount(0);
   await page.getByRole('option').first().click();
-  await expect(page).toHaveURL(`/wiki/${book}/Bowline`);
+  await expect(page).toHaveURL(`/wiki/${collection}/Bowline`);
 
   // The arrow keys scroll the results page until a result has focus.
-  await page.goto(`/search?q=bowline&book=${book}`);
+  await page.goto(`/search?q=bowline&collection=${collection}`);
   const results = page.locator('.results a');
   await expect(results.nth(1)).toBeVisible();
   await page.keyboard.press('ArrowDown');
@@ -297,7 +297,7 @@ test('suggestions, results and menus work from the keyboard', async ({ page }) =
 });
 
 test('language names, themes and failed requests show', async ({ page }) => {
-  // Books are grouped by language name, from the ZIM's ISO 639-3 code.
+  // Collections are grouped by language name, from the ZIM's ISO 639-3 code.
   await page.goto('/');
   await expect(page.getByLabel('Search in').locator('optgroup[label="English"]')).toHaveCount(1);
 
@@ -305,7 +305,7 @@ test('language names, themes and failed requests show', async ({ page }) => {
   const background = () => page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor);
   await page.emulateMedia({ colorScheme: 'dark' });
   await expect.poll(background).toBe('rgb(22, 27, 31)');
-  await page.goto(`/wiki/${book}/Bowline`);
+  await page.goto(`/wiki/${collection}/Bowline`);
   await page.getByLabel('Display settings').click();
   await page.getByLabel('Theme').selectOption('light');
   await expect.poll(background).toBe('rgb(246, 241, 231)');
@@ -318,7 +318,7 @@ test('language names, themes and failed requests show', async ({ page }) => {
   // A failed bookmark check or preferences sync says so instead of looking fine.
   await signIn(page, 'bob');
   await page.route('**/api/me/bookmarks/check?*', (r) => r.fulfill({ status: 500, json: { error: 'boom' } }));
-  await page.goto(`/wiki/${book}/Sheet_bend`);
+  await page.goto(`/wiki/${collection}/Sheet_bend`);
   await expect(page.getByRole('alert')).toContainText('Couldn’t check this article’s bookmarks');
 
   await page.route('**/api/me/preferences', (r) =>
@@ -340,30 +340,30 @@ test('the clean view keeps the wiki layout', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.emulateMedia({ colorScheme: 'dark' });
 
-  await page.goto(`/wiki/${book}/Knot`);
+  await page.goto(`/wiki/${collection}/Knot`);
   await expect.poll(() => style('figure.mw-halign-right', 'float')).toBe('right');
   expect(await style('figure.mw-halign-right > figcaption', 'display')).toBe('table-caption');
 
-  await page.goto(`/wiki/${book}/Handcuff_knot`);
+  await page.goto(`/wiki/${collection}/Handcuff_knot`);
   await expect.poll(() => style('ul.gallery', 'display')).toBe('flex');
 
-  await page.goto(`/wiki/${book}/Virtual_knot`);
+  await page.goto(`/wiki/${collection}/Virtual_knot`);
   await expect.poll(() => style('.mwe-math-mathml-a11y', 'width')).toBe('1px');
   expect(await style('.mwe-math-fallback-image-inline', 'filter')).toBe('invert(1) hue-rotate(180deg)');
 
   // Too narrow to float: figures go between paragraphs.
   await page.setViewportSize({ width: 390, height: 800 });
-  await page.goto(`/wiki/${book}/Knot`);
+  await page.goto(`/wiki/${collection}/Knot`);
   await expect.poll(() => style('figure.mw-halign-right', 'float')).toBe('none');
 });
 
-test('the Books page lists the library and opens a book’s main page', async ({ page }) => {
+test('the Collections page lists the library and opens a collection’s main page', async ({ page }) => {
   await page.goto('/');
-  await page.getByRole('link', { name: 'Books', exact: true }).click();
-  await expect(page).toHaveURL('/books');
+  await page.getByRole('link', { name: 'Collections', exact: true }).click();
+  await expect(page).toHaveURL('/collections');
   await page.reload(); // the server serves the app here too
   await page.getByRole('link', { name: 'Knots by Wikipedia' }).click();
-  await expect(page).toHaveURL(`/wiki/${book}`);
+  await expect(page).toHaveURL(`/wiki/${collection}`);
   // The main page's article cards: masonry columns, titles over the pictures.
   const card = page.locator('.article-body a.item').first();
   await expect(card).toBeVisible();

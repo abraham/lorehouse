@@ -69,11 +69,11 @@ func TestSupervisorReadyReloadStop(t *testing.T) {
 
 	rctx, rcancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer rcancel()
-	if has, err := s.HasBook(t.Context(), "book_2026-01"); err != nil || has {
-		t.Fatalf("HasBook before reload = %v, %v", has, err)
+	if has, err := s.HasCollection(t.Context(), "collection_2026-01"); err != nil || has {
+		t.Fatalf("HasCollection before reload = %v, %v", has, err)
 	}
 	if err := s.Reload(rctx, func(ctx context.Context) bool {
-		has, _ := s.HasBook(ctx, "book_2026-01")
+		has, _ := s.HasCollection(ctx, "collection_2026-01")
 		return has && hups(s) == "1"
 	}); err != nil {
 		t.Fatalf("Reload: %v", err)

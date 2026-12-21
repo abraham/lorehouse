@@ -1,4 +1,4 @@
-import type { Article, ArticleRef, Book, SearchResults, Suggestion } from './types';
+import type { Article, ArticleRef, Collection, SearchResults, Suggestion } from './types';
 
 export class ApiError extends Error {
   constructor(
@@ -29,22 +29,24 @@ export function escapePath(path: string): string {
   return path.split('/').map(encodeURIComponent).join('/');
 }
 
-/** The reader's URL for an article; without a path, for the book's main page. */
-export function wikiURL(book: string, path = ''): string {
-  return path ? `/wiki/${encodeURIComponent(book)}/${escapePath(path)}` : `/wiki/${encodeURIComponent(book)}`;
+/** The reader's URL for an article; without a path, for the collection's main page. */
+export function wikiURL(collection: string, path = ''): string {
+  return path
+    ? `/wiki/${encodeURIComponent(collection)}/${escapePath(path)}`
+    : `/wiki/${encodeURIComponent(collection)}`;
 }
 
-export function articleURL(book: string, path: string): string {
-  return `/api/v1/article/${encodeURIComponent(book)}/${escapePath(path)}`;
+export function articleURL(collection: string, path: string): string {
+  return `/api/v1/article/${encodeURIComponent(collection)}/${escapePath(path)}`;
 }
 
-/** Splits a reader URL path, /wiki/{book}/{path…}, into its parts. The path is
- * empty for /wiki/{book}: the book's main page. */
-export function parseWikiPath(pathname: string): { book: string; path: string } | null {
+/** Splits a reader URL path, /wiki/{collection}/{path…}, into its parts. The path is
+ * empty for /wiki/{collection}: the collection's main page. */
+export function parseWikiPath(pathname: string): { collection: string; path: string } | null {
   const m = /^\/wiki\/([^/]+)(?:\/(.*))?$/.exec(pathname);
   if (!m) return null;
   try {
-    return { book: decodeURIComponent(m[1]), path: (m[2] ?? '').split('/').map(decodeURIComponent).join('/') };
+    return { collection: decodeURIComponent(m[1]), path: (m[2] ?? '').split('/').map(decodeURIComponent).join('/') };
   } catch {
     return null;
   }
@@ -57,15 +59,17 @@ function query(params: Record<string, string | number | undefined>): string {
 }
 
 export const content = {
-  books: () => request<{ books: Book[] }>('/api/v1/books').then((r) => r.books),
-  suggest: (q: string, book: string | undefined, limit: number, signal?: AbortSignal) =>
-    request<{ results: Suggestion[] }>(`/api/v1/suggest?${query({ q, book, limit })}`, { signal }).then(
+  collections: () => request<{ collections: Collection[] }>('/api/v1/collections').then((r) => r.collections),
+  suggest: (q: string, collection: string | undefined, limit: number, signal?: AbortSignal) =>
+    request<{ results: Suggestion[] }>(`/api/v1/suggest?${query({ q, collection, limit })}`, { signal }).then(
       (r) => r.results,
     ),
-  search: (q: string, book: string, start: number, count: number, signal?: AbortSignal) =>
-    request<SearchResults>(`/api/v1/search?${query({ q, book, start, count })}`, { signal }),
-  article: (book: string, path: string, signal?: AbortSignal) => request<Article>(articleURL(book, path), { signal }),
-  random: (book?: string) => request<ArticleRef>(`/api/v1/random?${query({ book })}`, { cache: 'no-store' }),
+  search: (q: string, collection: string, start: number, count: number, signal?: AbortSignal) =>
+    request<SearchResults>(`/api/v1/search?${query({ q, collection, start, count })}`, { signal }),
+  article: (collection: string, path: string, signal?: AbortSignal) =>
+    request<Article>(articleURL(collection, path), { signal }),
+  random: (collection?: string) =>
+    request<ArticleRef>(`/api/v1/random?${query({ collection })}`, { cache: 'no-store' }),
 };
 
 const prefetched = new Set<string>();
@@ -83,7 +87,7 @@ export function prefetchArticle(href: string) {
   if (prefetching >= maxPrefetching || Date.now() < prefetchPausedUntil) return;
   const parts = parseWikiPath(new URL(href, location.href).pathname);
   if (!parts) return;
-  const url = articleURL(parts.book, parts.path);
+  const url = articleURL(parts.collection, parts.path);
   if (prefetched.has(url) || prefetched.size > 200) return;
   prefetched.add(url);
   prefetching++;

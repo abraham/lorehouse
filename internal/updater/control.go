@@ -72,7 +72,7 @@ func (u *Updater) checkInstalled(file string) error {
 	if err != nil {
 		return err
 	}
-	if !slices.ContainsFunc(lib.Books, func(b kiwix.Book) bool { return filepath.Base(b.Path) == file }) {
+	if !slices.ContainsFunc(lib.Collections, func(b kiwix.Collection) bool { return filepath.Base(b.Path) == file }) {
 		return ErrNotInstalled
 	}
 	return nil
@@ -95,23 +95,23 @@ func (u *Updater) DeleteVersion(ctx context.Context, file string) error {
 	if err != nil {
 		return err
 	}
-	idx := slices.IndexFunc(lib.Books, func(b kiwix.Book) bool { return filepath.Base(b.Path) == file })
+	idx := slices.IndexFunc(lib.Collections, func(b kiwix.Collection) bool { return filepath.Base(b.Path) == file })
 	if idx < 0 {
 		return ErrNotInstalled
 	}
-	b := lib.Books[idx]
+	b := lib.Collections[idx]
 	for _, p := range u.cfg.Settings.Get().Packs {
 		if p.Name != b.Name || p.Flavour != b.Flavour {
 			continue
 		}
-		versions := packBooks(lib, opds.Release{Name: p.Name, Flavour: p.Flavour, Lang: b.Language})
-		newest := slices.MaxFunc(versions, func(x, y kiwix.Book) int { return strings.Compare(versionKey(x), versionKey(y)) })
+		versions := packCollections(lib, opds.Release{Name: p.Name, Flavour: p.Flavour, Lang: b.Language})
+		newest := slices.MaxFunc(versions, func(x, y kiwix.Collection) int { return strings.Compare(versionKey(x), versionKey(y)) })
 		if newest.Path == b.Path {
 			return ErrNewest
 		}
 	}
 	ctx = context.WithoutCancel(ctx) // finish once started: library.xml, reload and files go together
-	if err := u.removeBook(ctx, b); err != nil {
+	if err := u.removeCollection(ctx, b); err != nil {
 		return err
 	}
 	if err := u.cfg.Store.Unpin(ctx, file); err != nil {

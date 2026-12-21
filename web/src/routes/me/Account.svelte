@@ -3,7 +3,7 @@
   import { send, session, signOut } from '../../lib/session.svelte';
   import { prefs, prefsSync, savePrefs } from '../../lib/prefs.svelte';
   import type { Preferences } from '../../lib/types';
-  import BookPicker from '../../components/BookPicker.svelte';
+  import CollectionPicker from '../../components/CollectionPicker.svelte';
 
   let notice = $state('');
 
@@ -74,9 +74,9 @@
     </select>
   </label>
   <label>
-    Default book <BookPicker
-      bind:value={() => prefs.default_book, (book) => savePrefs({ default_book: book })}
-      label="Default book"
+    Default collection <CollectionPicker
+      bind:value={() => prefs.default_collection, (collection) => savePrefs({ default_collection: collection })}
+      label="Default collection"
       all="The largest installed"
     />
   </label>

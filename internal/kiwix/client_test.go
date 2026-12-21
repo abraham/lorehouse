@@ -104,7 +104,7 @@ func TestClientMainPage(t *testing.T) {
 		t.Errorf("MainPage = %q %v, want the redirect's path with its namespace", p, err)
 	}
 	if _, err := c.MainPage(t.Context(), "gone_2026-10"); !errors.Is(err, ErrNotFound) {
-		t.Errorf("MainPage of a missing book = %v, want ErrNotFound", err)
+		t.Errorf("MainPage of a missing collection = %v, want ErrNotFound", err)
 	}
 	if _, err := c.MainPage(t.Context(), "odd_2026-10"); err == nil || errors.Is(err, ErrNotFound) {
 		t.Errorf("MainPage without a redirect = %v, want an error", err)

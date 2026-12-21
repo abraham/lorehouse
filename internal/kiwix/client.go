@@ -163,10 +163,10 @@ type rss struct {
 	} `xml:"channel"`
 }
 
-// Search runs a full-text search over books (dated names).
-func (c *Client) Search(ctx context.Context, q string, books []string, start, count int) (SearchResult, error) {
+// Search runs a full-text search over collections (dated names).
+func (c *Client) Search(ctx context.Context, q string, collections []string, start, count int) (SearchResult, error) {
 	v := url.Values{"pattern": {q}, "format": {"xml"}, "start": {strconv.Itoa(start)}, "pageLength": {strconv.Itoa(count)}}
-	v["books.name"] = books
+	v["books.name"] = collections
 	resp, err := c.get(ctx, "/search", v)
 	if err != nil {
 		return SearchResult{}, err
@@ -206,7 +206,7 @@ type Suggestion struct {
 	Path  string `json:"path"`
 }
 
-// Suggest is kiwix-serve's own title suggestion, for books without a title
+// Suggest is kiwix-serve's own title suggestion, for collections without a title
 // index. Its "containing …" full-text shortcuts are dropped, and the
 // HTML-escaped strings it sends are unescaped.
 func (c *Client) Suggest(ctx context.Context, dated, term string, count int) ([]Suggestion, error) {
@@ -233,7 +233,7 @@ func (c *Client) Suggest(ctx context.Context, dated, term string, count int) ([]
 	return out, nil
 }
 
-// Random returns the path of a random article in a book.
+// Random returns the path of a random article in a collection.
 func (c *Client) Random(ctx context.Context, dated string) (string, error) {
 	resp, err := c.get(ctx, "/random", url.Values{"content": {dated}})
 	if err != nil {
@@ -246,8 +246,8 @@ func (c *Client) Random(ctx context.Context, dated string) (string, error) {
 	return "", fmt.Errorf("kiwix-serve random answered %d", resp.StatusCode)
 }
 
-// MainPage returns the path of a book's main page: kiwix-serve redirects the
-// book's own URL to it, with the namespace old ZIMs need (A/Main_Page).
+// MainPage returns the path of a collection's main page: kiwix-serve redirects the
+// collection's own URL to it, with the namespace old ZIMs need (A/Main_Page).
 func (c *Client) MainPage(ctx context.Context, dated string) (string, error) {
 	resp, err := c.get(ctx, "/content/"+url.PathEscape(dated), nil)
 	if err != nil {
@@ -273,9 +273,9 @@ func (c *Client) Up(ctx context.Context) bool {
 	return resp.StatusCode == http.StatusOK
 }
 
-// HasBook reports whether kiwix-serve's catalog lists the book with this URL
+// HasCollection reports whether kiwix-serve's catalog lists the collection with this URL
 // name, i.e. whether a reload has taken effect.
-func (c *Client) HasBook(ctx context.Context, urlName string) (bool, error) {
+func (c *Client) HasCollection(ctx context.Context, urlName string) (bool, error) {
 	resp, err := c.get(ctx, "/catalog/v2/entries", url.Values{"count": {"-1"}})
 	if err != nil {
 		return false, err

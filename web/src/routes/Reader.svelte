@@ -1,6 +1,13 @@
 <script lang="ts">
   import { ApiError, content, escapePath, parseWikiPath, wikiURL } from '../lib/api';
-  import { bookName, findBook, library, packName, versionDate, versionsOf } from '../lib/books.svelte';
+  import {
+    collectionName,
+    findCollection,
+    library,
+    packName,
+    versionDate,
+    versionsOf,
+  } from '../lib/collections.svelte';
   import { loginURL, route } from '../lib/router.svelte';
   import { send, session } from '../lib/session.svelte';
   import type { Article } from '../lib/types';
@@ -24,7 +31,7 @@
     error = null;
     original = false;
     content
-      .article(t.book, t.path, ctl.signal)
+      .article(t.collection, t.path, ctl.signal)
       .then((a) => {
         if (ctl.signal.aborted) return; // another article was opened meanwhile
         article = a;
@@ -62,12 +69,12 @@
     const key = `${a.version}/${a.path}`;
     if (key === recorded) return;
     recorded = key;
-    send('POST', '/api/me/history', { book: a.version, path: a.path, title: a.title }).catch(() => {}); // best effort
+    send('POST', '/api/me/history', { collection: a.version, path: a.path, title: a.title }).catch(() => {}); // best effort
   });
 
   const versions = $derived(article && library.loaded ? versionsOf(article.version) : []);
-  const newest = $derived(article ? findBook(packName(article.version)) : undefined);
-  const isOld = $derived(!!article && !!newest && newest.book !== article.version);
+  const newest = $derived(article ? findCollection(packName(article.version)) : undefined);
+  const isOld = $derived(!!article && !!newest && newest.collection !== article.version);
   const originalURL = $derived(
     article ? `/kiwix/content/${encodeURIComponent(article.version)}/${escapePath(article.path)}` : '',
   );
@@ -87,7 +94,7 @@
         <p>{error.message}</p>
         {#if searchTitle}
           <p>
-            <a href="/search?{new URLSearchParams({ q: searchTitle, book: target?.book ?? '' })}">
+            <a href="/search?{new URLSearchParams({ q: searchTitle, collection: target?.collection ?? '' })}">
               Search for “{searchTitle}”
             </a>
           </p>
@@ -110,13 +117,13 @@
     <article class={{ dimmed: loading }}>
       <div class="tools">
         <span class="version">
-          {findBook(article.version)?.title ?? article.book}
+          {findCollection(article.version)?.title ?? article.collection}
           {#if versionDate(article.version)}· {versionDate(article.version)}{/if}
           {#if versions.length > 1}
             · switch to
-            {#each versions.filter((v) => v.book !== article?.version) as v, i (v.book)}
-              {i ? ', ' : ''}<a href={wikiURL(v.latest ? bookName(v) : v.book, article.path)}>
-                {versionDate(v.book) || v.book}
+            {#each versions.filter((v) => v.collection !== article?.version) as v, i (v.collection)}
+              {i ? ', ' : ''}<a href={wikiURL(v.latest ? collectionName(v) : v.collection, article.path)}>
+                {versionDate(v.collection) || v.collection}
               </a>
             {/each}
           {/if}
@@ -138,7 +145,7 @@
       {#if isOld && newest}
         <p class="banner">
           You’re reading the {versionDate(article.version)} version.
-          <a href={wikiURL(bookName(newest), article.path)}>Open the newest</a>
+          <a href={wikiURL(collectionName(newest), article.path)}>Open the newest</a>
         </p>
       {/if}
       {#if article.redirected_from}

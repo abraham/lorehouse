@@ -1,7 +1,7 @@
 // Runs before every test file: resets the shared app state around each test.
 import { afterEach, beforeEach, vi } from 'vitest';
 import { cleanup } from 'vitest-browser-svelte';
-import { library } from '../lib/books.svelte';
+import { library } from '../lib/collections.svelte';
 import { prefs, prefsSync } from '../lib/prefs.svelte';
 import { sync } from '../lib/router.svelte';
 import { session } from '../lib/session.svelte';
@@ -11,10 +11,10 @@ const start = location.pathname + location.search;
 beforeEach(() => {
   session.status = 'checking';
   session.me = null;
-  library.books = [];
+  library.collections = [];
   library.loaded = false;
   library.error = '';
-  Object.assign(prefs, { theme: 'system', font_size: 18, width: 'normal', default_book: '' });
+  Object.assign(prefs, { theme: 'system', font_size: 18, width: 'normal', default_collection: '' });
   prefsSync.error = '';
 });
 

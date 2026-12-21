@@ -123,8 +123,8 @@ func newApp(ctx context.Context, cfg config.Config, log *slog.Logger, hub *admin
 	}
 	var catalog atomic.Pointer[kiwix.Catalog]
 	catalog.Store(kiwix.NewCatalog(lib))
-	log.Info("library loaded", "books", catalog.Load().Len())
-	a.metrics.BooksInstalled(len(lib.Books))
+	log.Info("library loaded", "collections", catalog.Load().Len())
+	a.metrics.CollectionsInstalled(len(lib.Collections))
 	if free, err := disk.Free(cfg.DataDir); err == nil {
 		a.metrics.DiskFree(free)
 	}

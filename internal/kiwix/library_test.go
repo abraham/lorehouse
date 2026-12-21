@@ -14,20 +14,20 @@ func TestReadLibrary(t *testing.T) {
 		t.Fatal(err)
 	}
 	abs, _ := filepath.Abs("testdata/zim/wikipedia_en_knots_maxi_2026-07.zim")
-	if len(lib.Books) != 3 || lib.Books[0].Path != abs || lib.Books[2].Path != "/srv/other/stackexchange_en_cooking.zim" {
-		t.Fatalf("paths not resolved against the library directory: %+v", lib.Books)
+	if len(lib.Collections) != 3 || lib.Collections[0].Path != abs || lib.Collections[2].Path != "/srv/other/stackexchange_en_cooking.zim" {
+		t.Fatalf("paths not resolved against the library directory: %+v", lib.Collections)
 	}
-	if lib.Books[0].Name != "wikipedia_en_knots" || lib.Books[0].Date != "2026-07-20" || lib.Books[0].Flavour != "maxi" {
-		t.Errorf("attributes: %+v", lib.Books[0])
+	if lib.Collections[0].Name != "wikipedia_en_knots" || lib.Collections[0].Date != "2026-07-20" || lib.Collections[0].Flavour != "maxi" {
+		t.Errorf("attributes: %+v", lib.Collections[0])
 	}
 }
 
 func TestURLName(t *testing.T) {
 	for path, want := range map[string]string{
 		"/data/zim/wikipedia_en_all_maxi_2026-08.zim": "wikipedia_en_all_maxi_2026-08",
-		"zim/my book+extra.zimaa":                     "my_bookplusextra",
+		"zim/my collection+extra.zimaa":               "my_collectionplusextra",
 	} {
-		if got := (Book{Path: path}).URLName(); got != want {
+		if got := (Collection{Path: path}).URLName(); got != want {
 			t.Errorf("URLName(%q) = %q, want %q", path, got, want)
 		}
 	}
@@ -60,7 +60,7 @@ func TestCatalogResolve(t *testing.T) {
 }
 
 func TestCatalogUndatedFileOwnsName(t *testing.T) {
-	c := NewCatalog(&Library{Books: []Book{{Path: "/z/foo.zim"}, {Path: "/z/foo_2026-01.zim"}}})
+	c := NewCatalog(&Library{Collections: []Collection{{Path: "/z/foo.zim"}, {Path: "/z/foo_2026-01.zim"}}})
 	if got, alias, _ := c.Resolve("foo"); got != "foo" || alias {
 		t.Errorf("Resolve(foo) = %q alias=%v, want the undated file itself", got, alias)
 	}
@@ -72,7 +72,7 @@ func TestEnsureLibrary(t *testing.T) {
 		t.Fatal(err)
 	}
 	lib, err := ReadLibrary(p)
-	if err != nil || len(lib.Books) != 0 {
+	if err != nil || len(lib.Collections) != 0 {
 		t.Fatalf("empty library: %v %v", lib, err)
 	}
 	if err := os.WriteFile(p, []byte("keep"), 0o644); err != nil {

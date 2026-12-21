@@ -148,9 +148,9 @@ func (u *Updater) register(ctx context.Context, rel opds.Release, final string, 
 	if err := u.cfg.Library.Add(ctx, final); err != nil {
 		return err
 	}
-	// Move the undated alias only once kiwix-serve has the new book, so it never
-	// points at a book kiwix-serve doesn't serve yet. If the reload fails, still
-	// move it: library.xml has the book, and the next kiwix-serve start loads it.
+	// Move the undated alias only once kiwix-serve has the new collection, so it never
+	// points at a collection kiwix-serve doesn't serve yet. If the reload fails, still
+	// move it: library.xml has the collection, and the next kiwix-serve start loads it.
 	rerr := u.reload(ctx, urlName(rel.File), true)
 	if err := u.libraryChanged(); err != nil {
 		return err
@@ -163,14 +163,14 @@ func (u *Updater) prune(ctx context.Context, s settings.Settings, rel opds.Relea
 	if err != nil {
 		return nil, err
 	}
-	doomed := planPrune(packBooks(lib, rel), s.Keep, pins)
+	doomed := planPrune(packCollections(lib, rel), s.Keep, pins)
 	if len(doomed) == 0 {
 		return nil, nil
 	}
 	u.setStatus(func(st *Status) { st.Phase = "prune" })
 	var pruned []string
 	for _, b := range doomed {
-		if err := u.removeBook(ctx, b); err != nil {
+		if err := u.removeCollection(ctx, b); err != nil {
 			return pruned, err
 		}
 		pruned = append(pruned, filepath.Base(b.Path))
@@ -179,20 +179,20 @@ func (u *Updater) prune(ctx context.Context, s settings.Settings, rel opds.Relea
 	return pruned, nil
 }
 
-// removeBook unregisters a book, then deletes its file (if Lorehouse manages
+// removeCollection unregisters a collection, then deletes its file (if Lorehouse manages
 // it) and its index.
-func (u *Updater) removeBook(ctx context.Context, b kiwix.Book) error {
+func (u *Updater) removeCollection(ctx context.Context, b kiwix.Collection) error {
 	if err := u.cfg.Library.Remove(ctx, b.ID); err != nil {
 		return err
 	}
-	// Unlike an add, move the alias off the old book before kiwix-serve drops it.
+	// Unlike an add, move the alias off the old collection before kiwix-serve drops it.
 	if err := u.libraryChanged(); err != nil {
 		return err
 	}
 	if err := u.reload(ctx, b.URLName(), false); err != nil {
 		return err
 	}
-	// Only delete files Lorehouse manages; a book registered from elsewhere is just unlisted.
+	// Only delete files Lorehouse manages; a collection registered from elsewhere is just unlisted.
 	if filepath.Dir(filepath.Clean(b.Path)) == filepath.Clean(u.cfg.ZimDir) {
 		if err := os.Remove(b.Path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
@@ -200,8 +200,8 @@ func (u *Updater) removeBook(ctx context.Context, b kiwix.Book) error {
 	}
 	if u.cfg.Indexes != nil {
 		if err := u.cfg.Indexes.Remove(b.Path); err != nil {
-			// Left over, it's deleted at the next start, as an index without a book.
-			u.cfg.Log.Warn("deleting the title index of a removed version", "book", b.URLName(), "err", err)
+			// Left over, it's deleted at the next start, as an index without a collection.
+			u.cfg.Log.Warn("deleting the title index of a removed version", "collection", b.URLName(), "err", err)
 		}
 	}
 	return nil
@@ -216,18 +216,18 @@ func (u *Updater) libraryChanged() error {
 		u.cfg.OnLibraryChange(lib)
 	}
 	if u.cfg.Metrics != nil {
-		u.cfg.Metrics.BooksInstalled(len(lib.Books))
+		u.cfg.Metrics.CollectionsInstalled(len(lib.Collections))
 	}
 	return nil
 }
 
-// reload tells kiwix-serve to reread library.xml and waits until the book is
+// reload tells kiwix-serve to reread library.xml and waits until the collection is
 // (or isn't) listed. When kiwix-serve isn't running, its next start reads the file anyway.
 func (u *Updater) reload(ctx context.Context, name string, want bool) error {
 	ctx, cancel := context.WithTimeout(ctx, u.cfg.ReloadTimeout)
 	defer cancel()
 	err := u.cfg.Server.Reload(ctx, func(ctx context.Context) bool {
-		has, err := u.cfg.Server.HasBook(ctx, name)
+		has, err := u.cfg.Server.HasCollection(ctx, name)
 		return err == nil && has == want
 	})
 	if errors.Is(err, kiwix.ErrNotRunning) {
@@ -238,7 +238,7 @@ func (u *Updater) reload(ctx context.Context, name string, want bool) error {
 }
 
 func libraryHas(lib *kiwix.Library, file string) bool {
-	for _, b := range lib.Books {
+	for _, b := range lib.Collections {
 		if filepath.Base(b.Path) == file {
 			return true
 		}
@@ -246,4 +246,4 @@ func libraryHas(lib *kiwix.Library, file string) bool {
 	return false
 }
 
-func urlName(file string) string { return kiwix.Book{Path: file}.URLName() }
+func urlName(file string) string { return kiwix.Collection{Path: file}.URLName() }

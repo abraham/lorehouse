@@ -46,14 +46,14 @@ test('savePrefs syncs when signed in, and reports a failed sync', async () => {
 
 test('loadServerPrefs takes the server’s and stores them', async () => {
   const f = mockFetch({
-    'GET /api/me/preferences': { theme: 'light', font_size: 16, width: 'normal', default_book: 'k' },
+    'GET /api/me/preferences': { theme: 'light', font_size: 16, width: 'normal', default_collection: 'k' },
   });
   await loadServerPrefs();
   expect(f.calls).toHaveLength(0); // signed out: nothing to load
   signIn();
   await loadServerPrefs();
-  expect(prefs).toMatchObject({ theme: 'light', default_book: 'k' });
-  expect(stored()).toMatchObject({ default_book: 'k' });
+  expect(prefs).toMatchObject({ theme: 'light', default_collection: 'k' });
+  expect(stored()).toMatchObject({ default_collection: 'k' });
 });
 
 test('loadServerPrefs keeps the local ones when the server fails', async () => {
@@ -65,7 +65,7 @@ test('loadServerPrefs keeps the local ones when the server fails', async () => {
 });
 
 test('storedPrefs reads this device’s over the defaults', () => {
-  expect(storedPrefs()).toEqual({ theme: 'system', font_size: 18, width: 'normal', default_book: '' });
+  expect(storedPrefs()).toEqual({ theme: 'system', font_size: 18, width: 'normal', default_collection: '' });
   localStorage.setItem('lorehouse.prefs', JSON.stringify({ theme: 'dark' }));
   expect(storedPrefs()).toMatchObject({ theme: 'dark', font_size: 18 });
   localStorage.setItem('lorehouse.prefs', '{not json');

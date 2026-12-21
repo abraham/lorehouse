@@ -46,7 +46,7 @@ func (m *Manager) Add(ctx context.Context, zimPath string) error {
 	return m.run(ctx, "add", zimPath)
 }
 
-// Remove unregisters a book by ID.
+// Remove unregisters a collection by ID.
 func (m *Manager) Remove(ctx context.Context, id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -69,7 +69,7 @@ func (m *Manager) Reconcile(ctx context.Context, zimDir string) (added, removed 
 	}
 	known := map[string]bool{}
 	var errs []error
-	for _, b := range lib.Books {
+	for _, b := range lib.Collections {
 		p := filepath.Clean(b.Path)
 		if _, err := os.Stat(p); errors.Is(err, fs.ErrNotExist) {
 			if err := m.Remove(ctx, b.ID); err != nil {

@@ -1,9 +1,9 @@
 <script lang="ts">
   import { content } from '../lib/api';
-  import { currentBooks, library } from '../lib/books.svelte';
+  import { currentCollections, library } from '../lib/collections.svelte';
   import { prefs, savePrefs } from '../lib/prefs.svelte';
   import { navigate } from '../lib/router.svelte';
-  import BookPicker from '../components/BookPicker.svelte';
+  import CollectionPicker from '../components/CollectionPicker.svelte';
   import SearchBox from '../components/SearchBox.svelte';
 
   let error = $state('');
@@ -13,7 +13,7 @@
     rolling = true;
     error = '';
     try {
-      navigate((await content.random(prefs.default_book || undefined)).url);
+      navigate((await content.random(prefs.default_collection || undefined)).url);
     } catch (err) {
       error = err instanceof Error ? err.message : String(err);
     } finally {
@@ -26,21 +26,21 @@
 
 <section class="hero">
   <h1>Lorehouse</h1>
-  {#if library.loaded && currentBooks().length === 0}
+  {#if library.loaded && currentCollections().length === 0}
     <p class="empty">
       {library.error
         ? `The library couldn’t be loaded: ${library.error}`
-        : 'No books are installed yet. Admins add packs in Settings.'}
+        : 'No collections are installed yet. Admins add packs in Settings.'}
     </p>
   {:else}
-    <SearchBox large autofocus book={prefs.default_book} />
+    <SearchBox large autofocus collection={prefs.default_collection} />
     <div class="row">
       <!-- Shows the synced preference and saves only what the user picks, so
            preferences arriving from the server are never written back over. -->
-      <BookPicker
-        bind:value={() => prefs.default_book, (book) => savePrefs({ default_book: book })}
+      <CollectionPicker
+        bind:value={() => prefs.default_collection, (collection) => savePrefs({ default_collection: collection })}
         label="Search in"
-        all="All books"
+        all="All collections"
       />
       <button class="secondary" onclick={random} disabled={rolling}>Random article</button>
     </div>

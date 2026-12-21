@@ -1,26 +1,26 @@
 <script lang="ts">
-  // Full-text results. A search always names one book: kiwix-serve can't
-  // search books in different languages together (the API answers 400).
+  // Full-text results. A search always names one collection: kiwix-serve can't
+  // search collections in different languages together (the API answers 400).
   import { content } from '../lib/api';
-  import { bookName, defaultBook, findBook, library } from '../lib/books.svelte';
+  import { collectionName, defaultCollection, findCollection, library } from '../lib/collections.svelte';
   import { navigate, param, route } from '../lib/router.svelte';
   import type { SearchHit } from '../lib/types';
 
   const pageSize = 20;
   const q = $derived((void route.search, param('q')));
-  const urlBook = $derived((void route.search, param('book')));
-  const book = $derived(library.loaded ? urlBook || defaultBook() : '');
+  const urlCollection = $derived((void route.search, param('collection')));
+  const collection = $derived(library.loaded ? urlCollection || defaultCollection() : '');
   let hits = $state<SearchHit[]>([]);
   let total = $state(0);
   let loading = $state(false);
   let error = $state('');
 
-  // Each query (or book) cancels the previous one's requests, so a slow
+  // Each query (or collection) cancels the previous one's requests, so a slow
   // answer to an earlier search can't replace the current results.
   let current: AbortController | undefined;
 
   $effect(() => {
-    if (!q || !book) return;
+    if (!q || !collection) return;
     current?.abort();
     current = new AbortController();
     hits = [];
@@ -34,7 +34,7 @@
     loading = true;
     error = '';
     try {
-      const res = await content.search(q, book, start, pageSize, ctl.signal);
+      const res = await content.search(q, collection, start, pageSize, ctl.signal);
       if (ctl.signal.aborted) return;
       hits = start === 0 ? res.results : [...hits, ...res.results];
       total = res.total;
@@ -47,7 +47,7 @@
   }
 
   function pick(next: string) {
-    navigate(`/search?${new URLSearchParams({ q, book: next })}`);
+    navigate(`/search?${new URLSearchParams({ q, collection: next })}`);
   }
 
   // On a result, ↑↓ move to the next or previous one; elsewhere the arrow
@@ -74,9 +74,9 @@
   {#if library.loaded}
     <div class="scope">
       Searching in
-      <select aria-label="Book to search" value={book} onchange={(e) => pick(e.currentTarget.value)}>
-        {#each library.books.filter((b) => b.latest) as b (b.book)}
-          <option value={bookName(b)}>{b.title}{b.flavour ? ` (${b.flavour})` : ''}</option>
+      <select aria-label="Collection to search" value={collection} onchange={(e) => pick(e.currentTarget.value)}>
+        {#each library.collections.filter((b) => b.latest) as b (b.collection)}
+          <option value={collectionName(b)}>{b.title}{b.flavour ? ` (${b.flavour})` : ''}</option>
         {/each}
       </select>
     </div>
@@ -84,22 +84,22 @@
 
   {#if !q}
     <p class="muted">Type in the search box above.</p>
-  {:else if !book}
+  {:else if !collection}
     {#if !library.loaded}
       <p class="muted" aria-live="polite">Searching…</p>
     {:else if library.error}
-      <p class="error" role="alert">Couldn’t load the books: {library.error}</p>
+      <p class="error" role="alert">Couldn’t load the collections: {library.error}</p>
     {:else}
-      <p class="muted">No books are installed yet.</p>
+      <p class="muted">No collections are installed yet.</p>
     {/if}
   {:else if error}
     <p class="error" role="alert">{error}</p>
   {:else if !loading && hits.length === 0}
-    <p class="muted">No results in {findBook(book)?.title ?? book}.</p>
+    <p class="muted">No results in {findCollection(collection)?.title ?? collection}.</p>
   {:else}
     {#if total}<p class="muted">{total.toLocaleString()} results</p>{/if}
     <ol class="results">
-      {#each hits as h, i (h.book + h.path + i)}
+      {#each hits as h, i (h.collection + h.path + i)}
         <li>
           <a href={h.url} onkeydown={onKey}>{h.title}</a>
           <!-- Snippets are sanitized server-side to <b> highlights only. -->

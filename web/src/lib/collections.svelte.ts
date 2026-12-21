@@ -1,16 +1,16 @@
 import { content } from './api';
 import { prefs } from './prefs.svelte';
-import type { Book } from './types';
+import type { Collection } from './types';
 
-export const library = $state<{ books: Book[]; loaded: boolean; error: string }>({
-  books: [],
+export const library = $state<{ collections: Collection[]; loaded: boolean; error: string }>({
+  collections: [],
   loaded: false,
   error: '',
 });
 
-export async function loadBooks() {
+export async function loadCollections() {
   try {
-    library.books = await content.books();
+    library.collections = await content.collections();
     library.error = '';
   } catch (err) {
     library.error = err instanceof Error ? err.message : String(err);
@@ -29,33 +29,35 @@ export function versionDate(name: string): string {
   return dated.exec(name)?.[2] ?? '';
 }
 
-/** The name clients use for a book: its alias when it's the newest version. */
-export function bookName(b: Book): string {
-  return b.alias || b.book;
+/** The name clients use for a collection: its alias when it's the newest version. */
+export function collectionName(b: Collection): string {
+  return b.alias || b.collection;
 }
 
 /** The newest version of every pack. */
-export function currentBooks(): Book[] {
-  return library.books.filter((b) => b.latest);
+export function currentCollections(): Collection[] {
+  return library.collections.filter((b) => b.latest);
 }
 
-export function findBook(name: string): Book | undefined {
-  return library.books.find((b) => b.book === name || b.alias === name);
+export function findCollection(name: string): Collection | undefined {
+  return library.collections.find((b) => b.collection === name || b.alias === name);
 }
 
-/** Every installed version of a book's pack, newest first. */
-export function versionsOf(name: string): Book[] {
-  const pack = packName(findBook(name)?.book ?? name);
-  return library.books.filter((b) => packName(b.book) === pack).sort((a, b) => b.book.localeCompare(a.book));
+/** Every installed version of a collection's pack, newest first. */
+export function versionsOf(name: string): Collection[] {
+  const pack = packName(findCollection(name)?.collection ?? name);
+  return library.collections
+    .filter((b) => packName(b.collection) === pack)
+    .sort((a, b) => b.collection.localeCompare(a.collection));
 }
 
-/** The book searches use: the preference if installed, else the largest. */
-export function defaultBook(): string {
-  const current = currentBooks();
-  const pref = current.find((b) => bookName(b) === prefs.default_book);
-  if (pref) return bookName(pref);
+/** The collection searches use: the preference if installed, else the largest. */
+export function defaultCollection(): string {
+  const current = currentCollections();
+  const pref = current.find((b) => collectionName(b) === prefs.default_collection);
+  if (pref) return collectionName(pref);
   const largest = [...current].sort((a, b) => b.article_count - a.article_count)[0];
-  return largest ? bookName(largest) : '';
+  return largest ? collectionName(largest) : '';
 }
 
 const languages = new Intl.DisplayNames(undefined, { type: 'language' });
@@ -68,10 +70,10 @@ export function languageName(code: string): string {
   }
 }
 
-/** Current books grouped by language, for pickers. */
-export function booksByLanguage(): [string, Book[]][] {
-  const groups = new Map<string, Book[]>();
-  for (const b of currentBooks()) {
+/** Current collections grouped by language, for pickers. */
+export function collectionsByLanguage(): [string, Collection[]][] {
+  const groups = new Map<string, Collection[]>();
+  for (const b of currentCollections()) {
     const lang = languageName(b.language);
     groups.set(lang, [...(groups.get(lang) ?? []), b]);
   }

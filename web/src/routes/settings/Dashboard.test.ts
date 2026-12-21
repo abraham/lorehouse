@@ -2,7 +2,7 @@ import { beforeEach, expect, test, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
 import { session } from '../../lib/session.svelte';
 import { json, mockFetch, pending } from '../../test/fetch';
-import { adminBookFixture, meFixture, statusFixture } from '../../test/fixtures';
+import { adminCollectionFixture, meFixture, statusFixture } from '../../test/fixtures';
 import Dashboard from './Dashboard.svelte';
 import { admin, when, type Run, type Status, type UpdaterStatus } from './state.svelte';
 
@@ -37,7 +37,7 @@ beforeEach(() => {
   Object.assign(admin, {
     status: null,
     settings: null,
-    index: { book: '', progress: 0 },
+    index: { collection: '', progress: 0 },
     logs: [],
     auditVersion: 0,
     live: false,
@@ -179,12 +179,12 @@ test('a run without a finish time shows when it started', async () => {
 });
 
 test('disk, library and user totals', async () => {
-  const books = [
-    adminBookFixture(),
-    adminBookFixture({ book: 'knots_old', latest: false }),
-    adminBookFixture({ book: 'knots_maxi', flavour: 'maxi' }),
+  const collections = [
+    adminCollectionFixture(),
+    adminCollectionFixture({ collection: 'knots_old', latest: false }),
+    adminCollectionFixture({ collection: 'knots_maxi', flavour: 'maxi' }),
   ];
-  const screen = await setup(statusFixture({ books, disk: { free_bytes: 25e9, total_bytes: 100e9 } })).screen;
+  const screen = await setup(statusFixture({ collections, disk: { free_bytes: 25e9, total_bytes: 100e9 } })).screen;
   await expect.element(screen.getByRole('progressbar')).toHaveAttribute('value', '0.75');
   await expect.element(screen.getByText('25.0 GB free of 100.0 GB')).toBeVisible();
   await expect.element(screen.getByText('2 packs, 3 versions')).toBeVisible();

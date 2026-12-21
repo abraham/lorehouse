@@ -68,7 +68,7 @@ page can reload.
 
 Each ZIM gets a title index in `index/` for typo-tolerant search-as-you-type. The updater builds it after verifying a
 download and before the new version goes live; at startup, Lorehouse builds any that are missing or from an older
-Lorehouse in the background and deletes those of removed books. Until a book's index is ready, its suggestions come
+Lorehouse in the background and deletes those of removed collections. Until a collection's index is ready, its suggestions come
 from kiwix-serve without typo tolerance. Building English Wikipedia's index takes about a minute and a few hundred MB
 of memory; the file is a few hundred MB. Indexes can always be rebuilt, so backups can skip them.
 
@@ -99,9 +99,9 @@ the HTTP, rate-limit, kiwix-serve and Go runtime metrics:
 | `lorehouse_download_progress_ratio`           | Fraction of the current download done.                                                                   |
 | `lorehouse_download_eta_seconds`              | Time left for the current download.                                                                      |
 | `lorehouse_disk_free_bytes`                   | Free space in `/data`.                                                                                   |
-| `lorehouse_books_installed`                   | ZIM files in the library.                                                                                |
+| `lorehouse_collections_installed`             | ZIM files in the library.                                                                                |
 | `lorehouse_kiwix_up`                          | 1 while kiwix-serve is healthy.                                                                          |
-| `lorehouse_title_indexes_loaded`              | Books with a title index open.                                                                           |
+| `lorehouse_title_indexes_loaded`              | Collections with a title index open.                                                                     |
 | `lorehouse_title_index_build_progress_ratio`  | Fraction of the current title index build done; 0 when idle.                                             |
 | `lorehouse_title_index_builds_total{result}`  | Title index builds, `ok` or `failed`.                                                                    |
 | `lorehouse_mcp_tool_calls_total{tool,result}` | MCP tool calls; see [MCP](mcp.md).                                                                       |

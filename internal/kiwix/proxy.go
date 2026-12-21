@@ -41,7 +41,7 @@ type Proxy struct {
 
 type proxyInfo struct {
 	alias  bool // an undated name was rewritten to its newest version
-	raw    bool // /raw/ of a dated book: immutable
+	raw    bool // /raw/ of a dated collection: immutable
 	random bool // a fresh redirect every time
 }
 
@@ -114,9 +114,9 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch seg {
 	case "content", "raw":
 		// /kiwix/{content,raw}/<book>[/...]
-		escBook, after, hasAfter := strings.Cut(tail, "/")
-		if book, err := url.PathUnescape(escBook); err == nil {
-			if name, isAlias, ok := cat.Resolve(book); ok {
+		escCollection, after, hasAfter := strings.Cut(tail, "/")
+		if collection, err := url.PathUnescape(escCollection); err == nil {
+			if name, isAlias, ok := cat.Resolve(collection); ok {
 				info.alias = isAlias
 				info.raw = seg == "raw" && !isAlias
 				ep := Root + "/" + seg + "/" + url.PathEscape(name)
@@ -129,7 +129,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	default:
-		// search, suggest and random name books in the query string.
+		// search, suggest and random name collections in the query string.
 		q := out.URL.Query()
 		changed := false
 		for _, key := range []string{"content", "books.name"} {

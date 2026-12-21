@@ -4,7 +4,7 @@ import { loginURL, navigate, param, route, sectionOf, sync } from './router.svel
 test('sectionOf maps paths to the app’s pages', () => {
   expect(sectionOf('/')).toBe('home');
   expect(sectionOf('/search')).toBe('search');
-  expect(sectionOf('/books')).toBe('books');
+  expect(sectionOf('/collections')).toBe('collections');
   expect(sectionOf('/wiki/k/Bowline')).toBe('reader');
   expect(sectionOf('/me')).toBe('me');
   expect(sectionOf('/me/history')).toBe('me');
@@ -12,7 +12,7 @@ test('sectionOf maps paths to the app’s pages', () => {
   expect(sectionOf('/settings/logs')).toBe('settings');
   expect(sectionOf('/meow')).toBeNull();
   expect(sectionOf('/settingsx')).toBeNull();
-  expect(sectionOf('/api/v1/books')).toBeNull();
+  expect(sectionOf('/api/v1/collections')).toBeNull();
 });
 
 // history.length is shared with the other test frames, so count calls instead.

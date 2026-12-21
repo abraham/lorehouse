@@ -20,7 +20,7 @@
   const used = $derived(
     disk?.total_bytes && disk.free_bytes !== undefined ? 1 - disk.free_bytes / disk.total_bytes : 0,
   );
-  const packs = $derived(new Set(admin.status?.books.map((b) => b.name + b.flavour)).size);
+  const packs = $derived(new Set(admin.status?.collections.map((b) => b.name + b.flavour)).size);
   const runs = $derived(admin.status?.runs ?? []);
   const lastRun = $derived(runs.find((r) => r.status !== 'running'));
   const file = $derived(encodeURIComponent(u?.file ?? ''));
@@ -97,8 +97,8 @@
       <h2>Library</h2>
       <p>
         {packs}
-        {packs === 1 ? 'pack' : 'packs'}, {admin.status.books.length}
-        {admin.status.books.length === 1 ? 'version' : 'versions'}
+        {packs === 1 ? 'pack' : 'packs'}, {admin.status.collections.length}
+        {admin.status.collections.length === 1 ? 'version' : 'versions'}
       </p>
       <a href="/settings/library">Manage versions</a> · <a href="/settings/packs">Add packs</a>
     </div>

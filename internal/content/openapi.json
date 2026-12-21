@@ -3,7 +3,7 @@
   "info": {
     "title": "Lorehouse content API",
     "version": "1",
-    "description": "Public, read-only access to the installed Kiwix packs. Wherever a book is named, either a dated name (wikipedia_en_all_maxi_2026-08) or its undated alias (wikipedia_en_all_maxi, the newest version) works. Responses for dated books never change. CORS is open to every origin, without credentials.",
+    "description": "Public, read-only access to the installed Kiwix packs. Wherever a collection is named, either a dated name (wikipedia_en_all_maxi_2026-08) or its undated alias (wikipedia_en_all_maxi, the newest version) works. Responses for dated collections never change. CORS is open to every origin, without credentials.",
     "license": {
       "name": "MIT",
       "identifier": "MIT"
@@ -15,23 +15,23 @@
     }
   ],
   "paths": {
-    "/books": {
+    "/collections": {
       "get": {
-        "operationId": "listBooks",
-        "summary": "Installed books, every version, newest first within each pack",
+        "operationId": "listCollections",
+        "summary": "Installed collections, every version, newest first within each pack",
         "responses": {
           "200": {
-            "description": "Books",
+            "description": "Collections",
             "content": {
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": ["books"],
+                  "required": ["collections"],
                   "properties": {
-                    "books": {
+                    "collections": {
                       "type": "array",
                       "items": {
-                        "$ref": "#/components/schemas/Book"
+                        "$ref": "#/components/schemas/Collection"
                       }
                     }
                   }
@@ -46,7 +46,7 @@
       "get": {
         "operationId": "suggest",
         "summary": "Titles starting with q, tolerating typos in longer queries",
-        "description": "Exact prefix matches come first, then (from 4 characters, when there aren't enough) matches within one edit, or two from 8 characters. Each article appears once, even when several redirects match. Books whose title index isn't built yet fall back to kiwix-serve's suggestions. Rate limited with SUGGEST_RATE. If that fallback fails for a book, the book is skipped; 503 or 502 only when no book could answer.",
+        "description": "Exact prefix matches come first, then (from 4 characters, when there aren't enough) matches within one edit, or two from 8 characters. Each article appears once, even when several redirects match. Collections whose title index isn't built yet fall back to kiwix-serve's suggestions. Rate limited with SUGGEST_RATE. If that fallback fails for a collection, the collection is skipped; 503 or 502 only when no collection could answer.",
         "parameters": [
           {
             "name": "q",
@@ -57,7 +57,7 @@
             }
           },
           {
-            "$ref": "#/components/parameters/Books"
+            "$ref": "#/components/parameters/Collections"
           },
           {
             "name": "limit",
@@ -131,7 +131,7 @@
       "get": {
         "operationId": "search",
         "summary": "Full-text search",
-        "description": "kiwix-serve searches several books only when they share a language, and at most SEARCH_LIMIT of them. Without book, the newest version of every pack in lang is searched; the request fails with 400 when those books span several languages (send lang or book) or are more than SEARCH_LIMIT (send book). Rate limited with SEARCH_RATE.",
+        "description": "kiwix-serve searches several collections only when they share a language, and at most SEARCH_LIMIT of them. Without collection, the newest version of every pack in lang is searched; the request fails with 400 when those collections span several languages (send lang or collection) or are more than SEARCH_LIMIT (send collection). Rate limited with SEARCH_RATE.",
         "parameters": [
           {
             "name": "q",
@@ -142,7 +142,7 @@
             }
           },
           {
-            "$ref": "#/components/parameters/Books"
+            "$ref": "#/components/parameters/Collections"
           },
           {
             "name": "lang",
@@ -201,14 +201,14 @@
         }
       }
     },
-    "/article/{book}/{path}": {
+    "/article/{collection}/{path}": {
       "get": {
         "operationId": "getArticle",
         "summary": "A cleaned article",
-        "description": "Redirects are followed (see redirected_from). Links point at /wiki/{book}/{path} and images at /kiwix/raw/. The HTML is sanitized. Responses carry an ETag and, for dated books, Cache-Control: immutable. Paths with . or .. segments are rejected with 400. If-None-Match is answered without fetching the article.",
+        "description": "Redirects are followed (see redirected_from). Links point at /wiki/{collection}/{path} and images at /kiwix/raw/. The HTML is sanitized. Responses carry an ETag and, for dated collections, Cache-Control: immutable. Paths with . or .. segments are rejected with 400. If-None-Match is answered without fetching the article.",
         "parameters": [
           {
-            "name": "book",
+            "name": "collection",
             "in": "path",
             "required": true,
             "schema": {
@@ -219,7 +219,7 @@
             "name": "path",
             "in": "path",
             "required": true,
-            "description": "The article's path in the ZIM, which may contain slashes. Empty (/article/{book}/) for the book's main page.",
+            "description": "The article's path in the ZIM, which may contain slashes. Empty (/article/{collection}/) for the collection's main page.",
             "schema": {
               "type": "string"
             }
@@ -285,10 +285,10 @@
       "get": {
         "operationId": "random",
         "summary": "A random article",
-        "description": "Without book, a current book is picked in proportion to its article count. Rate limited with SEARCH_RATE.",
+        "description": "Without collection, a current collection is picked in proportion to its article count. Rate limited with SEARCH_RATE.",
         "parameters": [
           {
-            "name": "book",
+            "name": "collection",
             "in": "query",
             "schema": {
               "type": "string"
@@ -324,10 +324,10 @@
   },
   "components": {
     "parameters": {
-      "Books": {
-        "name": "book",
+      "Collections": {
+        "name": "collection",
         "in": "query",
-        "description": "Repeat to use several books. Default: the newest version of every pack.",
+        "description": "Repeat to use several collections. Default: the newest version of every pack.",
         "schema": {
           "type": "array",
           "items": {
@@ -373,11 +373,11 @@
       }
     },
     "schemas": {
-      "Book": {
+      "Collection": {
         "type": "object",
         "required": [
           "id",
-          "book",
+          "collection",
           "alias",
           "name",
           "title",
@@ -394,7 +394,7 @@
             "type": "string",
             "description": "UUID"
           },
-          "book": {
+          "collection": {
             "type": "string",
             "description": "Dated name, e.g. wikipedia_en_all_maxi_2026-08"
           },
@@ -454,9 +454,9 @@
       },
       "Suggestion": {
         "type": "object",
-        "required": ["book", "title", "path", "url"],
+        "required": ["collection", "title", "path", "url"],
         "properties": {
-          "book": {
+          "collection": {
             "type": "string"
           },
           "title": {
@@ -495,9 +495,9 @@
             "type": "array",
             "items": {
               "type": "object",
-              "required": ["book", "title", "path", "snippet", "word_count", "url"],
+              "required": ["collection", "title", "path", "snippet", "word_count", "url"],
               "properties": {
-                "book": {
+                "collection": {
                   "type": "string"
                 },
                 "title": {
@@ -523,15 +523,15 @@
       },
       "Article": {
         "type": "object",
-        "required": ["book", "version", "path", "url", "title", "lead", "toc", "html"],
+        "required": ["collection", "version", "path", "url", "title", "lead", "toc", "html"],
         "properties": {
-          "book": {
+          "collection": {
             "type": "string",
             "description": "As requested"
           },
           "version": {
             "type": "string",
-            "description": "The dated book it resolved to"
+            "description": "The dated collection it resolved to"
           },
           "path": {
             "type": "string"
@@ -596,9 +596,9 @@
       },
       "ArticleRef": {
         "type": "object",
-        "required": ["book", "title", "path", "url"],
+        "required": ["collection", "title", "path", "url"],
         "properties": {
-          "book": {
+          "collection": {
             "type": "string"
           },
           "title": {

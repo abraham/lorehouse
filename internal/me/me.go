@@ -27,7 +27,7 @@ import (
 	"github.com/abraham/lorehouse/internal/titleindex"
 )
 
-// Indexes finds a book's open title index, used to check that an article
+// Indexes finds a collection's open title index, used to check that an article
 // still exists in a version.
 type Indexes interface {
 	Get(urlName string) *titleindex.Index
@@ -121,7 +121,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func userID(r *http.Request) int64 { return auth.FromContext(r.Context()).User.ID }
 
-// article is a book and path as the client names them, resolved to the
+// article is a collection and path as the client names them, resolved to the
 // undated alias and the version it was read in.
 type article struct {
 	alias, version, path, title string
@@ -133,13 +133,13 @@ const (
 	maxNote  = 2000
 )
 
-func (a *API) resolveArticle(book, path, title string) (article, error) {
-	if book == "" || path == "" || len(path) > maxPath {
-		return article{}, httpjson.Errorf(http.StatusBadRequest, "book and path are required")
+func (a *API) resolveArticle(collection, path, title string) (article, error) {
+	if collection == "" || path == "" || len(path) > maxPath {
+		return article{}, httpjson.Errorf(http.StatusBadRequest, "collection and path are required")
 	}
-	dated, _, ok := a.cfg.Catalog().Resolve(book)
+	dated, _, ok := a.cfg.Catalog().Resolve(collection)
 	if !ok {
-		return article{}, httpjson.Errorf(http.StatusNotFound, "unknown book")
+		return article{}, httpjson.Errorf(http.StatusNotFound, "unknown collection")
 	}
 	alias, version := dated, ""
 	if al, date, ok := kiwix.SplitDated(dated); ok {
@@ -159,7 +159,7 @@ const (
 	availMissing = "missing" // in no installed version
 )
 
-// locate says where a saved article can be read and under which book name.
+// locate says where a saved article can be read and under which collection name.
 func (a *API) locate(alias, version, path string) (string, string) {
 	cat := a.cfg.Catalog()
 	if newest, _, ok := cat.Resolve(alias); ok && a.has(newest, path) {
@@ -167,7 +167,7 @@ func (a *API) locate(alias, version, path string) (string, string) {
 	}
 	if version != "" {
 		saved := alias + "_" + version
-		if _, ok := cat.Book(saved); ok && a.has(saved, path) {
+		if _, ok := cat.Collection(saved); ok && a.has(saved, path) {
 			return saved, availVersion
 		}
 	}
@@ -190,7 +190,7 @@ func (a *API) has(dated, path string) bool {
 
 type bookmarkJSON struct {
 	ID           int64  `json:"id"`
-	Book         string `json:"book"`
+	Collection   string `json:"collection"`
 	Path         string `json:"path"`
 	Title        string `json:"title"`
 	Version      string `json:"version"`
@@ -203,8 +203,8 @@ type bookmarkJSON struct {
 }
 
 func (a *API) bookmarkJSON(b store.Bookmark) bookmarkJSON {
-	open, avail := a.locate(b.Book, b.VersionDate, b.Path)
-	out := bookmarkJSON{ID: b.ID, Book: b.Book, Path: b.Path, Title: b.Title, Version: b.VersionDate, List: b.List,
+	open, avail := a.locate(b.Collection, b.VersionDate, b.Path)
+	out := bookmarkJSON{ID: b.ID, Collection: b.Collection, Path: b.Path, Title: b.Title, Version: b.VersionDate, List: b.List,
 		Note: b.Note, CreatedAt: b.CreatedAt.Unix(), Availability: avail, URL: content.WikiURL(open, b.Path)}
 	if !b.ReadAt.IsZero() {
 		t := b.ReadAt.Unix()
@@ -263,7 +263,7 @@ func (a *API) listBookmarks(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) addBookmark(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Book, Path, Title, List, Note string
+		Collection, Path, Title, List, Note string
 	}
 	if err := httpjson.Decode(r, &in); err != nil {
 		a.fail(w, r, err)
@@ -276,12 +276,12 @@ func (a *API) addBookmark(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, r, httpjson.Errorf(http.StatusBadRequest, "list must be bookmarks or reading"))
 		return
 	}
-	art, err := a.resolveArticle(in.Book, in.Path, in.Title)
+	art, err := a.resolveArticle(in.Collection, in.Path, in.Title)
 	if err != nil {
 		a.fail(w, r, err)
 		return
 	}
-	b, err := a.cfg.Store.AddBookmark(r.Context(), userID(r), store.Bookmark{Book: art.alias, Path: art.path, Title: art.title,
+	b, err := a.cfg.Store.AddBookmark(r.Context(), userID(r), store.Bookmark{Collection: art.alias, Path: art.path, Title: art.title,
 		VersionDate: art.version, List: in.List, Note: truncate(in.Note, maxNote)}, a.cfg.Now())
 	switch {
 	case errors.Is(err, store.ErrExists):
@@ -298,12 +298,12 @@ func (a *API) addBookmark(w http.ResponseWriter, r *http.Request) {
 // checkBookmark is the reader's button state for one article.
 func (a *API) checkBookmark(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	art, err := a.resolveArticle(q.Get("book"), q.Get("path"), "")
+	art, err := a.resolveArticle(q.Get("collection"), q.Get("path"), "")
 	if err != nil {
 		a.fail(w, r, err)
 		return
 	}
-	bs, _, err := a.cfg.Store.Bookmarks(r.Context(), userID(r), store.BookmarkQuery{Book: art.alias, Path: art.path})
+	bs, _, err := a.cfg.Store.Bookmarks(r.Context(), userID(r), store.BookmarkQuery{Collection: art.alias, Path: art.path})
 	if err != nil {
 		a.fail(w, r, err)
 		return
@@ -354,13 +354,13 @@ func (a *API) deleteBookmark(w http.ResponseWriter, r *http.Request) {
 }
 
 type historyJSON struct {
-	ID       int64  `json:"id"`
-	Book     string `json:"book"`
-	Version  string `json:"version"`
-	Path     string `json:"path"`
-	Title    string `json:"title"`
-	ViewedAt int64  `json:"viewed_at"`
-	URL      string `json:"url"`
+	ID         int64  `json:"id"`
+	Collection string `json:"collection"`
+	Version    string `json:"version"`
+	Path       string `json:"path"`
+	Title      string `json:"title"`
+	ViewedAt   int64  `json:"viewed_at"`
+	URL        string `json:"url"`
 }
 
 func (a *API) listHistory(w http.ResponseWriter, r *http.Request) {
@@ -399,8 +399,8 @@ func (a *API) listHistory(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]historyJSON, 0, len(hs))
 	for _, h := range hs {
-		open, _ := a.locate(h.Book, h.VersionDate, h.Path)
-		out = append(out, historyJSON{ID: h.ID, Book: h.Book, Version: h.VersionDate, Path: h.Path, Title: h.Title,
+		open, _ := a.locate(h.Collection, h.VersionDate, h.Path)
+		out = append(out, historyJSON{ID: h.ID, Collection: h.Collection, Version: h.VersionDate, Path: h.Path, Title: h.Title,
 			ViewedAt: h.ViewedAt.Unix(), URL: content.WikiURL(open, h.Path)})
 	}
 	httpjson.Write(w, http.StatusOK, map[string]any{"history": out, "paused": paused})
@@ -409,7 +409,7 @@ func (a *API) listHistory(w http.ResponseWriter, r *http.Request) {
 // recordHistory is called by the reader after an article renders. The pause
 // is checked here, from the database, whatever the client thinks.
 func (a *API) recordHistory(w http.ResponseWriter, r *http.Request) {
-	var in struct{ Book, Path, Title string }
+	var in struct{ Collection, Path, Title string }
 	if err := httpjson.Decode(r, &in); err != nil {
 		a.fail(w, r, err)
 		return
@@ -424,9 +424,9 @@ func (a *API) recordHistory(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	art, err := a.resolveArticle(in.Book, in.Path, in.Title)
+	art, err := a.resolveArticle(in.Collection, in.Path, in.Title)
 	if err == nil {
-		err = a.cfg.Store.AddHistory(r.Context(), uid, store.HistoryEntry{Book: art.alias, VersionDate: art.version,
+		err = a.cfg.Store.AddHistory(r.Context(), uid, store.HistoryEntry{Collection: art.alias, VersionDate: art.version,
 			Path: art.path, Title: art.title}, a.cfg.Now())
 	}
 	if err != nil {
@@ -488,12 +488,12 @@ func (a *API) setPaused(w http.ResponseWriter, r *http.Request) {
 	httpjson.Write(w, http.StatusOK, map[string]bool{"paused": *in.Paused})
 }
 
-// Preferences sync the reader's look and the default book across devices.
+// Preferences sync the reader's look and the default collection across devices.
 type Preferences struct {
-	Theme       string `json:"theme"`        // system, light or dark
-	FontSize    int    `json:"font_size"`    // px, 14–24
-	Width       string `json:"width"`        // narrow, normal or wide
-	DefaultBook string `json:"default_book"` // a book name, or "" for the first installed
+	Theme             string `json:"theme"`              // system, light or dark
+	FontSize          int    `json:"font_size"`          // px, 14–24
+	Width             string `json:"width"`              // narrow, normal or wide
+	DefaultCollection string `json:"default_collection"` // a collection name, or "" for the first installed
 }
 
 func defaultPreferences() Preferences {
@@ -508,8 +508,8 @@ func (p Preferences) validate() error {
 		return httpjson.Errorf(http.StatusBadRequest, "font_size must be between 14 and 24")
 	case p.Width != "narrow" && p.Width != "normal" && p.Width != "wide":
 		return httpjson.Errorf(http.StatusBadRequest, "width must be narrow, normal or wide")
-	case len(p.DefaultBook) > 200:
-		return httpjson.Errorf(http.StatusBadRequest, "default_book is too long")
+	case len(p.DefaultCollection) > 200:
+		return httpjson.Errorf(http.StatusBadRequest, "default_collection is too long")
 	}
 	return nil
 }

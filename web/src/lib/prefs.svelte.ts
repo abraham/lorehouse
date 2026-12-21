@@ -3,7 +3,7 @@ import { send, session } from './session.svelte';
 import type { Preferences } from './types';
 
 const key = 'lorehouse.prefs';
-const defaults: Preferences = { theme: 'system', font_size: 18, width: 'normal', default_book: '' };
+const defaults: Preferences = { theme: 'system', font_size: 18, width: 'normal', default_collection: '' };
 
 /** The preferences kept on this device, over the defaults. */
 export function storedPrefs(): Preferences {

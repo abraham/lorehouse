@@ -2,15 +2,15 @@ import { beforeEach, expect, test, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
 import { session } from '../../lib/session.svelte';
 import { json, mockFetch, pending } from '../../test/fetch';
-import { adminBookFixture, meFixture, settingsFixture, statusFixture } from '../../test/fixtures';
+import { adminCollectionFixture, meFixture, settingsFixture, statusFixture } from '../../test/fixtures';
 import Library from './Library.svelte';
-import { admin, type AdminBook } from './state.svelte';
+import { admin, type AdminCollection } from './state.svelte';
 
 beforeEach(() => {
   Object.assign(admin, {
     status: null,
     settings: null,
-    index: { book: '', progress: 0 },
+    index: { collection: '', progress: 0 },
     logs: [],
     auditVersion: 0,
     live: false,
@@ -19,9 +19,9 @@ beforeEach(() => {
   session.me = meFixture({ is_admin: true });
 });
 
-const latest = adminBookFixture();
-const old = adminBookFixture({
-  book: 'knots_en_all_2026-08',
+const latest = adminCollectionFixture();
+const old = adminCollectionFixture({
+  collection: 'knots_en_all_2026-08',
   file: 'knots en_all_2026-08.zim',
   date: '2026-08-01',
   latest: false,
@@ -30,8 +30,8 @@ const old = adminBookFixture({
   size_bytes: 2_500_000,
   article_count: 12_345,
 });
-const ropes = adminBookFixture({
-  book: 'ropes_fr_maxi_2026-10',
+const ropes = adminCollectionFixture({
+  collection: 'ropes_fr_maxi_2026-10',
   file: 'ropes_fr_maxi_2026-10.zim',
   name: 'ropes_fr',
   title: 'Cordes',
@@ -41,10 +41,10 @@ const ropes = adminBookFixture({
   index: 'building',
 });
 
-function setup(books: AdminBook[], routes: Record<string, unknown> = {}) {
-  admin.status = statusFixture({ books });
+function setup(collections: AdminCollection[], routes: Record<string, unknown> = {}) {
+  admin.status = statusFixture({ collections });
   admin.settings = settingsFixture();
-  const f = mockFetch({ 'GET /api/admin/status': statusFixture({ books }), ...routes });
+  const f = mockFetch({ 'GET /api/admin/status': statusFixture({ collections }), ...routes });
   return { f, screen: render(Library) };
 }
 
@@ -76,7 +76,7 @@ test('versions grouped by pack', async () => {
 
 test('the title index being built shows its progress', async () => {
   const screen = await setup([latest, ropes]).screen;
-  admin.index = { book: ropes.book, progress: 0.426 };
+  admin.index = { collection: ropes.collection, progress: 0.426 };
   await expect.element(screen.getByText('building 43%')).toBeVisible();
 });
 
@@ -152,16 +152,16 @@ test('a failure that isn’t an Error, cleared by the next action', async () => 
   await expect.element(s.getByRole('status')).not.toBeInTheDocument();
 });
 
-test('no books yet', async () => {
+test('no collections yet', async () => {
   const screen = await setup([]).screen;
-  await expect.element(screen.getByText(/No books are installed/)).toBeVisible();
+  await expect.element(screen.getByText(/No collections are installed/)).toBeVisible();
   await expect.element(screen.getByRole('link', { name: 'Add a pack' })).toHaveAttribute('href', '/settings/packs');
 });
 
 test('nothing but the help text before the status and settings load', async () => {
   mockFetch();
   const screen = await render(Library);
-  await expect.element(screen.getByText(/No books are installed/)).toBeVisible();
+  await expect.element(screen.getByText(/No collections are installed/)).toBeVisible();
   expect(screen.getByRole('spinbutton').elements()).toHaveLength(0);
 });
 

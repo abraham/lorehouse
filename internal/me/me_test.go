@@ -39,7 +39,7 @@ func newHarness(t *testing.T) *harness {
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	h := &harness{t: t, db: db, now: time.Unix(1_900_000_000, 0)}
-	cat := kiwix.NewCatalog(&kiwix.Library{Books: []kiwix.Book{
+	cat := kiwix.NewCatalog(&kiwix.Library{Collections: []kiwix.Collection{
 		{ID: "1", Path: "/data/zim/knots_en_maxi_2026-10.zim", Name: "knots_en", Flavour: "maxi", Date: "2026-10-01"},
 	}})
 	h.api = New(Config{
@@ -99,7 +99,7 @@ func TestHistoryPagingClearingAndPause(t *testing.T) {
 	h := newHarness(t)
 	var times []int64
 	for _, p := range []string{"A", "B", "C"} {
-		h.json("POST", "/api/me/history", `{"book":"knots_en_maxi","path":"`+p+`"}`, http.StatusNoContent)
+		h.json("POST", "/api/me/history", `{"collection":"knots_en_maxi","path":"`+p+`"}`, http.StatusNoContent)
 		times = append(times, h.now.Unix())
 		h.now = h.now.Add(time.Minute)
 	}
@@ -137,7 +137,7 @@ func TestHistoryPagingClearingAndPause(t *testing.T) {
 		t.Errorf("pause without a value = %d, want 400", w.Code)
 	}
 	h.json("PUT", "/api/me/history/paused", `{"paused":true}`, http.StatusOK)
-	h.json("POST", "/api/me/history", `{"book":"knots_en_maxi","path":"D"}`, http.StatusNoContent)
+	h.json("POST", "/api/me/history", `{"collection":"knots_en_maxi","path":"D"}`, http.StatusNoContent)
 	got := h.json("GET", "/api/me/history", "", http.StatusOK)
 	if strings.Join(paths(got), ",") != "C,A" || got["paused"] != true {
 		t.Errorf("while paused = %v paused=%v", paths(got), got["paused"])
@@ -167,7 +167,7 @@ func TestPurgeKeepsDataWithinRetention(t *testing.T) {
 		path string
 		age  time.Duration
 	}{{"Old", 40 * day}, {"Recent", 10 * day}} {
-		if err := h.db.AddHistory(ctx, h.user.ID, store.HistoryEntry{Book: "knots_en_maxi", Path: v.path, Title: v.path}, h.now.Add(-v.age)); err != nil {
+		if err := h.db.AddHistory(ctx, h.user.ID, store.HistoryEntry{Collection: "knots_en_maxi", Path: v.path, Title: v.path}, h.now.Add(-v.age)); err != nil {
 			t.Fatal(err)
 		}
 	}

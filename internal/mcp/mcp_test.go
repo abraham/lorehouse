@@ -30,10 +30,10 @@ import (
 )
 
 const (
-	book   = "knots_en_maxi"
-	dated  = book + "_2026-10"
-	public = "https://lore.example"
-	proxy  = "10.0.0.1"
+	collection = "knots_en_maxi"
+	dated      = collection + "_2026-10"
+	public     = "https://lore.example"
+	proxy      = "10.0.0.1"
 )
 
 type env struct {
@@ -92,7 +92,7 @@ func newEnv(t *testing.T, maxInflight int) *env {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = x.Close() })
-	cat := kiwix.NewCatalog(&kiwix.Library{Books: []kiwix.Book{
+	cat := kiwix.NewCatalog(&kiwix.Library{Collections: []kiwix.Collection{
 		{ID: "1", Path: zp, Name: "knots_en", Title: "Knots", Language: "eng", Date: "2026-10-01", ArticleCount: 12},
 	}})
 	u, _ := url.Parse(kiwixSrv.URL)
@@ -162,7 +162,7 @@ func (e *env) post(ip, body string, hdr ...string) reply {
 	return reply{resp.StatusCode, resp.Header, string(b)}
 }
 
-const listBooks = `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_books","arguments":{}}}`
+const listCollections = `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_collections","arguments":{}}}`
 
 func TestToolsAreReadOnly(t *testing.T) {
 	e := newEnv(t, 0)
@@ -178,7 +178,7 @@ func TestToolsAreReadOnly(t *testing.T) {
 			t.Errorf("%s annotations = %+v", tool.Name, a)
 		}
 	}
-	if got := strings.Join(names, ","); got != "get_article,get_sections,get_summary,list_books,random_article,search,suggest_titles" {
+	if got := strings.Join(names, ","); got != "get_article,get_sections,get_summary,list_collections,random_article,search,suggest_titles" {
 		t.Errorf("tools = %s", got)
 	}
 }
@@ -187,29 +187,29 @@ func TestTools(t *testing.T) {
 	e := newEnv(t, 0)
 	s := e.client()
 
-	out, _ := e.call(s, "list_books", nil)
-	if b := out["books"].([]any)[0].(map[string]any); b["book"] != book || b["version"] != dated || b["latest"] != true {
-		t.Errorf("list_books = %v", out)
+	out, _ := e.call(s, "list_collections", nil)
+	if b := out["collections"].([]any)[0].(map[string]any); b["collection"] != collection || b["version"] != dated || b["latest"] != true {
+		t.Errorf("list_collections = %v", out)
 	}
 
 	out, _ = e.call(s, "suggest_titles", map[string]any{"prefix": "test"})
-	if r := out["results"].([]any); len(r) != 1 || r[0].(map[string]any)["url"] != public+"/wiki/"+book+"/Test_knot" {
+	if r := out["results"].([]any); len(r) != 1 || r[0].(map[string]any)["url"] != public+"/wiki/"+collection+"/Test_knot" {
 		t.Errorf("suggest_titles = %v", out)
 	}
 
-	out, _ = e.call(s, "search", map[string]any{"query": "test"}) // default book: the largest
+	out, _ = e.call(s, "search", map[string]any{"query": "test"}) // default collection: the largest
 	hit := out["results"].([]any)[0].(map[string]any)
-	if out["book"] != book || out["total"] != 3.0 || hit["snippet"] != "the test knot & rope" || hit["path"] != "Test_knot" {
+	if out["collection"] != collection || out["total"] != 3.0 || hit["snippet"] != "the test knot & rope" || hit["path"] != "Test_knot" {
 		t.Errorf("search = %v", out)
 	}
 
-	out, text := e.call(s, "get_summary", map[string]any{"book": book, "path": "Test_knot"})
+	out, text := e.call(s, "get_summary", map[string]any{"collection": collection, "path": "Test_knot"})
 	if !strings.HasPrefix(out["summary"].(string), "The test knot is a made-up knot") || out["license"] != "Creative Commons Attribution-Share Alike 4.0" ||
 		out["source_url"] != "https://en.wikipedia.org/wiki/?title=Test_knot&oldid=1" || !strings.Contains(text, "License: Creative Commons") {
 		t.Errorf("get_summary = %v\n%s", out, text)
 	}
 
-	out, _ = e.call(s, "get_sections", map[string]any{"book": book, "path": "Test_knot"})
+	out, _ = e.call(s, "get_sections", map[string]any{"collection": collection, "path": "Test_knot"})
 	if fmt.Sprint(out["sections"]) != "[map[id:Tying level:2 title:Tying] map[id:Variants level:3 title:Variants] map[id:See_also level:2 title:See also]]" {
 		t.Errorf("get_sections = %v", out["sections"])
 	}
@@ -218,7 +218,7 @@ func TestTools(t *testing.T) {
 	var whole strings.Builder
 	offset, calls := 0, 0
 	for {
-		out, text = e.call(s, "get_article", map[string]any{"book": book, "path": "Test_knot", "max_chars": 1000, "offset": offset})
+		out, text = e.call(s, "get_article", map[string]any{"collection": collection, "path": "Test_knot", "max_chars": 1000, "offset": offset})
 		whole.WriteString(out["markdown"].(string))
 		next, _ := out["next_offset"].(float64)
 		if calls++; next == 0 {
@@ -235,7 +235,7 @@ func TestTools(t *testing.T) {
 		t.Errorf("%d pages, %d of %d characters", calls, len([]rune(whole.String())), total)
 	}
 
-	out, _ = e.call(s, "get_article", map[string]any{"book": book, "path": "Test_knot", "section": "Tying"})
+	out, _ = e.call(s, "get_article", map[string]any{"collection": collection, "path": "Test_knot", "section": "Tying"})
 	if md := out["markdown"].(string); !strings.Contains(md, "## Tying") || strings.Contains(md, "See also") {
 		t.Errorf("section = %s", md)
 	}
@@ -246,10 +246,10 @@ func TestTools(t *testing.T) {
 	}
 
 	// Errors are tool results the model can read, not protocol errors.
-	if _, text := e.call(s, "get_summary", map[string]any{"book": "nope", "path": "X"}); !strings.Contains(text, `unknown book "nope"`) {
-		t.Errorf("unknown book = %q", text)
+	if _, text := e.call(s, "get_summary", map[string]any{"collection": "nope", "path": "X"}); !strings.Contains(text, `unknown collection "nope"`) {
+		t.Errorf("unknown collection = %q", text)
 	}
-	if _, text := e.call(s, "get_article", map[string]any{"book": book, "path": "Missing"}); !strings.Contains(text, "no article") {
+	if _, text := e.call(s, "get_article", map[string]any{"collection": collection, "path": "Missing"}); !strings.Contains(text, "no article") {
 		t.Errorf("missing article = %q", text)
 	}
 	if _, text := e.call(s, "search", map[string]any{"limit": 5}); !strings.Contains(text, "query") {
@@ -261,17 +261,17 @@ func TestResource(t *testing.T) {
 	e := newEnv(t, 0)
 	s := e.client()
 	tpl, err := s.ListResourceTemplates(t.Context(), nil)
-	if err != nil || len(tpl.ResourceTemplates) != 1 || tpl.ResourceTemplates[0].URITemplate != "lorehouse://{book}/{+path}" {
+	if err != nil || len(tpl.ResourceTemplates) != 1 || tpl.ResourceTemplates[0].URITemplate != "lorehouse://{collection}/{+path}" {
 		t.Fatalf("templates = %+v, %v", tpl, err)
 	}
-	res, err := s.ReadResource(t.Context(), &sdk.ReadResourceParams{URI: "lorehouse://" + book + "/Test_knot"})
+	res, err := s.ReadResource(t.Context(), &sdk.ReadResourceParams{URI: "lorehouse://" + collection + "/Test_knot"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if c := res.Contents[0]; c.MIMEType != "text/markdown" || !strings.HasPrefix(c.Text, "# Test knot") || !strings.Contains(c.Text, "License:") {
 		t.Errorf("resource = %+v", c)
 	}
-	if _, err := s.ReadResource(t.Context(), &sdk.ReadResourceParams{URI: "lorehouse://" + book + "/Missing"}); err == nil {
+	if _, err := s.ReadResource(t.Context(), &sdk.ReadResourceParams{URI: "lorehouse://" + collection + "/Missing"}); err == nil {
 		t.Error("read a missing article")
 	}
 }
@@ -279,7 +279,7 @@ func TestResource(t *testing.T) {
 func TestStateless(t *testing.T) {
 	e := newEnv(t, 0)
 	// A tools/call with no initialize works, and no session is issued.
-	resp := e.post("192.0.2.1", listBooks)
+	resp := e.post("192.0.2.1", listCollections)
 	if resp.StatusCode != http.StatusOK || resp.Header.Get("Mcp-Session-Id") != "" ||
 		!strings.HasPrefix(resp.Header.Get("Content-Type"), "application/json") || !strings.Contains(resp.Body, dated) {
 		t.Errorf("tools/call = %d %v %s", resp.StatusCode, resp.Header, resp.Body)
@@ -305,12 +305,12 @@ func TestOriginAndSwitch(t *testing.T) {
 		if origin != "" {
 			hdr = []string{"Origin", origin}
 		}
-		if r := e.post("192.0.2.1", listBooks, hdr...); r.StatusCode != want {
+		if r := e.post("192.0.2.1", listCollections, hdr...); r.StatusCode != want {
 			t.Errorf("Origin %q = %d, want %d", origin, r.StatusCode, want)
 		}
 	}
 	e.setMCP(settings.MCP{Enabled: false, RatePerMin: 60, ConcurrencyPerIP: 4})
-	if r := e.post("192.0.2.1", listBooks); r.StatusCode != http.StatusNotFound {
+	if r := e.post("192.0.2.1", listCollections); r.StatusCode != http.StatusNotFound {
 		t.Errorf("disabled = %d", r.StatusCode)
 	}
 }
@@ -319,20 +319,20 @@ func TestRateLimit(t *testing.T) {
 	e := newEnv(t, 0)
 	e.setMCP(settings.MCP{Enabled: true, RatePerMin: 6, ConcurrencyPerIP: 4}) // burst 5
 	for i := range 5 {
-		if r := e.post("192.0.2.1", listBooks); r.StatusCode != http.StatusOK {
+		if r := e.post("192.0.2.1", listCollections); r.StatusCode != http.StatusOK {
 			t.Fatalf("request %d = %d", i, r.StatusCode)
 		}
 	}
-	r := e.post("192.0.2.1", listBooks)
+	r := e.post("192.0.2.1", listCollections)
 	if r.StatusCode != http.StatusTooManyRequests || r.Header.Get("Retry-After") == "" {
 		t.Errorf("6th = %d %q", r.StatusCode, r.Header.Get("Retry-After"))
 	}
-	if r := e.post("192.0.2.2", listBooks); r.StatusCode != http.StatusOK {
+	if r := e.post("192.0.2.2", listCollections); r.StatusCode != http.StatusOK {
 		t.Errorf("another IP = %d", r.StatusCode)
 	}
 	// A new rate applies at once.
 	e.setMCP(settings.MCP{Enabled: true, RatePerMin: 6000, ConcurrencyPerIP: 4})
-	if r := e.post("192.0.2.1", listBooks); r.StatusCode != http.StatusOK {
+	if r := e.post("192.0.2.1", listCollections); r.StatusCode != http.StatusOK {
 		t.Errorf("after raising the rate = %d", r.StatusCode)
 	}
 }
@@ -370,17 +370,17 @@ func TestConcurrencyCaps(t *testing.T) {
 		e.hold = make(chan struct{})
 		var wg sync.WaitGroup
 		e.inFlight("192.0.2.1", 2, &wg)
-		r := e.post("192.0.2.1", listBooks)
+		r := e.post("192.0.2.1", listCollections)
 		if r.StatusCode != http.StatusTooManyRequests || r.Header.Get("Retry-After") != "1" {
 			t.Errorf("third from the same IP = %d %q", r.StatusCode, r.Header.Get("Retry-After"))
 		}
 		// One IP's slow calls don't block another IP.
-		if r := e.post("192.0.2.2", listBooks); r.StatusCode != http.StatusOK {
+		if r := e.post("192.0.2.2", listCollections); r.StatusCode != http.StatusOK {
 			t.Errorf("another IP = %d", r.StatusCode)
 		}
 		close(e.hold)
 		wg.Wait()
-		if r := e.post("192.0.2.1", listBooks); r.StatusCode != http.StatusOK {
+		if r := e.post("192.0.2.1", listCollections); r.StatusCode != http.StatusOK {
 			t.Errorf("after the slow calls finished = %d", r.StatusCode)
 		}
 	})
@@ -390,7 +390,7 @@ func TestConcurrencyCaps(t *testing.T) {
 		var wg sync.WaitGroup
 		e.inFlight("192.0.2.1", 1, &wg)
 		e.inFlight("192.0.2.2", 1, &wg)
-		if r := e.post("192.0.2.3", listBooks); r.StatusCode != http.StatusTooManyRequests {
+		if r := e.post("192.0.2.3", listCollections); r.StatusCode != http.StatusTooManyRequests {
 			t.Errorf("over the global cap = %d", r.StatusCode)
 		}
 		close(e.hold)

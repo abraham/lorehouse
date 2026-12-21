@@ -39,8 +39,8 @@ export type Run = {
   detail: { packs?: PackResult[] } | null;
 };
 
-export type AdminBook = {
-  book: string;
+export type AdminCollection = {
+  collection: string;
   file: string;
   alias: string;
   name: string;
@@ -60,7 +60,7 @@ export type AdminBook = {
 export type Status = {
   updater?: UpdaterStatus;
   runs: Run[];
-  books: AdminBook[];
+  collections: AdminCollection[];
   users: { users: number; bookmarks: number; history: number };
   disk: { free_bytes?: number; total_bytes?: number };
 };
@@ -85,7 +85,7 @@ export type LogRecord = { time: string; level: string; msg: string; attrs?: Reco
 export const admin = $state<{
   status: Status | null;
   settings: Settings | null;
-  index: { book: string; progress: number };
+  index: { collection: string; progress: number };
   logs: LogRecord[];
   auditVersion: number;
   live: boolean;
@@ -93,7 +93,7 @@ export const admin = $state<{
 }>({
   status: null,
   settings: null,
-  index: { book: '', progress: 0 },
+  index: { collection: '', progress: 0 },
   logs: [],
   auditVersion: 0,
   live: false,
@@ -179,7 +179,7 @@ function open() {
   es.addEventListener('progress', (e) => {
     const p = JSON.parse((e as MessageEvent).data) as {
       updater?: UpdaterStatus;
-      index?: { book: string; progress: number };
+      index?: { collection: string; progress: number };
     };
     if (admin.status && p.updater) admin.status.updater = p.updater;
     if (p.index) admin.index = p.index;

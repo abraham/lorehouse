@@ -12,7 +12,7 @@ beforeEach(() => {
   Object.assign(admin, {
     status: null,
     settings: null,
-    index: { book: '', progress: 0 },
+    index: { collection: '', progress: 0 },
     logs: [],
     auditVersion: 0,
     live: false,

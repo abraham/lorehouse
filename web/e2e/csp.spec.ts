@@ -3,7 +3,7 @@ import { expect, test, type Page } from '@playwright/test';
 // Every page renders without a CSP violation or an uncaught error: the
 // SPA's policy is strict (no inline scripts or styles), so anything that
 // needs loosening shows up here first.
-const book = 'wikipedia_en_knots_maxi';
+const collection = 'wikipedia_en_knots_maxi';
 
 function watch(page: Page): string[] {
   const problems: string[] = [];
@@ -25,8 +25,8 @@ async function visit(page: Page, paths: string[], ready: (path: string) => Promi
 
 test('public pages', async ({ page }) => {
   const problems = watch(page);
-  await visit(page, ['/', `/search?q=bowline&book=${book}`, `/wiki/${book}/Bowline`, '/nowhere']);
-  await page.goto(`/wiki/${book}/Bowline`);
+  await visit(page, ['/', `/search?q=bowline&collection=${collection}`, `/wiki/${collection}/Bowline`, '/nowhere']);
+  await page.goto(`/wiki/${collection}/Bowline`);
   await page.getByRole('button', { name: 'Original view' }).click();
   await page.getByLabel('Display settings').click();
   await page.getByRole('button', { name: 'Larger text' }).click();

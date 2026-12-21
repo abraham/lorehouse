@@ -1,30 +1,38 @@
 import { expect, test } from 'vitest';
 import { userEvent } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
-import { library } from '../lib/books.svelte';
+import { library } from '../lib/collections.svelte';
 import { prefs } from '../lib/prefs.svelte';
 import { route } from '../lib/router.svelte';
 import { session } from '../lib/session.svelte';
 import { json, mockFetch, pending } from '../test/fetch';
-import { bookFixture, meFixture } from '../test/fixtures';
+import { collectionFixture, meFixture } from '../test/fixtures';
 import Home from './Home.svelte';
 
-const books = [
-  bookFixture(),
-  bookFixture({ id: 'id-sail', book: 'sail_en_all_2026-09', alias: 'sail_en_all', name: 'sail_en_all', title: 'Sail' }),
+const collections = [
+  collectionFixture(),
+  collectionFixture({
+    id: 'id-sail',
+    collection: 'sail_en_all_2026-09',
+    alias: 'sail_en_all',
+    name: 'sail_en_all',
+    title: 'Sail',
+  }),
 ];
 
-function loaded(list = books, error = '') {
-  library.books = list;
+function loaded(list = collections, error = '') {
+  library.collections = list;
   library.loaded = true;
   library.error = error;
 }
 
-test('says no books are installed when the library is empty', async () => {
+test('says no collections are installed when the library is empty', async () => {
   mockFetch();
   loaded([]);
   const screen = await render(Home);
-  await expect.element(screen.getByText('No books are installed yet. Admins add packs in Settings.')).toBeVisible();
+  await expect
+    .element(screen.getByText('No collections are installed yet. Admins add packs in Settings.'))
+    .toBeVisible();
   await expect.element(screen.getByRole('button', { name: 'Random article' })).not.toBeInTheDocument();
   expect(document.title).toBe('Lorehouse');
 });
@@ -36,11 +44,11 @@ test('says why the library couldn’t be loaded', async () => {
   await expect.element(screen.getByText('The library couldn’t be loaded: boom')).toBeVisible();
 });
 
-test('only old versions count as no books', async () => {
+test('only old versions count as no collections', async () => {
   mockFetch();
-  loaded([bookFixture({ latest: false })]);
+  loaded([collectionFixture({ latest: false })]);
   const screen = await render(Home);
-  await expect.element(screen.getByText(/No books are installed yet/)).toBeVisible();
+  await expect.element(screen.getByText(/No collections are installed yet/)).toBeVisible();
 });
 
 test('shows the search box while the library loads', async () => {
@@ -51,7 +59,7 @@ test('shows the search box while the library loads', async () => {
   expect(f.calls).toHaveLength(0);
 });
 
-test('picking a book saves it as the default', async () => {
+test('picking a collection saves it as the default', async () => {
   Object.assign(session, { status: 'signed-in', me: meFixture() });
   const f = mockFetch({ 'PUT /api/me/preferences': json(null, 204) });
   loaded();
@@ -59,15 +67,15 @@ test('picking a book saves it as the default', async () => {
   const picker = screen.getByRole('combobox', { name: 'Search in' });
   await expect.element(picker).toHaveValue('');
   await userEvent.selectOptions(picker, 'sail_en_all');
-  expect(prefs.default_book).toBe('sail_en_all');
+  expect(prefs.default_collection).toBe('sail_en_all');
   await expect.poll(() => f.to('PUT', '/api/me/preferences')).toHaveLength(1);
-  expect(f.to('PUT', '/api/me/preferences')[0].body).toMatchObject({ default_book: 'sail_en_all' });
+  expect(f.to('PUT', '/api/me/preferences')[0].body).toMatchObject({ default_collection: 'sail_en_all' });
 });
 
 test('the picker shows the synced preference', async () => {
   mockFetch();
   loaded();
-  prefs.default_book = 'sail_en_all';
+  prefs.default_collection = 'sail_en_all';
   const screen = await render(Home);
   await expect.element(screen.getByRole('combobox', { name: 'Search in' })).toHaveValue('sail_en_all');
 });
@@ -82,19 +90,19 @@ test('signed in, Home shows no history and asks for none', async () => {
   expect(f.to('GET', '/api/me/history')).toHaveLength(0);
 });
 
-test('Random article opens one from the default book', async () => {
+test('Random article opens one from the default collection', async () => {
   const f = mockFetch({
-    'GET /api/v1/random': { book: 'sail_en_all', title: 'Reef', path: 'Reef', url: '/wiki/sail_en_all/Reef' },
+    'GET /api/v1/random': { collection: 'sail_en_all', title: 'Reef', path: 'Reef', url: '/wiki/sail_en_all/Reef' },
   });
   loaded();
-  prefs.default_book = 'sail_en_all';
+  prefs.default_collection = 'sail_en_all';
   const screen = await render(Home);
   await screen.getByRole('button', { name: 'Random article' }).click();
   await expect.poll(() => route.path).toBe('/wiki/sail_en_all/Reef');
-  expect(f.calls[0].url).toBe('/api/v1/random?book=sail_en_all');
+  expect(f.calls[0].url).toBe('/api/v1/random?collection=sail_en_all');
 });
 
-test('Random article picks from every book without a default, and waits for the answer', async () => {
+test('Random article picks from every collection without a default, and waits for the answer', async () => {
   const f = mockFetch({ 'GET /api/v1/random': pending });
   loaded();
   const screen = await render(Home);
@@ -105,19 +113,19 @@ test('Random article picks from every book without a default, and waits for the 
 });
 
 test('a failed Random article says why, and clears on the next try', async () => {
-  const f = mockFetch({ 'GET /api/v1/random': json({ error: 'no books' }, 503) });
+  const f = mockFetch({ 'GET /api/v1/random': json({ error: 'no collections' }, 503) });
   loaded();
   const screen = await render(Home);
   const button = screen.getByRole('button', { name: 'Random article' });
   await button.click();
-  await expect.element(screen.getByRole('alert')).toHaveTextContent('no books');
+  await expect.element(screen.getByRole('alert')).toHaveTextContent('no collections');
   await expect.element(button).toBeEnabled();
   mockFetch({ 'GET /api/v1/random': () => Promise.reject('offline') });
   await button.click();
   await expect.element(screen.getByRole('alert')).toHaveTextContent('offline');
   mockFetch({
     'GET /api/v1/random': {
-      book: 'knots_en_all',
+      collection: 'knots_en_all',
       title: 'Bowline',
       path: 'Bowline',
       url: '/wiki/knots_en_all/Bowline',

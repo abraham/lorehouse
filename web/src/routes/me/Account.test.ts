@@ -1,12 +1,12 @@
 import { expect, test, vi } from 'vitest';
 import { userEvent } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
-import { library } from '../../lib/books.svelte';
+import { library } from '../../lib/collections.svelte';
 import { page as browserPage } from '../../lib/location';
 import { prefs, prefsSync } from '../../lib/prefs.svelte';
 import { session } from '../../lib/session.svelte';
 import { json, mockFetch } from '../../test/fetch';
-import { bookFixture, meFixture } from '../../test/fixtures';
+import { collectionFixture, meFixture } from '../../test/fixtures';
 import Account from './Account.svelte';
 
 const failed = 'That didn’t work. Reload and try again.';
@@ -41,36 +41,36 @@ test('without a session it shows only the settings', async () => {
 });
 
 test('shows the current preferences', async () => {
-  library.books = [bookFixture()];
+  library.collections = [collectionFixture()];
   library.loaded = true;
-  Object.assign(prefs, { theme: 'dark', font_size: 20, width: 'wide', default_book: 'knots_en_all' });
+  Object.assign(prefs, { theme: 'dark', font_size: 20, width: 'wide', default_collection: 'knots_en_all' });
   const { screen } = await setup();
   await expect.element(screen.getByRole('combobox', { name: 'Theme' })).toHaveValue('dark');
   await expect.element(screen.getByRole('slider', { name: /Text size/ })).toHaveValue('20');
   await expect.element(screen.getByText('20px')).toBeVisible();
   await expect.element(screen.getByRole('combobox', { name: 'Page width' })).toHaveValue('wide');
-  await expect.element(screen.getByRole('combobox', { name: /Default book/ })).toHaveValue('knots_en_all');
+  await expect.element(screen.getByRole('combobox', { name: /Default collection/ })).toHaveValue('knots_en_all');
   await expect.element(screen.getByRole('alert')).not.toBeInTheDocument();
 });
 
 test('changing a preference saves and syncs it', async () => {
-  library.books = [bookFixture()];
+  library.collections = [collectionFixture()];
   library.loaded = true;
   const { f, screen } = await setup();
   await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Theme' }), 'light');
   await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Page width' }), 'narrow');
-  await userEvent.selectOptions(screen.getByRole('combobox', { name: /Default book/ }), 'knots_en_all');
+  await userEvent.selectOptions(screen.getByRole('combobox', { name: /Default collection/ }), 'knots_en_all');
   const size = screen.getByRole('slider', { name: /Text size/ }).element() as HTMLInputElement;
   size.value = '22';
   size.dispatchEvent(new Event('change', { bubbles: true }));
   await expect.element(screen.getByText('22px')).toBeVisible();
-  expect(prefs).toEqual({ theme: 'light', font_size: 22, width: 'narrow', default_book: 'knots_en_all' });
+  expect(prefs).toEqual({ theme: 'light', font_size: 22, width: 'narrow', default_collection: 'knots_en_all' });
   await expect.poll(() => f.to('PUT', '/api/me/preferences')).toHaveLength(4);
   expect(f.to('PUT', '/api/me/preferences')[3].body).toEqual({
     theme: 'light',
     font_size: 22,
     width: 'narrow',
-    default_book: 'knots_en_all',
+    default_collection: 'knots_en_all',
   });
 });
 

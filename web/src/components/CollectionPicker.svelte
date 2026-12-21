@@ -1,17 +1,21 @@
 <script lang="ts">
-  import { bookName, booksByLanguage } from '../lib/books.svelte';
+  import { collectionName, collectionsByLanguage } from '../lib/collections.svelte';
 
-  let { value = $bindable(''), label = 'Book', all = '' }: { value?: string; label?: string; all?: string } = $props();
+  let {
+    value = $bindable(''),
+    label = 'Collection',
+    all = '',
+  }: { value?: string; label?: string; all?: string } = $props();
 </script>
 
 <label class="picker">
   <span class="visually-hidden">{label}</span>
   <select bind:value>
     {#if all}<option value="">{all}</option>{/if}
-    {#each booksByLanguage() as [language, books] (language)}
+    {#each collectionsByLanguage() as [language, collections] (language)}
       <optgroup label={language}>
-        {#each books as b (b.book)}
-          <option value={bookName(b)}>{b.title}{b.flavour ? ` (${b.flavour})` : ''}</option>
+        {#each collections as b (b.collection)}
+          <option value={collectionName(b)}>{b.title}{b.flavour ? ` (${b.flavour})` : ''}</option>
         {/each}
       </optgroup>
     {/each}

@@ -7,10 +7,10 @@
 
   let {
     value = '',
-    book = '',
+    collection = '',
     large = false,
     autofocus = false,
-  }: { value?: string; book?: string; large?: boolean; autofocus?: boolean } = $props();
+  }: { value?: string; collection?: string; large?: boolean; autofocus?: boolean } = $props();
 
   let q = $derived(value); // the typed text until value changes
   let items = $state<Suggestion[]>([]);
@@ -42,7 +42,7 @@
       const ctl = new AbortController();
       inflight = ctl;
       try {
-        const got = await content.suggest(text, book || undefined, 8, ctl.signal);
+        const got = await content.suggest(text, collection || undefined, 8, ctl.signal);
         if (ctl.signal.aborted) return;
         items = got;
         open = items.length > 0 && document.activeElement === input;
@@ -68,7 +68,7 @@
   function submit(event: SubmitEvent) {
     event.preventDefault();
     if (active >= 0 && items[active]) return go(items[active].url);
-    if (q.trim()) go(`/search?${new URLSearchParams(book ? { q, book } : { q })}`);
+    if (q.trim()) go(`/search?${new URLSearchParams(collection ? { q, collection } : { q })}`);
   }
 
   function onKeydown(event: KeyboardEvent) {
@@ -126,7 +126,7 @@
   />
   {#if open}
     <ul class="suggestions" role="listbox" {id}>
-      {#each items as s, i (s.book + s.path)}
+      {#each items as s, i (s.collection + s.path)}
         <!-- Options hold no links: the input keeps focus and handles the keys (↑↓, Enter). -->
         <!-- svelte-ignore a11y_click_events_have_key_events -->
         <li

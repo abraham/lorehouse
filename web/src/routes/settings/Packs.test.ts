@@ -1,7 +1,7 @@
 import { beforeEach, expect, test, vi } from 'vitest';
 import { tick } from 'svelte';
 import { render, type RenderResult } from 'vitest-browser-svelte';
-import { languageName } from '../../lib/books.svelte';
+import { languageName } from '../../lib/collections.svelte';
 import { session } from '../../lib/session.svelte';
 import { json, mockFetch, pending, type Call } from '../../test/fetch';
 import { meFixture, settingsFixture } from '../../test/fixtures';
@@ -49,7 +49,7 @@ beforeEach(() => {
   Object.assign(admin, {
     status: null,
     settings: null,
-    index: { book: '', progress: 0 },
+    index: { collection: '', progress: 0 },
     logs: [],
     auditVersion: 0,
     live: false,
@@ -134,7 +134,7 @@ test('browses the English catalog to start with', async () => {
   const { f, s } = await setup({
     [catalog]: { total: 2, entries: [entry(), entry({ name: 'ifixit', flavour: '' })] },
   });
-  await expect.element(s.getByText('2 books')).toBeVisible();
+  await expect.element(s.getByText('2 collections')).toBeVisible();
   const calls = f.to('GET', '/api/admin/catalog');
   expect(calls.map(search)).toEqual([{ q: '', lang: 'eng', category: '', count: '50', start: '0' }]);
   const language = s.getByRole('combobox', { name: 'Language' });
@@ -163,9 +163,9 @@ test('an entry’s details', async () => {
   await expect.element(items.nth(1).getByText(languageName('fra'))).toBeVisible();
 });
 
-test('one book', async () => {
+test('one collection', async () => {
   const { s } = await setup({ [catalog]: { total: 1, entries: [entry()] } });
-  await expect.element(s.getByText('1 book', { exact: true })).toBeVisible();
+  await expect.element(s.getByText('1 collection', { exact: true })).toBeVisible();
 });
 
 test('loading', async () => {
@@ -187,14 +187,14 @@ test('a facets failure stays after the catalog loads', async () => {
   const alert = s.getByRole('alert');
   await expect.element(alert).toHaveTextContent('Couldn’t load the languages and categories: catalog unreachable');
   await typed();
-  await expect.element(s.getByText('0 books')).toBeVisible();
+  await expect.element(s.getByText('0 collections')).toBeVisible();
   await expect.element(alert).toHaveTextContent('Couldn’t load the languages and categories: catalog unreachable');
 });
 
 test('a catalog failure', async () => {
   const { s } = await setup({ [catalog]: json({ error: 'upstream timeout' }, 504) });
   await expect.element(s.getByRole('alert')).toHaveTextContent('upstream timeout');
-  await expect.element(s.getByText('0 books')).toBeVisible();
+  await expect.element(s.getByText('0 collections')).toBeVisible();
 });
 
 test('a catalog failure that isn’t an Error', async () => {
@@ -239,7 +239,7 @@ test('a new search drops the answer to the last one', async () => {
   await typeSearch(s, 'second');
   await typed();
   await expect.element(s.getByText('Second')).toBeVisible();
-  await expect.element(s.getByText('1 book', { exact: true })).toBeVisible();
+  await expect.element(s.getByText('1 collection', { exact: true })).toBeVisible();
   expect(s.getByRole('alert').elements()).toHaveLength(0);
   expect(f.to('GET', '/api/admin/catalog')).toHaveLength(2);
 });

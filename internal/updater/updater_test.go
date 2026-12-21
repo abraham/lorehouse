@@ -35,9 +35,9 @@ var fileParts = regexp.MustCompile(`^(.+)_([a-z]+)_(\d{4}-\d{2})\.zim$`)
 
 // fakeLib is an in-memory library.xml; metadata comes from the file name.
 type fakeLib struct {
-	mu      sync.Mutex
-	books   []kiwix.Book
-	failAdd bool
+	mu          sync.Mutex
+	collections []kiwix.Collection
+	failAdd     bool
 }
 
 func (l *fakeLib) Add(_ context.Context, p string) error {
@@ -50,27 +50,27 @@ func (l *fakeLib) Add(_ context.Context, p string) error {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.books = append(l.books, kiwix.Book{ID: "id-" + filepath.Base(p), Path: p, Name: m[1], Flavour: m[2], Language: "eng", Date: m[3] + "-01"})
+	l.collections = append(l.collections, kiwix.Collection{ID: "id-" + filepath.Base(p), Path: p, Name: m[1], Flavour: m[2], Language: "eng", Date: m[3] + "-01"})
 	return nil
 }
 
 func (l *fakeLib) Remove(_ context.Context, id string) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.books = slices.DeleteFunc(l.books, func(b kiwix.Book) bool { return b.ID == id })
+	l.collections = slices.DeleteFunc(l.collections, func(b kiwix.Collection) bool { return b.ID == id })
 	return nil
 }
 
 func (l *fakeLib) Read() (*kiwix.Library, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return &kiwix.Library{Books: slices.Clone(l.books)}, nil
+	return &kiwix.Library{Collections: slices.Clone(l.collections)}, nil
 }
 
 func (l *fakeLib) files() []string {
 	lib, _ := l.Read()
 	var out []string
-	for _, b := range lib.Books {
+	for _, b := range lib.Collections {
 		out = append(out, filepath.Base(b.Path))
 	}
 	slices.Sort(out)
@@ -91,9 +91,9 @@ func (s *fakeServer) Reload(ctx context.Context, done func(context.Context) bool
 	return nil
 }
 
-func (s *fakeServer) HasBook(_ context.Context, name string) (bool, error) {
+func (s *fakeServer) HasCollection(_ context.Context, name string) (bool, error) {
 	lib, _ := s.lib.Read()
-	for _, b := range lib.Books {
+	for _, b := range lib.Collections {
 		if b.URLName() == name {
 			return true, nil
 		}
@@ -322,8 +322,8 @@ func TestRunInstallsNewVersionAndPrunesOld(t *testing.T) {
 	if !slices.Equal(e.unindexed, []string{"wikipedia_en_all_maxi_2026-01.zim"}) {
 		t.Errorf("indexes removed = %v, want the pruned version's", e.unindexed)
 	}
-	// The alias moves to the new book after kiwix-serve reloads it, and off the
-	// old book before kiwix-serve drops it.
+	// The alias moves to the new collection after kiwix-serve reloads it, and off the
+	// old collection before kiwix-serve drops it.
 	if !slices.Equal(e.reloadsAtChange, []int{1, 1}) {
 		t.Errorf("reloads at each library change = %v, want [1 1]", e.reloadsAtChange)
 	}
@@ -552,25 +552,25 @@ func TestOneRunAtATime(t *testing.T) {
 }
 
 func TestPlanPrune(t *testing.T) {
-	b := func(f string) kiwix.Book { return kiwix.Book{Path: "/data/zim/" + f} }
-	books := []kiwix.Book{b("p_2025-01.zim"), b("p_2026-03.zim"), b("p_2025-06.zim")}
-	names := func(bs []kiwix.Book) []string {
+	b := func(f string) kiwix.Collection { return kiwix.Collection{Path: "/data/zim/" + f} }
+	collections := []kiwix.Collection{b("p_2025-01.zim"), b("p_2026-03.zim"), b("p_2025-06.zim")}
+	names := func(bs []kiwix.Collection) []string {
 		var out []string
 		for _, x := range bs {
 			out = append(out, filepath.Base(x.Path))
 		}
 		return out
 	}
-	if got := names(planPrune(books, 1, nil)); !slices.Equal(got, []string{"p_2025-06.zim", "p_2025-01.zim"}) {
+	if got := names(planPrune(collections, 1, nil)); !slices.Equal(got, []string{"p_2025-06.zim", "p_2025-01.zim"}) {
 		t.Errorf("keep 1 = %v", got)
 	}
-	if got := names(planPrune(books, 1, map[string]bool{"p_2025-01.zim": true})); !slices.Equal(got, []string{"p_2025-06.zim"}) {
+	if got := names(planPrune(collections, 1, map[string]bool{"p_2025-01.zim": true})); !slices.Equal(got, []string{"p_2025-06.zim"}) {
 		t.Errorf("pinned = %v", got)
 	}
-	if got := planPrune(books, 5, nil); len(got) != 0 {
+	if got := planPrune(collections, 5, nil); len(got) != 0 {
 		t.Errorf("keep 5 = %v", got)
 	}
-	if got := planPrune(books[1:2], 1, nil); len(got) != 0 {
+	if got := planPrune(collections[1:2], 1, nil); len(got) != 0 {
 		t.Error("the only version must never be pruned")
 	}
 }

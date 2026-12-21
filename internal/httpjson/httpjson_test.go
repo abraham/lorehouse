@@ -68,7 +68,7 @@ func TestFail(t *testing.T) {
 		status int
 		body   string
 	}{
-		{"client error", Errorf(http.StatusNotFound, "no book %q", "x"), 404, `{"error":"no book \"x\""}`},
+		{"client error", Errorf(http.StatusNotFound, "no collection %q", "x"), 404, `{"error":"no collection \"x\""}`},
 		{"wrapped client error", errors.Join(errors.New("ctx"), Errorf(409, "full")), 409, `{"error":"full"}`},
 		{"oversized body", &http.MaxBytesError{Limit: 10}, 413, `{"error":"request too large"}`},
 		{"anything else", errors.New("disk on fire"), 500, `{"error":"internal"}`},

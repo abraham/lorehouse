@@ -79,7 +79,7 @@ func newEnv(t *testing.T) *env {
 		case p == "/kiwix/suggest":
 			_, _ = io.WriteString(w, `[{"value":"Caulker&apos;s knot","label":"x","kind":"path","path":"Caulker&apos;s_knot"},
 				{"value":"knot ","label":"containing","kind":"pattern"}]`)
-		case p == "/kiwix/content/"+knotsNew: // a book's own URL leads to its main page
+		case p == "/kiwix/content/"+knotsNew: // a collection's own URL leads to its main page
 			http.Redirect(w, r, "/kiwix/content/"+knotsNew+"/Test_knot", http.StatusFound)
 		case p == "/kiwix/random":
 			http.Redirect(w, r, "/kiwix/content/"+r.URL.Query().Get("content")+"/Test_knot", http.StatusFound)
@@ -107,7 +107,7 @@ func newEnv(t *testing.T) *env {
 	t.Cleanup(func() { _ = x.Close() })
 	e.indexes[knotsNew] = x
 
-	lib := &kiwix.Library{Books: []kiwix.Book{
+	lib := &kiwix.Library{Collections: []kiwix.Collection{
 		{ID: "1", Path: "/data/zim/" + knotsOld + ".zim", Name: "knots_en", Title: "Knots", Language: "eng", Flavour: "maxi", Date: "2026-07-01", ArticleCount: 10, SizeKB: 2},
 		{ID: "2", Path: "/data/zim/" + knotsNew + ".zim", Name: "knots_en", Title: "Knots", Language: "eng", Flavour: "maxi", Date: "2026-10-01",
 			ArticleCount: 12, SizeKB: 3, Tags: "wikipedia;_category:wikipedia;_pictures:yes"},
@@ -150,16 +150,16 @@ func (e *env) json(target string, want int, v any) *httptest.ResponseRecorder {
 	return w
 }
 
-func TestBooks(t *testing.T) {
+func TestCollections(t *testing.T) {
 	e := newEnv(t)
-	var res struct{ Books []BookInfo }
-	w := e.json("/api/v1/books", 200, &res)
+	var res struct{ Collections []CollectionInfo }
+	w := e.json("/api/v1/collections", 200, &res)
 	if w.Header().Get("Access-Control-Allow-Origin") != "*" {
 		t.Error("no CORS header")
 	}
 	var got []string
-	for _, b := range res.Books {
-		got = append(got, fmt.Sprintf("%s alias=%q latest=%v index=%v", b.Book, b.Alias, b.Latest, b.TitleIndex))
+	for _, b := range res.Collections {
+		got = append(got, fmt.Sprintf("%s alias=%q latest=%v index=%v", b.Collection, b.Alias, b.Latest, b.TitleIndex))
 	}
 	want := []string{
 		`knots_en_maxi_2026-10 alias="knots_en_maxi" latest=true index=true`,
@@ -167,39 +167,39 @@ func TestBooks(t *testing.T) {
 		`noeuds_fr_maxi_2026-10 alias="noeuds_fr_maxi" latest=true index=false`,
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
-		t.Errorf("books:\n%s", strings.Join(got, "\n"))
+		t.Errorf("collections:\n%s", strings.Join(got, "\n"))
 	}
-	if b := res.Books[0]; b.SizeBytes != 3072 || len(b.Tags) != 1 || b.Tags[0] != "wikipedia" {
-		t.Errorf("first book = %+v", b)
+	if b := res.Collections[0]; b.SizeBytes != 3072 || len(b.Tags) != 1 || b.Tags[0] != "wikipedia" {
+		t.Errorf("first collection = %+v", b)
 	}
 }
 
 func TestSuggest(t *testing.T) {
 	e := newEnv(t)
 	var res struct{ Results []Suggestion }
-	e.json("/api/v1/suggest?q=test+hi&book=knots_en_maxi", 200, &res)
+	e.json("/api/v1/suggest?q=test+hi&collection=knots_en_maxi", 200, &res)
 	if len(res.Results) != 1 || res.Results[0].Title != "Test knot" || res.Results[0].RedirectFrom != "Test hitch" ||
 		res.Results[0].URL != "/wiki/knots_en_maxi/Test_knot" {
 		t.Errorf("indexed suggest = %+v", res.Results)
 	}
 	// noeuds has no index: kiwix-serve's suggestions, unescaped, without its "containing" entry.
-	e.json("/api/v1/suggest?q=cau&book="+noeuds, 200, &res)
+	e.json("/api/v1/suggest?q=cau&collection="+noeuds, 200, &res)
 	if len(res.Results) != 1 || res.Results[0].Title != "Caulker's knot" || res.Results[0].Path != "Caulker's_knot" {
 		t.Errorf("fallback suggest = %+v", res.Results)
 	}
-	// Default: every current book.
+	// Default: every current collection.
 	e.json("/api/v1/suggest?q=bowl", 200, &res)
-	if len(res.Results) == 0 || res.Results[0].Book != "knots_en_maxi" {
-		t.Errorf("default books = %+v", res.Results)
+	if len(res.Results) == 0 || res.Results[0].Collection != "knots_en_maxi" {
+		t.Errorf("default collections = %+v", res.Results)
 	}
 
-	w := e.do(http.MethodGet, "/api/v1/suggest?format=opensearch&q=bowl&book=knots_en_maxi")
+	w := e.do(http.MethodGet, "/api/v1/suggest?format=opensearch&q=bowl&collection=knots_en_maxi")
 	if w.Header().Get("Content-Type") != "application/x-suggestions+json" ||
 		strings.TrimSpace(w.Body.String()) != `["bowl",["Bowline"],[""],["https://lore.example/wiki/knots_en_maxi/Bowline"]]` {
 		t.Errorf("opensearch = %s %s", w.Header().Get("Content-Type"), w.Body)
 	}
 	e.json("/api/v1/suggest?q=", 400, nil)
-	e.json("/api/v1/suggest?q=x&book=nope", 404, nil)
+	e.json("/api/v1/suggest?q=x&collection=nope", 404, nil)
 	e.json("/api/v1/suggest?q=x&limit=many", 400, nil)
 }
 
@@ -210,7 +210,7 @@ func TestSearch(t *testing.T) {
 	if res.Total != 1234 || len(res.Results) != 1 {
 		t.Fatalf("search = %+v", res)
 	}
-	if h := res.Results[0]; h.Book != "knots_en_maxi" || h.Path != "Test_knot" || h.WordCount != 1541 || h.URL != "/wiki/knots_en_maxi/Test_knot" {
+	if h := res.Results[0]; h.Collection != "knots_en_maxi" || h.Path != "Test_knot" || h.WordCount != 1541 || h.URL != "/wiki/knots_en_maxi/Test_knot" {
 		t.Errorf("hit = %+v", h)
 	}
 	// Snippets keep kiwix-serve's <b> highlights and nothing else.
@@ -218,16 +218,16 @@ func TestSearch(t *testing.T) {
 		t.Errorf("snippet = %q", got)
 	}
 	var er struct{ Error string }
-	e.json("/api/v1/search?q=test", 400, &er) // eng and fra books
+	e.json("/api/v1/search?q=test", 400, &er) // eng and fra collections
 	if !strings.Contains(er.Error, "eng, fra") {
 		t.Errorf("language error = %q", er.Error)
 	}
-	e.json("/api/v1/search?q=test&book="+knotsOld, 200, &res)
-	if res.Results[0].Book != knotsOld {
-		t.Errorf("dated search book = %q", res.Results[0].Book)
+	e.json("/api/v1/search?q=test&collection="+knotsOld, 200, &res)
+	if res.Results[0].Collection != knotsOld {
+		t.Errorf("dated search collection = %q", res.Results[0].Collection)
 	}
 	e.svc.cfg.SearchLimit = 1
-	e.json("/api/v1/search?q=test&book=knots_en_maxi&book="+knotsOld, 400, nil)
+	e.json("/api/v1/search?q=test&collection=knots_en_maxi&collection="+knotsOld, 400, nil)
 }
 
 func TestArticle(t *testing.T) {
@@ -339,11 +339,11 @@ func TestRevalidationSkipsTheFetch(t *testing.T) {
 func TestRandom(t *testing.T) {
 	e := newEnv(t)
 	var r RandomResult
-	e.json("/api/v1/random?book=knots_en_maxi", 200, &r)
+	e.json("/api/v1/random?collection=knots_en_maxi", 200, &r)
 	if r.Title != "Test knot" || r.Path != "Test_knot" || r.URL != "/wiki/knots_en_maxi/Test_knot" {
 		t.Errorf("random = %+v", r)
 	}
-	e.json("/api/v1/random?book="+noeuds, 200, &r)
+	e.json("/api/v1/random?collection="+noeuds, 200, &r)
 	if r.Title != "Test knot" { // no index: the title comes from the path
 		t.Errorf("random without index = %+v", r)
 	}
@@ -356,14 +356,14 @@ func TestNotReady(t *testing.T) {
 	if w.Header().Get("Retry-After") == "" {
 		t.Error("no Retry-After")
 	}
-	e.json("/api/v1/suggest?q=bowl&book=knots_en_maxi", 200, nil) // the title index needs no kiwix-serve
+	e.json("/api/v1/suggest?q=bowl&collection=knots_en_maxi", 200, nil) // the title index needs no kiwix-serve
 	// noeuds has no index and kiwix-serve is down: it's skipped, not fatal.
 	var res struct{ Results []Suggestion }
 	e.json("/api/v1/suggest?q=bowl", 200, &res)
 	if len(res.Results) != 1 || res.Results[0].Title != "Bowline" {
-		t.Errorf("suggest across books = %+v", res.Results)
+		t.Errorf("suggest across collections = %+v", res.Results)
 	}
-	e.json("/api/v1/suggest?q=bowl&book="+noeuds, 503, nil) // no book could answer
+	e.json("/api/v1/suggest?q=bowl&collection="+noeuds, 503, nil) // no collection could answer
 }
 
 func TestCORSAndMisc(t *testing.T) {
@@ -372,7 +372,7 @@ func TestCORSAndMisc(t *testing.T) {
 	if w.Code != http.StatusNoContent || w.Header().Get("Access-Control-Allow-Headers") != "If-None-Match" {
 		t.Errorf("preflight = %d %v", w.Code, w.Header())
 	}
-	if w := e.do(http.MethodPost, "/api/v1/books"); w.Code != http.StatusMethodNotAllowed {
+	if w := e.do(http.MethodPost, "/api/v1/collections"); w.Code != http.StatusMethodNotAllowed {
 		t.Errorf("POST = %d", w.Code)
 	}
 	e.json("/api/v1/nothing", 404, nil)
@@ -404,7 +404,7 @@ func TestArticleProcessingIsBounded(t *testing.T) {
 		_, _ = io.WriteString(w, "<html><head><title>T</title></head><body><p>text</p></body></html>")
 	}))
 	t.Cleanup(kiwixSrv.Close)
-	cat := kiwix.NewCatalog(&kiwix.Library{Books: []kiwix.Book{
+	cat := kiwix.NewCatalog(&kiwix.Library{Collections: []kiwix.Collection{
 		{ID: "2", Path: "/data/zim/" + knotsNew + ".zim", Name: "knots_en", Title: "Knots", Language: "eng", Flavour: "maxi", Date: "2026-10-01"},
 	}})
 	u, _ := url.Parse(kiwixSrv.URL)
@@ -477,7 +477,7 @@ func TestTitleHeadingIsNotRepeated(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			a, err := process([]byte(tc.page), links{book: "b", dated: "b_2026-01", path: "P"})
+			a, err := process([]byte(tc.page), links{collection: "b", dated: "b_2026-01", path: "P"})
 			if err != nil {
 				t.Fatal(err)
 			}

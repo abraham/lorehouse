@@ -1,6 +1,6 @@
 <script lang="ts">
   import { send } from '../../lib/session.svelte';
-  import { admin, bytes, loadStatus, saveSettings, type AdminBook } from './state.svelte';
+  import { admin, bytes, loadStatus, saveSettings, type AdminCollection } from './state.svelte';
 
   let notice = $state('');
   // The saved value until edited; a save brings back the server's.
@@ -8,8 +8,8 @@
 
   // Versions grouped by pack, newest first (the server sorts them).
   const groups = $derived.by(() => {
-    const out = new Map<string, AdminBook[]>();
-    for (const b of admin.status?.books ?? []) {
+    const out = new Map<string, AdminCollection[]>();
+    for (const b of admin.status?.collections ?? []) {
       const key = `${b.name} ${b.flavour}`;
       out.set(key, [...(out.get(key) ?? []), b]);
     }
@@ -27,10 +27,10 @@
     }
   }
 
-  const path = (b: AdminBook) => encodeURIComponent(b.file);
+  const path = (b: AdminCollection) => encodeURIComponent(b.file);
 
-  function index(b: AdminBook): string {
-    if (admin.index.book === b.book) return `building ${Math.round(admin.index.progress * 100)}%`;
+  function index(b: AdminCollection): string {
+    if (admin.index.collection === b.collection) return `building ${Math.round(admin.index.progress * 100)}%`;
     return b.index;
   }
 
@@ -118,7 +118,7 @@
     </table>
   </section>
 {:else}
-  <p class="muted">No books are installed. <a href="/settings/packs">Add a pack</a>, then update.</p>
+  <p class="muted">No collections are installed. <a href="/settings/packs">Add a pack</a>, then update.</p>
 {/each}
 
 <style>

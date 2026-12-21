@@ -1,9 +1,9 @@
-import type { AdminBook, Settings, Status } from '../routes/settings/state.svelte';
-import type { Article, Book, Bookmark, HistoryEntry, Me } from '../lib/types';
+import type { AdminCollection, Settings, Status } from '../routes/settings/state.svelte';
+import type { Article, Collection, Bookmark, HistoryEntry, Me } from '../lib/types';
 
-export const bookFixture = (over: Partial<Book> = {}): Book => ({
+export const collectionFixture = (over: Partial<Collection> = {}): Collection => ({
   id: 'id-knots',
-  book: 'knots_en_all_2026-10',
+  collection: 'knots_en_all_2026-10',
   alias: 'knots_en_all',
   name: 'knots_en_all',
   title: 'Knots',
@@ -18,7 +18,7 @@ export const bookFixture = (over: Partial<Book> = {}): Book => ({
 });
 
 export const articleFixture = (over: Partial<Article> = {}): Article => ({
-  book: 'knots_en_all',
+  collection: 'knots_en_all',
   version: 'knots_en_all_2026-10',
   path: 'Bowline',
   url: '/wiki/knots_en_all/Bowline',
@@ -42,7 +42,7 @@ export const meFixture = (over: Partial<Me> = {}): Me => ({
 
 export const bookmarkFixture = (over: Partial<Bookmark> = {}): Bookmark => ({
   id: 1,
-  book: 'knots_en_all',
+  collection: 'knots_en_all',
   path: 'Bowline',
   title: 'Bowline',
   version: 'knots_en_all_2026-10',
@@ -57,7 +57,7 @@ export const bookmarkFixture = (over: Partial<Bookmark> = {}): Bookmark => ({
 
 export const historyFixture = (over: Partial<HistoryEntry> = {}): HistoryEntry => ({
   id: 1,
-  book: 'knots_en_all',
+  collection: 'knots_en_all',
   version: 'knots_en_all_2026-10',
   path: 'Bowline',
   title: 'Bowline',
@@ -66,8 +66,8 @@ export const historyFixture = (over: Partial<HistoryEntry> = {}): HistoryEntry =
   ...over,
 });
 
-export const adminBookFixture = (over: Partial<AdminBook> = {}): AdminBook => ({
-  book: 'knots_en_all_2026-10',
+export const adminCollectionFixture = (over: Partial<AdminCollection> = {}): AdminCollection => ({
+  collection: 'knots_en_all_2026-10',
   file: 'knots_en_all_2026-10.zim',
   alias: 'knots_en_all',
   name: 'knots_en_all',
@@ -100,7 +100,7 @@ export const settingsFixture = (over: Partial<Settings> = {}): Settings => ({
 
 export const statusFixture = (over: Partial<Status> = {}): Status => ({
   runs: [],
-  books: [adminBookFixture()],
+  collections: [adminCollectionFixture()],
   users: { users: 2, bookmarks: 3, history: 4 },
   disk: { free_bytes: 50e9, total_bytes: 100e9 },
   ...over,

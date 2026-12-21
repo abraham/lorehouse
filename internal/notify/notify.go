@@ -42,7 +42,7 @@ func New(cfg func() settings.Notify, log *slog.Logger) *Notifier {
 	return &Notifier{Client: &http.Client{Timeout: 15 * time.Second}, Config: cfg, Log: log}
 }
 
-var ntfyTags = map[Kind]string{NewVersion: "books", Failure: "warning", LowDisk: "floppy_disk", Test: "wave"}
+var ntfyTags = map[Kind]string{NewVersion: "collections", Failure: "warning", LowDisk: "floppy_disk", Test: "wave"}
 
 // Send delivers ev to every configured channel. A nil Notifier does nothing.
 func (n *Notifier) Send(ctx context.Context, ev Event) {

@@ -2,9 +2,9 @@
 // (internal/me). Hand-written: openapi-typescript doesn't support TypeScript 6
 // yet. Keep them in step with the spec.
 
-export type Book = {
+export type Collection = {
   id: string;
-  book: string; // dated name
+  collection: string; // dated name
   alias: string; // undated name, empty unless newest
   name: string;
   title: string;
@@ -23,7 +23,7 @@ export type Book = {
 };
 
 export type Suggestion = {
-  book: string;
+  collection: string;
   title: string;
   path: string;
   redirect_from?: string;
@@ -31,7 +31,7 @@ export type Suggestion = {
 };
 
 export type SearchHit = {
-  book: string;
+  collection: string;
   title: string;
   path: string;
   snippet: string; // HTML with <b> only
@@ -50,7 +50,7 @@ export type SearchResults = {
 export type Heading = { id: string; title: string; level: number };
 
 export type Article = {
-  book: string;
+  collection: string;
   version: string;
   path: string;
   redirected_from?: string;
@@ -64,7 +64,7 @@ export type Article = {
   attribution?: string;
 };
 
-export type ArticleRef = { book: string; title: string; path: string; url: string };
+export type ArticleRef = { collection: string; title: string; path: string; url: string };
 
 export type Me = {
   id: number;
@@ -80,7 +80,7 @@ export type Availability = 'current' | 'version' | 'missing';
 
 export type Bookmark = {
   id: number;
-  book: string;
+  collection: string;
   path: string;
   title: string;
   version: string;
@@ -94,7 +94,7 @@ export type Bookmark = {
 
 export type HistoryEntry = {
   id: number;
-  book: string;
+  collection: string;
   version: string;
   path: string;
   title: string;
@@ -106,5 +106,5 @@ export type Preferences = {
   theme: 'system' | 'light' | 'dark';
   font_size: number;
   width: 'narrow' | 'normal' | 'wide';
-  default_book: string;
+  default_collection: string;
 };

@@ -190,7 +190,7 @@ security), and a ruleset on `main` that requires `ci-required`.
   - `Client` speaks kiwix-serve's HTTP API (raw entries, full-text search, suggestions, random articles, the catalog).
     Everything else that talks to kiwix-serve goes through it, so its routes and formats are known in this package
     only.
-  - `Catalog` resolves undated book names (such as `wikipedia_en_all_maxi`) to the newest dated version. kiwix-serve's
+  - `Catalog` resolves undated collection names (such as `wikipedia_en_all_maxi`) to the newest dated version. kiwix-serve's
     own `-z` aliases pick an arbitrary version, so they aren't used.
 - `internal/auth`: OIDC sign-in (code flow with PKCE), per-attempt signed login cookies, server-side sessions, the
   12-hour admin step-up, CSRF checks, page and API guards, RP-initiated and back-channel logout. `internal/auth/authtest`
@@ -214,7 +214,7 @@ security), and a ruleset on `main` that requires `ci-required`.
   Queries try exact prefixes, then a Levenshtein prefix automaton (1 typo from 4 letters, 2 from 8), and read titles
   back from the ZIM. `Manager` opens indexes as the library changes, builds missing ones, and is the only code that
   creates or deletes index files (the updater calls its `Build` and `Remove`).
-- `internal/content`: the `/api/v1` content API (books, suggest, search, article, random), article cleaning
+- `internal/content`: the `/api/v1` content API (collections, suggest, search, article, random), article cleaning
   (MediaWiki and generic pages; bluemonday, html-to-markdown), its cache, the OpenAPI spec and `/opensearch.xml`.
 - `internal/realip`, `internal/ratelimit`, `internal/metrics`: trusted-proxy client IPs, token buckets per key in a
   bounded LRU (per IP, IPv6 by /64, for routes and MCP; per user for `/api/me`), and Prometheus collectors on a
@@ -231,8 +231,8 @@ security), and a ruleset on `main` that requires `ci-required`.
 - `internal/ui`: the embedded SPA (or a placeholder without `-tags embedui`).
 - `web/`: the Vite + TypeScript + Svelte app, with no router or UI library:
   - `src/lib/`: the API client and types (hand-written from `internal/content/openapi.json`, as `openapi-typescript`
-    doesn't support TypeScript 6 yet), routing, the session and CSRF writes, preferences and the book list;
-  - `src/routes/`: home, search, the book list (`/books`), the reader (`/wiki/{book}` is a book's main page), and the
+    doesn't support TypeScript 6 yet), routing, the session and CSRF writes, preferences and the collection list;
+  - `src/routes/`: home, search, the collection list (`/collections`), the reader (`/wiki/{collection}` is a collection's main page), and the
     lazily loaded My library (`routes/me/`) and Settings chunks;
   - `src/test/`: helpers for the unit tests, which sit next to the files they test (`*.test.ts`);
   - `e2e/`: the Playwright suite.

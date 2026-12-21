@@ -23,15 +23,15 @@ type Metrics struct {
 	kiwixUp       prometheus.Gauge
 	kiwixRestarts prometheus.Counter
 
-	downloadBytes  prometheus.Counter
-	downloadSpeed  prometheus.Gauge
-	downloadETA    prometheus.Gauge
-	downloadRatio  prometheus.Gauge
-	diskFree       prometheus.Gauge
-	lastRun        prometheus.Gauge
-	lastRunOK      prometheus.Gauge
-	lastRunOnce    sync.Once
-	booksInstalled prometheus.Gauge
+	downloadBytes        prometheus.Counter
+	downloadSpeed        prometheus.Gauge
+	downloadETA          prometheus.Gauge
+	downloadRatio        prometheus.Gauge
+	diskFree             prometheus.Gauge
+	lastRun              prometheus.Gauge
+	lastRunOK            prometheus.Gauge
+	lastRunOnce          sync.Once
+	collectionsInstalled prometheus.Gauge
 
 	indexProgress prometheus.Gauge
 	indexBuilds   *prometheus.CounterVec
@@ -79,9 +79,9 @@ func New() *Metrics {
 	m.diskFree = gauge("lorehouse_disk_free_bytes", "Free space in the data directory.")
 	m.lastRun = gauge("lorehouse_update_last_run_timestamp_seconds", "When the last update run finished.")
 	m.lastRunOK = gauge("lorehouse_update_last_run_success", "1 if the last update run succeeded, else 0.")
-	m.booksInstalled = gauge("lorehouse_books_installed", "ZIM files in the library.")
+	m.collectionsInstalled = gauge("lorehouse_collections_installed", "ZIM files in the library.")
 	// The last-run gauges are registered by the first RunFinished: a 0 before any run would read as a failure.
-	m.reg.MustRegister(m.downloadBytes, m.downloadSpeed, m.downloadETA, m.downloadRatio, m.diskFree, m.booksInstalled)
+	m.reg.MustRegister(m.downloadBytes, m.downloadSpeed, m.downloadETA, m.downloadRatio, m.diskFree, m.collectionsInstalled)
 	m.indexProgress = gauge("lorehouse_title_index_build_progress_ratio", "Fraction of the current title index build done; 0 when idle.")
 	m.indexBuilds = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "lorehouse_title_index_builds_total", Help: "Title index builds by result.",
@@ -90,7 +90,7 @@ func New() *Metrics {
 		Name: "lorehouse_title_index_build_seconds", Help: "Time to build one title index.",
 		Buckets: []float64{1, 5, 15, 30, 60, 120, 300, 600, 1800},
 	})
-	m.indexesLoaded = gauge("lorehouse_title_indexes_loaded", "Books with an open title index.")
+	m.indexesLoaded = gauge("lorehouse_title_indexes_loaded", "Collections with an open title index.")
 	m.reg.MustRegister(m.indexProgress, m.indexBuilds, m.indexSeconds, m.indexesLoaded)
 	m.mcpCalls = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "lorehouse_mcp_tool_calls_total", Help: "MCP tool calls by tool and result.",
@@ -151,7 +151,7 @@ func (m *Metrics) RunFinished(ok bool, at time.Time) {
 	m.downloadETA.Set(0)
 }
 
-func (m *Metrics) BooksInstalled(n int) { m.booksInstalled.Set(float64(n)) }
+func (m *Metrics) CollectionsInstalled(n int) { m.collectionsInstalled.Set(float64(n)) }
 
 func (m *Metrics) IndexBuildProgress(ratio float64) { m.indexProgress.Set(ratio) }
 

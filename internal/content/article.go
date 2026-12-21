@@ -52,9 +52,9 @@ func (a *Article) size() int {
 
 // links says where rewritten links and images point.
 type links struct {
-	book  string // the name the client asked for: articles link within it
-	dated string // the resolved version: images are immutable within it
-	path  string // the article's path, which relative links resolve against
+	collection string // the name the client asked for: articles link within it
+	dated      string // the resolved version: images are immutable within it
+	path       string // the article's path, which relative links resolve against
 }
 
 // removeClasses are MediaWiki and mwoffliner chrome with no place in a
@@ -208,7 +208,7 @@ func (l links) article(ref string) string {
 	if !ok {
 		return ref
 	}
-	out := WikiURL(l.book, p)
+	out := WikiURL(l.collection, p)
 	if frag != "" {
 		out += "#" + url.PathEscape(frag)
 	}
@@ -228,8 +228,8 @@ func (l links) media(ref string) string {
 var snippetPolicy = bluemonday.NewPolicy().AllowElements("b")
 
 // WikiURL is the reader URL of an article.
-func WikiURL(book, path string) string {
-	return "/wiki/" + url.PathEscape(book) + "/" + escapePath(path)
+func WikiURL(collection, path string) string {
+	return "/wiki/" + url.PathEscape(collection) + "/" + escapePath(path)
 }
 
 // escapePath escapes each segment of a ZIM path, keeping the slashes.

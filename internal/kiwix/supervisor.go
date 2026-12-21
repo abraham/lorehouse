@@ -195,12 +195,12 @@ func (s *Supervisor) probe(ctx context.Context) bool {
 	return s.Client().Up(ctx)
 }
 
-// HasBook reports whether kiwix-serve's catalog lists the book with this URL
+// HasCollection reports whether kiwix-serve's catalog lists the collection with this URL
 // name, i.e. whether a reload has taken effect.
-func (s *Supervisor) HasBook(ctx context.Context, urlName string) (bool, error) {
+func (s *Supervisor) HasCollection(ctx context.Context, urlName string) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	return s.Client().HasBook(ctx, urlName)
+	return s.Client().HasCollection(ctx, urlName)
 }
 
 // ErrNotRunning is returned by Reload when kiwix-serve isn't running.

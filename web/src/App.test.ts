@@ -86,10 +86,10 @@ test('search, with the query in the header', async () => {
   await expect.element(screen.getByRole('combobox', { name: 'Search' })).toHaveValue('knots');
 });
 
-test('the books page', async () => {
-  const { screen } = await open('/books');
-  await expect.element(screen.getByRole('heading', { name: 'Books', level: 1 })).toBeVisible();
-  expect(document.title).toBe('Books – Lorehouse');
+test('the collections page', async () => {
+  const { screen } = await open('/collections');
+  await expect.element(screen.getByRole('heading', { name: 'Collections', level: 1 })).toBeVisible();
+  expect(document.title).toBe('Collections – Lorehouse');
 });
 
 test('the reader', async () => {
@@ -136,8 +136,8 @@ test('routes links to the app’s public pages', async () => {
   await expect.element(screen.getByRole('combobox', { name: 'Search' })).toHaveValue('');
   expect(click(link('/'))).toBe(true);
   expect(route.path).toBe('/');
-  expect(click(link('/books'))).toBe(true);
-  expect(route.path).toBe('/books');
+  expect(click(link('/collections'))).toBe(true);
+  expect(route.path).toBe('/collections');
 });
 
 test('/me is routed only when signed in', async () => {
@@ -154,7 +154,7 @@ test('leaves other links to the browser', async () => {
   await open('/');
   const cases: [HTMLAnchorElement, MouseEventInit?][] = [
     [link('/settings')], // a first load checks the admin session
-    [link('/api/v1/books')],
+    [link('/api/v1/collections')],
     [link('https://example.com/wiki/a/b')],
     [link('/search?q=a', { target: '_blank' })],
     [link('/search?q=a', { download: '' })],

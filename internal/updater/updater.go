@@ -33,7 +33,7 @@ type Library interface {
 // Server is the running kiwix-serve.
 type Server interface {
 	Reload(ctx context.Context, done func(context.Context) bool) error
-	HasBook(ctx context.Context, urlName string) (bool, error)
+	HasCollection(ctx context.Context, urlName string) (bool, error)
 }
 
 // Store is what the updater needs from the database: its run history and
@@ -58,7 +58,7 @@ type Metrics interface {
 	DownloadProgress(delta, done, total int64, bytesPerSec, etaSeconds float64)
 	DiskFree(bytes uint64)
 	RunFinished(ok bool, at time.Time)
-	BooksInstalled(n int)
+	CollectionsInstalled(n int)
 }
 
 type Config struct {

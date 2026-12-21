@@ -13,7 +13,7 @@ import (
 	"strings"
 )
 
-// CatalogEntry is one book in the upstream catalog: the newest file of a
+// CatalogEntry is one collection in the upstream catalog: the newest file of a
 // name and flavour.
 type CatalogEntry struct {
 	Name         string   `json:"name"`
@@ -116,7 +116,7 @@ type Facets struct {
 	Categories []string   `json:"categories"`
 }
 
-// CatalogFacets lists the catalog's languages (with book counts) and
+// CatalogFacets lists the catalog's languages (with collection counts) and
 // categories, from the feeds next to its entries feed.
 func CatalogFacets(ctx context.Context, client *http.Client, catalog string) (Facets, error) {
 	u, err := url.Parse(catalog)

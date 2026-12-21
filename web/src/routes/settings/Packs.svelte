@@ -1,7 +1,7 @@
 <script lang="ts">
   // The packs Lorehouse keeps up to date, and the upstream catalog to add more from.
   import { request } from '../../lib/api';
-  import { languageName } from '../../lib/books.svelte';
+  import { languageName } from '../../lib/collections.svelte';
   import { admin, bytes, saveSettings, type Pack } from './state.svelte';
 
   type Entry = {
@@ -132,7 +132,9 @@
   </div>
   {#if facetsError}<p class="error" role="alert">Couldn’t load the languages and categories: {facetsError}</p>{/if}
   {#if error}<p class="error" role="alert">{error}</p>{/if}
-  <p class="muted">{loading ? 'Loading…' : `${total.toLocaleString()} ${total === 1 ? 'book' : 'books'}`}</p>
+  <p class="muted">
+    {loading ? 'Loading…' : `${total.toLocaleString()} ${total === 1 ? 'collection' : 'collections'}`}
+  </p>
   <ul class="entries">
     {#each entries as e (e.name + e.flavour)}
       <li class="card">

@@ -1,36 +1,36 @@
 <script lang="ts">
-  // Every installed book, newest version only, grouped by language. A title
-  // opens the book's main page.
+  // Every installed collection, newest version only, grouped by language. A title
+  // opens the collection's main page.
   import { formatBytes, wikiURL } from '../lib/api';
-  import { bookName, booksByLanguage, library, versionDate } from '../lib/books.svelte';
-  import type { Book } from '../lib/types';
+  import { collectionName, collectionsByLanguage, library, versionDate } from '../lib/collections.svelte';
+  import type { Collection } from '../lib/types';
 
-  const groups = $derived(library.loaded ? booksByLanguage() : []);
+  const groups = $derived(library.loaded ? collectionsByLanguage() : []);
 
-  function meta(b: Book): string {
+  function meta(b: Collection): string {
     const articles = `${b.article_count.toLocaleString()} ${b.article_count === 1 ? 'article' : 'articles'}`;
-    return [articles, versionDate(b.book) || b.date, formatBytes(b.size_bytes)].join(' · ');
+    return [articles, versionDate(b.collection) || b.date, formatBytes(b.size_bytes)].join(' · ');
   }
 </script>
 
-<svelte:head><title>Books – Lorehouse</title></svelte:head>
+<svelte:head><title>Collections – Lorehouse</title></svelte:head>
 
 <div class="page">
-  <h1>Books</h1>
+  <h1>Collections</h1>
   {#if !library.loaded}
     <p class="muted" aria-live="polite">Loading…</p>
   {:else if library.error}
     <p class="error" role="alert">The library couldn’t be loaded: {library.error}</p>
   {:else if groups.length === 0}
-    <p class="muted">No books are installed yet. Admins add packs in Settings.</p>
+    <p class="muted">No collections are installed yet. Admins add packs in Settings.</p>
   {:else}
-    {#each groups as [language, books] (language)}
+    {#each groups as [language, collections] (language)}
       <section>
         <h2>{language}</h2>
         <ul>
-          {#each books as b (b.book)}
+          {#each collections as b (b.collection)}
             <li>
-              <a class="title" href={wikiURL(bookName(b))}>{b.title}</a>
+              <a class="title" href={wikiURL(collectionName(b))}>{b.title}</a>
               {#if b.flavour}<span class="flavour">{b.flavour}</span>{/if}
               {#if b.description}<p class="description">{b.description}</p>{/if}
               <p class="meta">{meta(b)}</p>
