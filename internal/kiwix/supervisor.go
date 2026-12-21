@@ -230,23 +230,29 @@ func (s *Supervisor) Reload(ctx context.Context, done func(context.Context) bool
 	}
 }
 
-// logWriter forwards kiwix-serve's output to slog, one record per line.
+// logWriter forwards kiwix-serve's output to slog, one record per line. A
+// line longer than maxLogLine is logged in pieces, so output without
+// newlines can't grow the buffer without bound.
 type logWriter struct {
 	log *slog.Logger
 	buf []byte
 }
 
+const maxLogLine = 8 << 10
+
 func (w *logWriter) Write(p []byte) (int, error) {
 	w.buf = append(w.buf, p...)
 	for {
-		i := bytes.IndexByte(w.buf, '\n')
-		if i < 0 {
-			break
+		var line []byte
+		if i := bytes.IndexByte(w.buf[:min(len(w.buf), maxLogLine)], '\n'); i >= 0 {
+			line, w.buf = w.buf[:i], w.buf[i+1:]
+		} else if len(w.buf) >= maxLogLine {
+			line, w.buf = w.buf[:maxLogLine], w.buf[maxLogLine:]
+		} else {
+			return len(p), nil
 		}
-		if line := bytes.TrimSpace(w.buf[:i]); len(line) > 0 {
+		if line = bytes.TrimSpace(line); len(line) > 0 {
 			w.log.Info(string(line), "component", "kiwix-serve")
 		}
-		w.buf = w.buf[i+1:]
 	}
-	return len(p), nil
 }

@@ -3,7 +3,9 @@
 package kiwix
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -11,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -151,5 +154,46 @@ func TestSupervisorKillsServerThatNeverGetsReady(t *testing.T) {
 	waitFor(t, "kill and restart", func() bool { return restarts.Load() >= 1 })
 	if s.Ready() {
 		t.Error("never-ready server reported ready")
+	}
+}
+
+func TestLogWriter(t *testing.T) {
+	var out bytes.Buffer
+	w := &logWriter{log: slog.New(slog.NewJSONHandler(&out, nil))}
+	write := func(s string) {
+		t.Helper()
+		if n, err := w.Write([]byte(s)); n != len(s) || err != nil {
+			t.Fatalf("Write = %d, %v", n, err)
+		}
+		if len(w.buf) >= maxLogLine {
+			t.Fatalf("buffered %d bytes", len(w.buf))
+		}
+	}
+	write("one\ntw")
+	write("o\n\n")
+	// Output without newlines is logged in maxLogLine pieces as it arrives.
+	long := strings.Repeat("x", 3*maxLogLine+5)
+	for c := range slices.Chunk([]byte(long), 1000) {
+		write(string(c))
+	}
+	write("\n")
+
+	var got []string
+	for line := range strings.Lines(out.String()) {
+		var rec struct{ Msg string }
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, rec.Msg)
+	}
+	piece := long[:maxLogLine]
+	want := []string{"one", "two", piece, piece, piece, "xxxxx"}
+	if !slices.Equal(got, want) {
+		t.Errorf("logged %d records, want %d", len(got), len(want))
+		for i := range min(len(got), len(want)) {
+			if got[i] != want[i] {
+				t.Errorf("record %d: %d bytes %.10q…, want %d bytes %.10q…", i, len(got[i]), got[i], len(want[i]), want[i])
+			}
+		}
 	}
 }
