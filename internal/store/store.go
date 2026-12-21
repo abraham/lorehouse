@@ -71,7 +71,9 @@ func (s *Store) Backup(ctx context.Context, dst string) error {
 	return nil
 }
 
-// migrate applies every embedded NNNN_name.sql file newer than the recorded version, each in its own transaction.
+// migrate applies every embedded NNNN_name.sql file newer than the recorded
+// version, each in its own transaction. Several processes may run it at once;
+// each migration is still applied once.
 func (s *Store) migrate(ctx context.Context) error {
 	if _, err := s.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL)`); err != nil {
 		return fmt.Errorf("store: migrations table: %w", err)
@@ -100,6 +102,16 @@ func (s *Store) migrate(ctx context.Context) error {
 		tx, err := s.db.BeginTx(ctx, nil)
 		if err != nil {
 			return err
+		}
+		// Recheck under the write lock: another process (lorehouse migrate, or a
+		// second server) may have applied it since current was read.
+		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(version), 0) FROM schema_migrations`).Scan(&current); err != nil {
+			_ = tx.Rollback()
+			return err
+		}
+		if v <= current {
+			_ = tx.Rollback()
+			continue
 		}
 		if _, err := tx.ExecContext(ctx, string(body)); err != nil {
 			_ = tx.Rollback()
