@@ -38,6 +38,32 @@ func TestMigrateIsIdempotent(t *testing.T) {
 	}
 }
 
+// The path is a file name, not a URI: characters that are special in a URI
+// still name the file, and the connection options still apply.
+func TestOpenPathWithURICharacters(t *testing.T) {
+	t.Chdir(t.TempDir())
+	for _, dir := range []string{"q?x", "hash#x", "pct%20x", "relative"} {
+		t.Run(dir, func(t *testing.T) {
+			if err := os.Mkdir(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			p := filepath.Join(dir, "lorehouse.db")
+			s, err := Open(t.Context(), p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = s.Close() }()
+			var mode string
+			if err := s.db.QueryRowContext(t.Context(), `PRAGMA journal_mode`).Scan(&mode); err != nil || mode != "wal" {
+				t.Errorf("journal_mode = %q, %v", mode, err)
+			}
+			if _, err := os.Stat(p); err != nil {
+				t.Errorf("database not at %s: %v", p, err)
+			}
+		})
+	}
+}
+
 // Stores opening a database with pending migrations at once, as lorehouse
 // migrate and a starting server can, apply each migration once between them.
 func TestConcurrentMigrate(t *testing.T) {

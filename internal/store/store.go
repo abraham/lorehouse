@@ -13,8 +13,10 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
 	"path"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -40,7 +42,18 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	// deferred transaction that reads and then writes can't upgrade while
 	// another connection writes, and fails at once with SQLITE_BUSY, which
 	// busy_timeout can't retry.
-	dsn := "file:" + path + "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)&_txlock=immediate"
+	// SQLite reads the DSN as a URI, so the path is absolute (a relative one
+	// would be taken as the URI's host) and escaped: a "?", "#" or "%" in it
+	// would otherwise open another file.
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return nil, err
+	}
+	dsn := (&url.URL{
+		Scheme:   "file",
+		Path:     abs,
+		RawQuery: "_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)&_txlock=immediate",
+	}).String()
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, err
