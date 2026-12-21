@@ -5,10 +5,12 @@ package auth
 import (
 	"context"
 	"crypto/subtle"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/url"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
@@ -281,13 +283,21 @@ func (a *Auth) Backchannel(w http.ResponseWriter, r *http.Request) {
 		Events map[string]json.RawMessage `json:"events"`
 		Nonce  *json.RawMessage           `json:"nonce"`
 		SID    string                     `json:"sid"`
+		JTI    string                     `json:"jti"`
 		Exp    *int64                     `json:"exp"`
 	}
 	now := a.now()
 	if err := lt.Claims(&c); err != nil || c.Events == nil || c.Events[backchannelEvent] == nil || c.Nonce != nil ||
 		(lt.Subject == "" && c.SID == "") || lt.IssuedAt.IsZero() || lt.IssuedAt.After(now.Add(clockSkew)) ||
+		now.Sub(lt.IssuedAt) > logoutMaxAge+clockSkew || !logoutType(raw) ||
 		(c.Exp != nil && !now.Before(time.Unix(*c.Exp, 0).Add(clockSkew))) {
 		a.cfg.Log.Warn("back-channel logout token has invalid claims")
+		httpjson.Write(w, http.StatusBadRequest, map[string]any{"error": "invalid_request"})
+		return
+	}
+	jti := lt.Issuer + "\x00" + c.JTI
+	if c.JTI != "" && a.logoutSeen(jti, now) {
+		a.cfg.Log.Warn("back-channel logout token replayed")
 		httpjson.Write(w, http.StatusBadRequest, map[string]any{"error": "invalid_request"})
 		return
 	}
@@ -301,8 +311,59 @@ func (a *Auth) Backchannel(w http.ResponseWriter, r *http.Request) {
 		httpjson.Write(w, http.StatusInternalServerError, map[string]any{"error": "internal"})
 		return
 	}
+	if c.JTI != "" {
+		a.logoutUsed(jti, lt.IssuedAt.Add(logoutMaxAge+2*clockSkew), now)
+	}
 	a.cfg.Log.Info("back-channel logout", "sessions", n)
 	w.WriteHeader(http.StatusOK)
+}
+
+// logoutType reports whether the token's JOSE typ header, if any, is one a
+// logout token may have: logout+jwt (as the spec recommends) or plain JWT.
+// Other typed JWTs, such as at+jwt access tokens, are refused.
+func logoutType(raw string) bool {
+	h, _, _ := strings.Cut(raw, ".")
+	b, err := base64.RawURLEncoding.DecodeString(h)
+	if err != nil {
+		return false
+	}
+	var hdr struct {
+		Typ string `json:"typ"`
+	}
+	if json.Unmarshal(b, &hdr) != nil {
+		return false
+	}
+	switch strings.TrimPrefix(strings.ToLower(hdr.Typ), "application/") {
+	case "", "jwt", "logout+jwt":
+		return true
+	}
+	return false
+}
+
+// logoutSeen reports whether a logout token with this issuer and jti was
+// already used. Tokens older than logoutMaxAge are refused anyway, so
+// entries are dropped once they pass that age.
+func (a *Auth) logoutSeen(key string, now time.Time) bool {
+	a.jtiMu.Lock()
+	defer a.jtiMu.Unlock()
+	for k, until := range a.jtis {
+		if now.After(until) {
+			delete(a.jtis, k)
+		}
+	}
+	_, ok := a.jtis[key]
+	return ok
+}
+
+func (a *Auth) logoutUsed(key string, until, now time.Time) {
+	a.jtiMu.Lock()
+	defer a.jtiMu.Unlock()
+	if a.jtis == nil {
+		a.jtis = map[string]time.Time{}
+	}
+	if until.After(now) {
+		a.jtis[key] = until
+	}
 }
 
 type claims struct {

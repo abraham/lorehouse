@@ -137,7 +137,7 @@ func footerInfo(a *Article, footer *html.Node) {
 		}
 		href := attr(n, "href")
 		switch {
-		case strings.Contains(href, "creativecommons.org") || strings.Contains(href, "gnu.org/licenses"):
+		case licenseURL(href):
 			if a.License == nil {
 				a.License = &License{Name: text(n), URL: href}
 			}
@@ -148,6 +148,23 @@ func footerInfo(a *Article, footer *html.Node) {
 		}
 		return true
 	})
+}
+
+// licenseURL reports whether href is an http(s) link to a Creative Commons
+// or GNU license. The href is ZIM content and goes out unsanitized in the
+// API and MCP, so a substring match would let javascript: URLs through.
+func licenseURL(href string) bool {
+	u, err := url.Parse(href)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") {
+		return false
+	}
+	switch host := strings.ToLower(u.Hostname()); host {
+	case "creativecommons.org", "www.creativecommons.org":
+		return true
+	case "gnu.org", "www.gnu.org":
+		return strings.HasPrefix(u.Path, "/licenses")
+	}
+	return false
 }
 
 // clean removes chrome and rewrites links and media in place.

@@ -492,6 +492,29 @@ func TestTitleHeadingIsNotRepeated(t *testing.T) {
 	}
 }
 
+// The footer's license link goes out unsanitized, so only http(s) links to a
+// license host count, never a scheme or host that only mentions one.
+func TestFooterLicenseURL(t *testing.T) {
+	for href, want := range map[string]bool{
+		"https://creativecommons.org/licenses/by-sa/4.0/": true,
+		"http://www.gnu.org/licenses/fdl-1.3.html":        true,
+		"javascript:alert(1)//creativecommons.org":        false,
+		"data:text/html,gnu.org/licenses":                 false,
+		"https://evil.example/creativecommons.org":        false,
+		"https://creativecommons.org.evil.example/":       false,
+		"https://www.gnu.org/philosophy/":                 false,
+	} {
+		page := `<div class="zim-footer">Under <a href="` + href + `">a license</a>.</div><div class="mw-parser-output"><p>Body</p></div>`
+		a, err := process([]byte(page), links{collection: "b", dated: "b_2026-01", path: "P"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := a.License != nil && a.License.URL == href; got != want {
+			t.Errorf("%q: license %+v, want license %v", href, a.License, want)
+		}
+	}
+}
+
 func TestMainPage(t *testing.T) {
 	e := newEnv(t)
 	var a struct {

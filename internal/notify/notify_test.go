@@ -81,3 +81,20 @@ func TestTestReportsEachChannel(t *testing.T) {
 		t.Errorf("Test = %v", got)
 	}
 }
+
+func TestErrorsHideTheURL(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	srv.Close() // connections are refused
+	secret := srv.URL + "/topic-s3cret"
+	var logs strings.Builder
+	n := New(func() settings.Notify { return settings.Notify{Ntfy: secret, Healthchecks: "http://x\x7f/s3cret"} },
+		slog.New(slog.NewTextHandler(&logs, nil)))
+	got := n.Test(t.Context())
+	n.Send(t.Context(), Event{Kind: Failure})
+	n.Heartbeat(t.Context(), false, "")
+	for _, s := range []string{got["ntfy"], got["healthchecks"], logs.String()} {
+		if s == "" || strings.Contains(s, "s3cret") {
+			t.Errorf("error output %q must be set and must not contain the URL", s)
+		}
+	}
+}

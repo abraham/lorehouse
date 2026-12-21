@@ -206,8 +206,9 @@ func TestStaticCaching(t *testing.T) {
 	if cc := rec.Header().Get("Cache-Control"); cc != "no-cache" {
 		t.Errorf("index Cache-Control = %q", cc)
 	}
-	if csp := rec.Header().Get("Content-Security-Policy"); csp != spaCSP {
-		t.Errorf("index CSP = %q", csp)
+	if csp := rec.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "script-src https://lorehouse.example.com/assets/;") ||
+		!strings.Contains(csp, "style-src https://lorehouse.example.com/assets/;") || strings.Contains(csp, "script-src 'self'") {
+		t.Errorf("index CSP = %q, want scripts and styles only from /assets/", csp)
 	}
 	etag := rec.Header().Get("ETag")
 	if rec := f.do("GET", "/", "If-None-Match", etag); rec.Code != http.StatusNotModified {

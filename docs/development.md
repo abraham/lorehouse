@@ -131,7 +131,8 @@ and `setup.ts` resets the session, library, preferences, URL and storage between
   fields are a 400, oversized bodies a 413), and `Fail` for errors: return an `httpjson.Errorf(status, …)` for
   anything the client should see; other errors become a logged 500. Errors are never cached, and the auth guard sets
   `private, no-store` on every signed-in API.
-- **No inline styles or scripts in the UI.** The app's CSP is `style-src 'self'; script-src 'self'`: use classes,
+- **No inline styles or scripts in the UI.** The app's CSP allows scripts and styles only from `<PUBLIC_URL>/assets/`
+  (not `'self'`, which would include ZIM files under `/kiwix/`): use classes,
   and set dynamic values through the CSSOM (`element.style.setProperty`), which the policy allows.
 - **Never copy code** from libzim, libkiwix or kiwix-serve (GPL). Lorehouse only runs kiwix-tools as separate processes.
 

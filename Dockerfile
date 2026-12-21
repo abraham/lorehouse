@@ -102,8 +102,8 @@ COPY licenses/kiwix-tools/COPYING /licenses/kiwix-tools/COPYING
 COPY --from=kiwix-meta /licenses/kiwix-tools/SOURCE.md /licenses/kiwix-tools/SOURCE.md
 COPY --from=build /out/licenses/ /licenses/
 COPY --from=build --chown=65532:65532 /out/data /data
-ENV DATA_DIR=/data LISTEN_ADDR=:8080 METRICS_ADDR=:9090
-EXPOSE 8080 9090
+ENV DATA_DIR=/data LISTEN_ADDR=:8080 METRICS_ADDR=off
+EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --start-interval=2s CMD ["/usr/local/bin/lorehouse", "healthcheck"]
 ENTRYPOINT ["/usr/local/bin/lorehouse"]
 CMD ["serve"]

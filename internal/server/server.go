@@ -183,7 +183,7 @@ func New(o Options) http.Handler {
 	}
 	rt.handle(groupAPIAdmin, a.RequireAdmin(adminAPI, true), "/api/admin/")
 
-	app := newSPA(o.UI)
+	app := newSPA(o.UI, cfg.PublicURL.Scheme+"://"+cfg.PublicURL.Host)
 	rt.handle(groupAssets, app, "/assets/")
 	rt.handle(groupApp, a.RequireUser(app, false), "/me", "/me/")
 	rt.handle(groupApp, a.RequireAdmin(app, false), "/settings", "/settings/")

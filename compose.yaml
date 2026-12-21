@@ -20,9 +20,9 @@ services:
       # - ./config.yaml:/data/config.yaml:ro
     networks:
       proxy: {}
-      # Prometheus metrics: the listener binds to METRICS_ADDR on every network
-      # the container joins, so never leave it on the default :9090 while the
-      # container is on the proxy network. To scrape, create an internal
+      # Prometheus metrics are off in the image (METRICS_ADDR=off). A listener
+      # binds to METRICS_ADDR on every network the container joins, so never
+      # set a bare :9090 while the container is on the proxy network. To scrape, create an internal
       # network with a fixed subnet once:
       #   docker network create --internal --subnet 172.31.0.0/24 monitoring
       # then uncomment it here and below, attach Prometheus to it, and set
@@ -30,9 +30,11 @@ services:
       # monitoring:
       #   ipv4_address: 172.31.0.10
     # If the proxy runs on another host, publish the port instead and firewall
-    # it to the proxy's IP:
+    # it to the proxy's IP. Set BIND_ADDR in .env to one host address (Docker
+    # bypasses host firewalls like UFW for published ports); compose refuses
+    # to start without it rather than publish on every interface:
     # ports:
-    #   - ${BIND_ADDR}:8080:8080
+    #   - ${BIND_ADDR:?set BIND_ADDR in .env, e.g. 127.0.0.1}:8080:8080
     stop_grace_period: 30s
     # Everything Lorehouse writes is under /data, so the rest of the filesystem
     # is read-only, and it needs no Linux capabilities.

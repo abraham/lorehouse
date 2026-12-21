@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"path"
 	"slices"
@@ -34,6 +35,23 @@ type Release struct {
 
 // ErrNotInCatalog means the catalog has no entry for the pack's name and flavour.
 var ErrNotInCatalog = errors.New("not in the catalog")
+
+// Secure reports whether u may serve the catalog or a metalink: https, or
+// http only to a loopback host (for tests and local mirrors). The metalink
+// carries the checksum the download is verified against, so if it or the
+// catalog pointing at it came over plain http, an attacker on the network
+// path could swap the file along with its checksum. Mirrors may be http.
+func Secure(u *url.URL) bool {
+	switch u.Scheme {
+	case "https":
+		return u.Host != ""
+	case "http":
+		h := u.Hostname()
+		ip, err := netip.ParseAddr(h)
+		return h == "localhost" || (err == nil && ip.IsLoopback())
+	}
+	return false
+}
 
 type opdsFeed struct {
 	Entries []struct {
@@ -65,7 +83,7 @@ func parseCatalog(r io.Reader, base *url.URL, name, flavour string) (Release, er
 				continue
 			}
 			u, err := base.Parse(l.Href)
-			if err != nil {
+			if err != nil || !Secure(u) {
 				continue
 			}
 			file := strings.TrimSuffix(path.Base(u.Path), ".meta4")
@@ -88,6 +106,9 @@ func FetchRelease(ctx context.Context, client *http.Client, catalog, name, flavo
 	base, err := url.Parse(catalog)
 	if err != nil {
 		return Release{}, err
+	}
+	if !Secure(base) {
+		return Release{}, fmt.Errorf("catalog: %s must be https", base.Redacted())
 	}
 	q := base.Query()
 	q.Set("name", name)
@@ -161,6 +182,9 @@ func parseMeta4(r io.Reader) (Meta4, error) {
 
 // FetchMeta4 reads the metalink at u.
 func FetchMeta4(ctx context.Context, client *http.Client, u string) (Meta4, error) {
+	if pu, err := url.Parse(u); err != nil || !Secure(pu) {
+		return Meta4{}, fmt.Errorf("meta4: %q must be an https URL", u)
+	}
 	body, err := get(ctx, client, u, 4<<20)
 	if err != nil {
 		return Meta4{}, fmt.Errorf("meta4: %w", err)

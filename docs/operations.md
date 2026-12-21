@@ -106,8 +106,8 @@ or directly at `lorehouse:8080` from a container on the same network. To keep th
 
 ## Metrics
 
-Prometheus metrics are served on `METRICS_ADDR` (see `compose.yaml` for binding it to a monitoring network). Besides
-the HTTP, rate-limit, kiwix-serve and Go runtime metrics:
+Prometheus metrics are served on `METRICS_ADDR`. The image leaves them off (`METRICS_ADDR=off`); see `compose.yaml` for
+binding them to a monitoring network. Besides the HTTP, rate-limit, kiwix-serve and Go runtime metrics:
 
 | Metric                                        | Meaning                                                                                                  |
 | --------------------------------------------- | -------------------------------------------------------------------------------------------------------- |

@@ -23,6 +23,7 @@ import (
 	"github.com/robfig/cron/v3"
 	"go.yaml.in/yaml/v3"
 
+	"github.com/abraham/lorehouse/internal/opds"
 	"github.com/abraham/lorehouse/internal/store"
 )
 
@@ -103,8 +104,8 @@ func (s Settings) Validate() error {
 	if _, err := cron.ParseStandard(s.Schedule); err != nil {
 		errs = append(errs, fmt.Errorf("schedule: %w", err))
 	}
-	if u, err := url.Parse(s.Catalog); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
-		errs = append(errs, fmt.Errorf("catalog: must be an http(s) URL, got %q", s.Catalog))
+	if u, err := url.Parse(s.Catalog); err != nil || !opds.Secure(u) {
+		errs = append(errs, fmt.Errorf("catalog: must be an https URL (http only for localhost), got %q", s.Catalog))
 	}
 	if s.MinFreeGB < 0 {
 		errs = append(errs, errors.New("min_free_gb: must not be negative"))

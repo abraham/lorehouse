@@ -8,7 +8,9 @@ proxy:
   from it, so the proxy doesn't need to send `X-Forwarded-Proto` or `X-Forwarded-Host`.
 - **Send `X-Forwarded-For`, and trust only the proxy.** Rate limits and the audit trail use the client address.
   Lorehouse reads `X-Forwarded-For` only from peers in `TRUSTED_PROXIES`, and takes the right-most address that isn't
-  itself a trusted proxy. Set it to the proxy's address or its Docker network's subnet (`docker network inspect proxy`).
+  itself a trusted proxy. Set it to the proxy's own address as a `/32`: give the proxy container a fixed IP on the
+  Docker network (`ipv4_address`, see `docker network inspect proxy`). Trusting the whole subnet also trusts every
+  other container on it, any of which could then set the client address that rate limits and the audit trail use.
 - **Don't buffer the event stream.** Settings shows live progress over Server-Sent Events at `/api/admin/events`.
   Lorehouse sends `X-Accel-Buffering: no` and a ping every 15 s, and ends each stream after 2 minutes (the browser
   reconnects at once). So read timeouts of 60 s or more are fine, and a proxy that buffers responses must not
@@ -41,7 +43,8 @@ services:
       traefik.http.services.lorehouse.loadbalancer.server.port: '8080'
 ```
 
-`TRUSTED_PROXIES` is the `proxy` network's subnet. If Traefik is itself behind another proxy or a load balancer, also
+`TRUSTED_PROXIES` is Traefik's fixed address on the `proxy` network, as a `/32`. If Traefik is itself behind another
+proxy or a load balancer, also
 set `forwardedHeaders.trustedIPs` on its entry point, or Traefik replaces the client address with that hop's.
 
 ## Caddy
@@ -109,7 +112,8 @@ Add a proxy host:
   }
   ```
 
-NPM sends `X-Forwarded-For`. `TRUSTED_PROXIES` is the subnet of the network NPM shares with Lorehouse.
+NPM sends `X-Forwarded-For`. `TRUSTED_PROXIES` is NPM's fixed address on the network it shares with Lorehouse, as a
+`/32`.
 
 ## Tailscale Serve
 
@@ -148,6 +152,7 @@ services:
     networks: [proxy]
 ```
 
-Cloudflare sends the visitor's address in `X-Forwarded-For`, and `TRUSTED_PROXIES` is the `proxy` network's subnet.
+Cloudflare sends the visitor's address in `X-Forwarded-For`, and `TRUSTED_PROXIES` is `cloudflared`'s fixed address
+on the `proxy` network, as a `/32`.
 Cloudflare closes connections that are idle for 100 s; the 15 s ping keeps the event stream open. Cloudflare Access in
 front of Lorehouse works, but sign-in to Lorehouse itself still goes through your OIDC provider.

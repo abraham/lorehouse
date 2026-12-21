@@ -40,7 +40,7 @@ trap cleanup EXIT
 docker run -d --name "$name" \
   --read-only --tmpfs /tmp:size=64m --cap-drop ALL --security-opt no-new-privileges \
   -p "127.0.0.1:$port:8080" -p "127.0.0.1:$metrics_port:9090" \
-  -e PUBLIC_URL="http://localhost:$port" -e TRUSTED_PROXIES=127.0.0.1/32 \
+  -e PUBLIC_URL="http://localhost:$port" -e TRUSTED_PROXIES=127.0.0.1/32 -e METRICS_ADDR=:9090 \
   -v "$data:/data" \
   --health-interval=2s --health-start-period=60s \
   "$image" >/dev/null

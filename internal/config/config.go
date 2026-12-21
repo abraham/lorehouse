@@ -85,7 +85,7 @@ func Load(getenv func(string) string) (Config, error) {
 		Basic: readBasic(r),
 		PublicURL: env.Required(r, "PUBLIC_URL", "the external URL served by the homelab proxy, like https://lorehouse.example.com",
 			parsePublicURL),
-		TrustedProxies: env.Required(r, "TRUSTED_PROXIES", "CIDRs of the homelab reverse proxy, e.g. 172.18.0.0/16",
+		TrustedProxies: env.Required(r, "TRUSTED_PROXIES", "the homelab reverse proxy's address, e.g. 172.18.0.2/32",
 			parsePrefixes),
 		MetricsAddr: env.Value(r, "METRICS_ADDR", ":9090", func(v string) (string, error) {
 			if v == "off" {

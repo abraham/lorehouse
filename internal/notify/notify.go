@@ -8,9 +8,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
+	neturl "net/url"
 	"strings"
 	"time"
 
@@ -90,20 +92,29 @@ func (n *Notifier) post(ctx context.Context, channel, url string, h http.Header,
 func (n *Notifier) do(ctx context.Context, url string, h http.Header, body []byte) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
-		return err
+		return withoutURL(err)
 	}
 	for k, v := range h {
 		req.Header[k] = v
 	}
 	resp, err := n.Client.Do(req)
 	if err != nil {
-		return err
+		return withoutURL(err)
 	}
 	_ = resp.Body.Close()
 	if resp.StatusCode >= 300 {
 		return fmt.Errorf("status %s", resp.Status)
 	}
 	return nil
+}
+
+// withoutURL drops the URL from a *url.Error: it can hold a token (ntfy
+// topic, webhook secret, Healthchecks UUID), and errors go to logs and Test.
+func withoutURL(err error) error {
+	if ue, ok := errors.AsType[*neturl.Error](err); ok {
+		return fmt.Errorf("%s: %w", ue.Op, ue.Err)
+	}
+	return err
 }
 
 // Test sends a test message to every configured channel, ntfy and webhook

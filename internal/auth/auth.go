@@ -31,7 +31,10 @@ const (
 	// AdminFreshness is how recent the provider's auth_time must be for admin routes.
 	AdminFreshness = 12 * time.Hour
 	clockSkew      = 60 * time.Second
-	touchEvery     = time.Minute
+	// logoutMaxAge is how old a back-channel logout token's iat may be. The
+	// provider sends it at logout, so anything older is a replay.
+	logoutMaxAge = 5 * time.Minute
+	touchEvery   = time.Minute
 )
 
 // scopes are requested from the provider. "groups" is what Authelia needs to
@@ -74,6 +77,9 @@ type Auth struct {
 
 	mu sync.RWMutex
 	p  *provider
+
+	jtiMu sync.Mutex
+	jtis  map[string]time.Time // used back-channel logout tokens (issuer, jti) -> when to forget
 }
 
 // provider is the discovered identity provider; nil until discovery succeeds.

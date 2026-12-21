@@ -721,6 +721,8 @@ func TestBackchannelLogout(t *testing.T) {
 		"no sub or sid":    e.idp.LogoutToken(nil, nil),
 		"expired":          e.idp.LogoutToken(nil, map[string]any{"sid": "sid-admin", "exp": e.clock.Now().Add(-time.Hour).Unix()}),
 		"issued in future": e.idp.LogoutToken(nil, map[string]any{"sid": "sid-admin", "iat": e.clock.Now().Add(time.Hour).Unix()}),
+		"issued long ago":  e.idp.LogoutToken(nil, map[string]any{"sid": "sid-admin", "iat": e.clock.Now().Add(-time.Hour).Unix()}),
+		"access token typ": e.idp.TypedLogoutToken("at+jwt", map[string]any{"sid": "sid-admin"}, nil),
 	} {
 		if code := post(tok); code != 400 {
 			t.Errorf("%s: %d, want 400", name, code)
@@ -730,11 +732,15 @@ func TestBackchannelLogout(t *testing.T) {
 		t.Fatal("rejected tokens must not end sessions")
 	}
 
-	if code := post(e.idp.LogoutToken(nil, map[string]any{"sid": "sid-admin"})); code != 200 {
+	sidToken := e.idp.TypedLogoutToken("logout+jwt", map[string]any{"sid": "sid-admin"}, nil)
+	if code := post(sidToken); code != 200 {
 		t.Fatalf("valid sid token = %d", code)
 	}
 	if a.do("GET", "/api/me").Code != 401 || a2.do("GET", "/api/me").Code != 200 {
 		t.Error("a sid logout ends only that provider session")
+	}
+	if code := post(sidToken); code != 400 {
+		t.Errorf("replayed token (same jti) = %d, want 400", code)
 	}
 	if code := post(e.idp.LogoutToken(nil, map[string]any{"sub": "admin-1"})); code != 200 {
 		t.Fatalf("valid sub token = %d", code)

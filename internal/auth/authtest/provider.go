@@ -327,6 +327,11 @@ func (p *Provider) userinfo(w http.ResponseWriter, r *http.Request) {
 // LogoutToken signs a back-channel logout token. Claims override the
 // defaults (iss, aud, iat, jti and the logout event); a nil value removes a claim.
 func (p *Provider) LogoutToken(key *rsa.PrivateKey, claims map[string]any) string {
+	return p.TypedLogoutToken("JWT", claims, key)
+}
+
+// TypedLogoutToken is LogoutToken with the JOSE typ header set to typ.
+func (p *Provider) TypedLogoutToken(typ string, claims map[string]any, key *rsa.PrivateKey) string {
 	c := map[string]any{
 		"iss": p.URL, "aud": ClientID, "iat": p.Now().Unix(), "jti": token(),
 		"events": map[string]any{"http://schemas.openid.net/event/backchannel-logout": map[string]any{}},
@@ -338,15 +343,19 @@ func (p *Provider) LogoutToken(key *rsa.PrivateKey, claims map[string]any) strin
 			c[k] = v
 		}
 	}
-	return p.sign(key, c)
+	return p.signTyped(key, jose.ContentType(typ), c)
 }
 
 func (p *Provider) sign(key *rsa.PrivateKey, claims map[string]any) string {
+	return p.signTyped(key, "JWT", claims)
+}
+
+func (p *Provider) signTyped(key *rsa.PrivateKey, typ jose.ContentType, claims map[string]any) string {
 	if key == nil {
 		key = p.Key
 	}
 	s, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.RS256, Key: jose.JSONWebKey{Key: key, KeyID: keyID}},
-		(&jose.SignerOptions{}).WithType("JWT"))
+		(&jose.SignerOptions{}).WithType(typ))
 	if err != nil {
 		panic(err)
 	}

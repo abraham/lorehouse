@@ -16,17 +16,24 @@ import (
 	"time"
 )
 
-// spaCSP is the strict policy for the app shell. The reader's "original
-// view" iframe loads /kiwix/content, which carries its own sandbox policy.
-const spaCSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; " +
-	"connect-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+// spaCSP is the strict policy for the app shell. Scripts and styles may come
+// only from the build's /assets/, not from 'self': /kiwix/... serves
+// ZIM-supplied JavaScript and CSS from the same origin. CSP needs a host to
+// limit a path, so origin is PUBLIC_URL's. The reader's "original view"
+// iframe loads /kiwix/content, which carries its own sandbox policy.
+func spaCSP(origin string) string {
+	assets := origin + "/assets/"
+	return "default-src 'self'; script-src " + assets + "; style-src " + assets + "; img-src 'self' data:; font-src 'self'; " +
+		"connect-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+}
 
 type spa struct {
 	fsys  fs.FS
+	csp   string
 	etags sync.Map // file name -> ETag
 }
 
-func newSPA(fsys fs.FS) *spa { return &spa{fsys: fsys} }
+func newSPA(fsys fs.FS, origin string) *spa { return &spa{fsys: fsys, csp: spaCSP(origin)} }
 
 // isClientRoute reports whether p is rendered by the SPA's router.
 func isClientRoute(p string) bool {
@@ -53,7 +60,7 @@ func (s *spa) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// Vite content-hashes everything under assets/.
 		s.serve(w, r, strings.TrimPrefix(p, "/"), "public, max-age=31536000, immutable")
 	case isClientRoute(p):
-		w.Header().Set("Content-Security-Policy", spaCSP)
+		w.Header().Set("Content-Security-Policy", s.csp)
 		s.serve(w, r, "index.html", "no-cache")
 	case strings.Count(p, "/") == 1 && p != "/index.html":
 		// Unhashed root files such as favicon.ico and robots.txt.

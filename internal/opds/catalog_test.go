@@ -5,6 +5,7 @@ package opds
 import (
 	"encoding/hex"
 	"errors"
+	"net/http"
 	"net/url"
 	"os"
 	"strings"
@@ -45,6 +46,38 @@ func TestParseCatalogPicksNewestAndResolvesRelative(t *testing.T) {
 	r, err := parseCatalog(strings.NewReader(feed), base, "x", "mini")
 	if err != nil || r.File != "x_mini_2026-03.zim" || r.Meta4 != "https://catalog.example/zim/x_mini_2026-03.zim.meta4" {
 		t.Errorf("release = %+v, %v", r, err)
+	}
+}
+
+// The metalink carries the checksum, so it and the catalog must come over
+// https; plain http is allowed only on loopback.
+func TestPlainHTTPCatalogAndMeta4AreRefused(t *testing.T) {
+	for raw, want := range map[string]bool{
+		"https://library.kiwix.org/catalog/v2/entries": true,
+		"http://127.0.0.1:8080/catalog":                true,
+		"http://[::1]/catalog":                         true,
+		"http://localhost/catalog":                     true,
+		"http://library.kiwix.org/catalog/v2/entries":  false,
+		"http://127.0.0.1.evil.example/catalog":        false,
+		"ftp://library.kiwix.org/catalog":              false,
+		"https:///catalog":                             false,
+	} {
+		u, _ := url.Parse(raw)
+		if got := Secure(u); got != want {
+			t.Errorf("Secure(%q) = %v, want %v", raw, got, want)
+		}
+	}
+	feed := `<feed xmlns="http://www.w3.org/2005/Atom"><entry><name>x</name><flavour>mini</flavour>
+	  <link rel="http://opds-spec.org/acquisition/open-access" type="application/x-zim" href="http://mirror.example/x_mini_2026-03.zim.meta4"/></entry></feed>`
+	base, _ := url.Parse("https://catalog.example/catalog/v2/entries")
+	if _, err := parseCatalog(strings.NewReader(feed), base, "x", "mini"); !errors.Is(err, ErrNotInCatalog) {
+		t.Errorf("http metalink link: err = %v, want it skipped", err)
+	}
+	if _, err := FetchRelease(t.Context(), http.DefaultClient, "http://catalog.example/entries", "x", "mini"); err == nil {
+		t.Error("an http catalog must be refused before any request")
+	}
+	if _, err := FetchMeta4(t.Context(), http.DefaultClient, "http://mirror.example/x.zim.meta4"); err == nil {
+		t.Error("an http metalink must be refused before any request")
 	}
 }
 
