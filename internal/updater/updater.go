@@ -149,12 +149,12 @@ type Updater struct {
 
 func New(cfg Config) *Updater {
 	if cfg.Client == nil {
-		cfg.Client = &http.Client{Transport: &http.Transport{
-			Proxy:                 http.ProxyFromEnvironment,
-			ResponseHeaderTimeout: 60 * time.Second,
-			TLSHandshakeTimeout:   30 * time.Second,
-			IdleConnTimeout:       90 * time.Second,
-		}}
+		// The default's dial timeout, keep-alives, proxy and HTTP/2 settings, with
+		// longer TLS and response-header timeouts for slow mirrors.
+		t := http.DefaultTransport.(*http.Transport).Clone()
+		t.ResponseHeaderTimeout = 60 * time.Second
+		t.TLSHandshakeTimeout = 30 * time.Second
+		cfg.Client = &http.Client{Transport: t}
 	}
 	if cfg.FreeBytes == nil {
 		cfg.FreeBytes = disk.Free
