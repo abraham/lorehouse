@@ -157,6 +157,32 @@ test('More results loads the next page and appends it', async () => {
   expect(f.calls).toHaveLength(2);
 });
 
+test('a hit repeated on the next page is listed once, and paging goes on past it', async () => {
+  const f = mockFetch({
+    [search]: results([hit(1), hit(2), hit(2)], 45),
+    'GET /api/v1/search?q=knot&collection=knots_en_all&start=3&count=20': results([hit(2), hit(3)], 45),
+    'GET /api/v1/search?q=knot&collection=knots_en_all&start=5&count=20': results([], 45),
+  });
+  loadLibrary();
+  navigate('/search?q=knot&collection=knots_en_all');
+  const screen = await render(Search);
+  const more = screen.getByRole('button', { name: 'More results' });
+  await expect.element(screen.getByRole('link', { name: 'Knot 2' })).toBeVisible();
+  expect(screen.container.querySelectorAll('.results li')).toHaveLength(2);
+  await more.click();
+  await expect.element(screen.getByRole('link', { name: 'Knot 3' })).toBeVisible();
+  expect([...screen.container.querySelectorAll('.results li > a')].map((a) => a.textContent)).toEqual([
+    'Knot 1',
+    'Knot 2',
+    'Knot 3',
+  ]);
+  // An empty page ends the paging, whatever the total said.
+  await more.click();
+  await expect.element(more).not.toBeInTheDocument();
+  await expect.element(screen.getByText('45 results')).toBeVisible();
+  expect(f.calls.map((c) => new URL(c.url, location.href).searchParams.get('start'))).toEqual(['0', '3', '5']);
+});
+
 test('shows Searching… until the first answer', async () => {
   mockFetch({ [search]: pending });
   loadLibrary();

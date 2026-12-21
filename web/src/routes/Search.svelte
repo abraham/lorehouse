@@ -12,6 +12,8 @@
   const collection = $derived(library.loaded ? urlCollection || defaultCollection() : '');
   let hits = $state<SearchHit[]>([]);
   let total = $state(0);
+  // Where the next page starts: past every hit received, kept or not.
+  let next = $state(0);
   let loading = $state(false);
   let error = $state('');
 
@@ -25,6 +27,7 @@
     current = ctl;
     hits = [];
     total = 0;
+    next = 0;
     load(0);
     // The next query, or leaving the page, cancels this one's requests.
     return () => {
@@ -41,8 +44,11 @@
     try {
       const res = await content.search(q, collection, start, pageSize, ctl.signal);
       if (ctl.signal.aborted) return;
-      hits = start === 0 ? res.results : [...hits, ...res.results];
+      hits = unique(start === 0 ? res.results : [...hits, ...res.results]);
       total = res.total;
+      // An empty page short of the total ends the paging: asking again would
+      // get the same empty page.
+      next = res.results.length ? start + res.results.length : total;
     } catch (err) {
       if (ctl.signal.aborted) return;
       error = err instanceof Error ? err.message : String(err);
@@ -51,8 +57,17 @@
     }
   }
 
-  function pick(next: string) {
-    navigate(`/search?${new URLSearchParams({ q, collection: next })}`, { keepFocus: true });
+  const key = (h: SearchHit) => `${h.collection}/${h.path}`;
+
+  // The index shifts between page requests, so a hit can come back on the
+  // next page too: it's listed once.
+  function unique(list: SearchHit[]): SearchHit[] {
+    const seen = new Set<string>();
+    return list.filter((h) => !seen.has(key(h)) && seen.add(key(h)));
+  }
+
+  function pick(to: string) {
+    navigate(`/search?${new URLSearchParams({ q, collection: to })}`, { keepFocus: true });
   }
 
   // On a result, ↑↓ move to the next or previous one; elsewhere the arrow
@@ -104,7 +119,7 @@
   {:else}
     {#if total}<p class="muted">{total.toLocaleString()} results</p>{/if}
     <ol class="results">
-      {#each hits as h, i (h.collection + h.path + i)}
+      {#each hits as h (key(h))}
         <li>
           <a href={h.url} onkeydown={onKey}>{h.title}</a>
           <!-- Snippets are sanitized server-side to <b> highlights only. -->
@@ -114,8 +129,8 @@
         </li>
       {/each}
     </ol>
-    {#if hits.length < total}
-      <button class="secondary" onclick={() => load(hits.length)} disabled={loading}>More results</button>
+    {#if next < total}
+      <button class="secondary" onclick={() => load(next)} disabled={loading}>More results</button>
     {/if}
   {/if}
   {#if loading}<p class="muted" aria-live="polite">Searching…</p>{/if}
