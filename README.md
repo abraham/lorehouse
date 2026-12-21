@@ -51,6 +51,7 @@ peak at roughly 400 GB, so plan for 1 TB on an SSD.
 - OIDC setup: [Authelia](docs/oidc-authelia.md), [Authentik](docs/oidc-authentik.md)
 - [API](docs/api.md) and [MCP](docs/mcp.md)
 - [Operations](docs/operations.md): updates, storage, backups, metrics
+- [Security](SECURITY.md): the security model and how to report a vulnerability
 
 ## License
 
