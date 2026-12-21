@@ -3,7 +3,6 @@
 package main
 
 import (
-	"io"
 	"log/slog"
 	"net/http/httptest"
 	"os"
@@ -31,7 +30,7 @@ func TestAppWiring(t *testing.T) {
 		t.Fatal(err)
 	}
 	hub := admin.NewHub()
-	a, err := newApp(t.Context(), cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), hub, admin.NewLogBuffer(hub))
+	a, err := newApp(t.Context(), cfg, slog.New(slog.DiscardHandler), hub, admin.NewLogBuffer(hub))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +53,7 @@ func TestAppWiring(t *testing.T) {
 		{"GET", "/api/nope", 404, "not found"},
 	} {
 		w := httptest.NewRecorder()
-		a.handler.ServeHTTP(w, httptest.NewRequest(tc.method, tc.target, nil))
+		a.handler.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), tc.method, tc.target, nil))
 		if w.Code != tc.want || !strings.Contains(w.Body.String(), tc.body) {
 			t.Errorf("%s %s = %d %.120s, want %d containing %q", tc.method, tc.target, w.Code, w.Body, tc.want, tc.body)
 		}

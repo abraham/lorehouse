@@ -3,6 +3,7 @@
 package kiwix
 
 import (
+	"context"
 	"crypto/sha1"
 	"encoding/xml"
 	"fmt"
@@ -64,7 +65,7 @@ func fakeServe(args []string) {
 		}
 		_, _ = fmt.Fprint(w, `</feed>`)
 	})
-	ln, err := net.Listen("tcp", "127.0.0.1:"+port)
+	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:"+port)
 	if err != nil {
 		os.Exit(2)
 	}
@@ -125,7 +126,7 @@ func fakeManage(args []string) {
 
 func freePort(t *testing.T) int {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}

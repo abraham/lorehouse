@@ -6,6 +6,7 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"log"
 	"os"
@@ -19,7 +20,7 @@ func main() {
 	addr := flag.String("addr", ":18081", "listen address")
 	issuer := flag.String("issuer", "http://127.0.0.1:18081", "issuer URL, as browsers and Lorehouse reach it")
 	flag.Parse()
-	p, err := authtest.Serve(*addr, *issuer, map[string]authtest.Grant{
+	p, err := authtest.Serve(context.Background(), *addr, *issuer, map[string]authtest.Grant{
 		"ada": {Sub: "ada", Email: "ada@example.com", Name: "Ada Lovelace", Groups: []string{"admins"}},
 		"bob": {Sub: "bob", Email: "bob@example.com", Name: "Bob", Groups: []string{}},
 	})

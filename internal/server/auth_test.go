@@ -149,7 +149,7 @@ func newEnv(t *testing.T, opts ...envOpt) *env {
 	}
 	t.Cleanup(func() { _ = e.db.Close() })
 	e.upd.db = e.db
-	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	log := slog.New(slog.DiscardHandler)
 	a, err := auth.New(t.Context(), auth.Config{
 		PublicURL: cfg.PublicURL, Issuer: cfg.OIDCIssuer, ClientID: cfg.OIDCClientID, ClientSecret: cfg.OIDCClientSecret,
 		GroupsClaim: cfg.OIDCGroupsClaim, AdminGroup: cfg.AdminGroup, Store: e.db, Log: log,
@@ -222,7 +222,7 @@ func (b *browser) do(method, target string, hdr ...string) resp {
 			body = strings.NewReader(hdr[i+1])
 		}
 	}
-	req := httptest.NewRequest(method, target, body)
+	req := httptest.NewRequestWithContext(b.e.t.Context(), method, target, body)
 	req.RemoteAddr = "203.0.113.5:4000"
 	for name, v := range b.jar {
 		req.AddCookie(&http.Cookie{Name: name, Value: v})
@@ -699,7 +699,7 @@ func TestBackchannelLogout(t *testing.T) {
 	e := newEnv(t)
 	otherKey, _ := rsa.GenerateKey(rand.Reader, 2048)
 	post := func(token string) int {
-		req := httptest.NewRequest(http.MethodPost, "/auth/backchannel-logout", strings.NewReader(url.Values{"logout_token": {token}}.Encode()))
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/auth/backchannel-logout", strings.NewReader(url.Values{"logout_token": {token}}.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		rec := httptest.NewRecorder()
 		e.h.ServeHTTP(rec, req)
@@ -756,7 +756,7 @@ func TestSIDComesOnlyFromIDToken(t *testing.T) {
 	g.SID, g.UserInfoSID = "", "userinfo-sid"
 	b := e.browser()
 	signedIn(t, b.login(g, ""), "/")
-	req := httptest.NewRequest(http.MethodPost, "/auth/backchannel-logout",
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/auth/backchannel-logout",
 		strings.NewReader(url.Values{"logout_token": {e.idp.LogoutToken(nil, map[string]any{"sid": "userinfo-sid"})}}.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	e.h.ServeHTTP(httptest.NewRecorder(), req)
@@ -802,14 +802,14 @@ func TestProviderUnavailable(t *testing.T) {
 	}
 	db, _ := store.Open(t.Context(), filepath.Join(t.TempDir(), "db"))
 	defer func() { _ = db.Close() }()
-	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	log := slog.New(slog.DiscardHandler)
 	a, _ := auth.New(t.Context(), auth.Config{PublicURL: cfg.PublicURL, Issuer: issuer, ClientID: "x", ClientSecret: "y", Store: db, Log: log})
 	go a.Run(t.Context())
 	h := New(Options{Config: cfg, Log: log, Auth: a, Ready: func() bool { return true },
 		UI: testUI(), Kiwix: http.NotFoundHandler()})
 	for target, want := range map[string]int{"/": 200, "/auth/login": 503, "/api/me": 503, "/me": 503, "/settings": 503, "/api/admin/whoami": 503} {
 		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, target, nil))
+		h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, target, nil))
 		if rec.Code != want {
 			t.Errorf("%s = %d, want %d", target, rec.Code, want)
 		}

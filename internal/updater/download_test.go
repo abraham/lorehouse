@@ -12,7 +12,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -89,7 +88,7 @@ func newDownloader(t *testing.T) *Downloader {
 		CheckpointEvery: 64 << 10,
 		Attempts:        4,
 		Backoff:         func(int) time.Duration { return time.Millisecond },
-		Log:             slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Log:             slog.New(slog.DiscardHandler),
 	}
 }
 

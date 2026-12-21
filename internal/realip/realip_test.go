@@ -28,7 +28,7 @@ func TestClientIP(t *testing.T) {
 		{"ipv4-mapped peer", "[::ffff:172.18.0.2]:80", []string{"198.51.100.7"}, "198.51.100.7"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 			req.RemoteAddr = tc.peer
 			for _, h := range tc.xff {
 				req.Header.Add("X-Forwarded-For", h)

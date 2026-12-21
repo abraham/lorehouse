@@ -5,7 +5,6 @@ package titleindex
 import (
 	"context"
 	"errors"
-	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -27,7 +26,7 @@ func TestManager(t *testing.T) {
 	zimtest.Write(t, a, entries(), zimtest.Options{UUID: [16]byte{1}})
 	zimtest.Write(t, b, entries(), zimtest.Options{UUID: [16]byte{2}})
 	zimtest.Write(t, c, entries(), zimtest.Options{UUID: [16]byte{3}})
-	m := &Manager{Dir: idxDir, ZimDir: zimDir, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	m := &Manager{Dir: idxDir, ZimDir: zimDir, Log: slog.New(slog.DiscardHandler)}
 	defer m.Close()
 
 	// Leftovers: an index of a deleted collection, a temp file, and a stale index for b.
@@ -76,7 +75,7 @@ func TestRunRebuildsQueuedIndexes(t *testing.T) {
 	dir := t.TempDir()
 	zp := filepath.Join(dir, "a_2026-01.zim")
 	zimtest.Write(t, zp, entries(), zimtest.Options{UUID: [16]byte{1}})
-	m := &Manager{Dir: dir, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	m := &Manager{Dir: dir, Log: slog.New(slog.DiscardHandler)}
 	defer m.Close()
 	m.Sync(&kiwix.Library{Collections: []kiwix.Collection{{Path: zp}}})
 
@@ -135,7 +134,7 @@ func TestRemoveDeletesAnIndex(t *testing.T) {
 	dir := t.TempDir()
 	zp := filepath.Join(dir, "a_2026-01.zim")
 	zimtest.Write(t, zp, entries(), zimtest.Options{UUID: [16]byte{1}})
-	m := &Manager{Dir: dir, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	m := &Manager{Dir: dir, Log: slog.New(slog.DiscardHandler)}
 	defer m.Close()
 	m.Sync(&kiwix.Library{Collections: []kiwix.Collection{{Path: zp}}})
 	m.Reconcile(t.Context())

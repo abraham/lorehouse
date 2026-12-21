@@ -34,7 +34,7 @@ func TestSendAndHeartbeat(t *testing.T) {
 	}))
 	defer srv.Close()
 	cfg := settings.Notify{Ntfy: srv.URL + "/topic", Webhook: srv.URL + "/hook", Healthchecks: srv.URL + "/ping/abc"}
-	n := New(func() settings.Notify { return cfg }, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	n := New(func() settings.Notify { return cfg }, slog.New(slog.DiscardHandler))
 
 	n.Send(t.Context(), Event{Kind: Failure, Title: "Update failed", Message: "wikipedia_en_all (maxi): checksum mismatch"})
 	if len(hits) != 2 {
@@ -75,7 +75,7 @@ func TestTestReportsEachChannel(t *testing.T) {
 	defer srv.Close()
 	n := New(func() settings.Notify {
 		return settings.Notify{Ntfy: srv.URL + "/topic", Webhook: srv.URL + "/hook"}
-	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	}, slog.New(slog.DiscardHandler))
 	got := n.Test(t.Context())
 	if got["ntfy"] != "ok" || !strings.Contains(got["webhook"], "500") || len(got) != 2 {
 		t.Errorf("Test = %v", got)

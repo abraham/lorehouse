@@ -11,7 +11,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -162,7 +161,7 @@ func newUEnv(t *testing.T, s settings.Settings) *uenv {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = e.db.Close() })
-	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	log := slog.New(slog.DiscardHandler)
 
 	h := httptest.NewServer(http.HandlerFunc(e.serve))
 	t.Cleanup(h.Close)
@@ -452,7 +451,7 @@ func TestRunErrorsAreRecorded(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = raw.Close() }()
-	if _, err := raw.Exec(`DROP TABLE pins`); err != nil {
+	if _, err := raw.ExecContext(t.Context(), `DROP TABLE pins`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.u.Run(t.Context(), "manual"); err == nil {

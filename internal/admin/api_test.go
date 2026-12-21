@@ -5,7 +5,6 @@ package admin
 import (
 	"context"
 	"errors"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -49,7 +48,7 @@ func (u *stubUpdater) withErr(err error) *stubUpdater              { u.err = err
 func catalogOf(n int) *kiwix.Catalog {
 	return kiwix.NewCatalog(&kiwix.Library{Collections: collections(n)})
 }
-func quiet() *slog.Logger                        { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
+func quiet() *slog.Logger                        { return slog.New(slog.DiscardHandler) }
 func (stubIndexes) Get(string) *titleindex.Index { return nil }
 func (stubIndexes) Building() (string, float64)  { return "", 0 }
 func (stubIndexes) Rebuild(string)               {}
@@ -128,7 +127,7 @@ func TestControlsWithoutAnUpdaterOrIndexes(t *testing.T) {
 	} {
 		method, target, _ := strings.Cut(req, " ")
 		w := httptest.NewRecorder()
-		a.ServeHTTP(w, httptest.NewRequest(method, target, nil))
+		a.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), method, target, nil))
 		if w.Code != http.StatusServiceUnavailable {
 			t.Errorf("%s = %d %s, want 503", req, w.Code, w.Body)
 		}
@@ -148,14 +147,14 @@ func TestVersionErrorsMapToStatuses(t *testing.T) {
 		a := New(Config{Updater: (&stubUpdater{}).withErr(tc.err), Catalog: func() *kiwix.Catalog { return catalogOf(1) },
 			Indexes: stubIndexes{}, Log: quiet()})
 		w := httptest.NewRecorder()
-		a.ServeHTTP(w, httptest.NewRequest(http.MethodDelete, "/api/admin/versions/x.zim", nil))
+		a.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodDelete, "/api/admin/versions/x.zim", nil))
 		if w.Code != tc.want {
 			t.Errorf("delete answering %v = %d, want %d", tc.err, w.Code, tc.want)
 		}
 	}
 	a := New(Config{Updater: &stubUpdater{}, Catalog: func() *kiwix.Catalog { return catalogOf(1) }, Indexes: stubIndexes{}, Log: quiet()})
 	w := httptest.NewRecorder()
-	a.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/admin/index/nope.zim/rebuild", nil))
+	a.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/admin/index/nope.zim/rebuild", nil))
 	if w.Code != http.StatusNotFound {
 		t.Errorf("rebuilding a version that isn't installed = %d, want 404", w.Code)
 	}

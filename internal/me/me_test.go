@@ -5,7 +5,6 @@ package me
 import (
 	"encoding/json"
 	"errors"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -44,7 +43,7 @@ func newHarness(t *testing.T) *harness {
 	}})
 	h.api = New(Config{
 		Store: db, Catalog: func() *kiwix.Catalog { return cat }, Now: func() time.Time { return h.now },
-		Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Log: slog.New(slog.DiscardHandler),
 	})
 	if h.user, err = db.UpsertUser(t.Context(), "https://idp", "ada", "ada@example.com", "Ada", h.now); err != nil {
 		t.Fatal(err)
@@ -65,7 +64,7 @@ func (h *harness) newSession(id string) store.Session {
 
 func (h *harness) do(method, target, body string) *httptest.ResponseRecorder {
 	h.t.Helper()
-	r := httptest.NewRequest(method, target, strings.NewReader(body))
+	r := httptest.NewRequestWithContext(h.t.Context(), method, target, strings.NewReader(body))
 	r = r.WithContext(auth.WithIdentity(r.Context(), &auth.Identity{User: h.user, Session: h.session}))
 	w := httptest.NewRecorder()
 	h.api.ServeHTTP(w, r)

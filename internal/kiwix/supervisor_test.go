@@ -28,7 +28,7 @@ func newSupervisor(t *testing.T) *Supervisor {
 		Port:        freePort(t),
 		Threads:     1,
 		SearchLimit: 1,
-		Log:         slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Log:         slog.New(slog.DiscardHandler),
 		MinBackoff:  50 * time.Millisecond,
 		StopTimeout: 2 * time.Second,
 	}
@@ -45,8 +45,12 @@ func waitFor(t *testing.T, what string, f func() bool) {
 	}
 }
 
-func hups(s *Supervisor) string {
-	resp, err := http.Get("http://" + s.Addr() + Root + "/hups")
+func hups(t *testing.T, s *Supervisor) string {
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+s.Addr()+Root+"/hups", nil)
+	if err != nil {
+		return "err"
+	}
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return "err"
 	}
@@ -77,7 +81,7 @@ func TestSupervisorReadyReloadStop(t *testing.T) {
 	}
 	if err := s.Reload(rctx, func(ctx context.Context) bool {
 		has, _ := s.HasCollection(ctx, "collection_2026-01")
-		return has && hups(s) == "1"
+		return has && hups(t, s) == "1"
 	}); err != nil {
 		t.Fatalf("Reload: %v", err)
 	}

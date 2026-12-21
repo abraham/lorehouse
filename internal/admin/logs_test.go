@@ -11,6 +11,7 @@ import (
 )
 
 func newTestLogger(b *LogBuffer) *slog.Logger {
+	//nolint:sloglint // DiscardHandler enables no level, so the log buffer it feeds would see nothing
 	return slog.New(b.Wrap(slog.NewTextHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelDebug})))
 }
 

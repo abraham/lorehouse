@@ -89,7 +89,9 @@ func (s *Supervisor) Run(ctx context.Context) error {
 	backoff := minB
 	for {
 		started := time.Now()
-		cmd := exec.Command(s.Bin, s.args()...)
+		// Not CommandContext, which would SIGKILL it when ctx ends: stop sends
+		// SIGTERM first and kills it only after StopTimeout.
+		cmd := exec.Command(s.Bin, s.args()...) //nolint:noctx // stopped by stop, not ctx
 		cmd.Stdout = &logWriter{log: s.Log}
 		cmd.Stderr = cmd.Stdout
 		if err := cmd.Start(); err != nil {

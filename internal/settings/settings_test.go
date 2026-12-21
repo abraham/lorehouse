@@ -3,7 +3,6 @@
 package settings
 
 import (
-	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -79,7 +78,7 @@ func TestStoreSeedsOnceAndUpdates(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = db.Close() }()
-	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	log := slog.New(slog.DiscardHandler)
 	seed := filepath.Join(dir, "config.yaml")
 	if err := os.WriteFile(seed, []byte("keep: 5\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -136,7 +135,7 @@ func newStore(t *testing.T) *Runtime {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	st, err := Load(t.Context(), db, filepath.Join(t.TempDir(), "none.yaml"), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	st, err := Load(t.Context(), db, filepath.Join(t.TempDir(), "none.yaml"), slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -46,12 +46,12 @@ func newTestProxy(t *testing.T, ready bool) (*Proxy, *seen) {
 	}
 	cat := NewCatalog(lib)
 	p := NewProxy(strings.TrimPrefix(up.URL, "http://"), func() bool { return ready },
-		func() *Catalog { return cat }, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		func() *Catalog { return cat }, slog.New(slog.DiscardHandler))
 	return p, got
 }
 
-func do(p http.Handler, method, target string, hdr ...string) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(method, target, nil)
+func do(t *testing.T, p http.Handler, method, target string, hdr ...string) *httptest.ResponseRecorder {
+	req := httptest.NewRequestWithContext(t.Context(), method, target, nil)
 	for i := 0; i+1 < len(hdr); i += 2 {
 		req.Header.Set(hdr[i], hdr[i+1])
 	}
@@ -80,11 +80,11 @@ func TestProxyAllowlist(t *testing.T) {
 		"/kiwix/nope":                                    404,
 		"/kiwix/contentx/a":                              404,
 	} {
-		if rec := do(p, "GET", target); rec.Code != want {
+		if rec := do(t, p, "GET", target); rec.Code != want {
 			t.Errorf("GET %s = %d, want %d", target, rec.Code, want)
 		}
 	}
-	if rec := do(p, "POST", "/kiwix/search?pattern=x"); rec.Code != 405 {
+	if rec := do(t, p, "POST", "/kiwix/search?pattern=x"); rec.Code != 405 {
 		t.Errorf("POST = %d, want 405", rec.Code)
 	}
 }
@@ -92,7 +92,7 @@ func TestProxyAllowlist(t *testing.T) {
 func TestProxySandboxesEveryResponse(t *testing.T) {
 	p, _ := newTestProxy(t, true)
 	for _, target := range []string{"/kiwix/content/wikipedia_en_knots_maxi_2026-10/A", "/kiwix/raw/wikipedia_en_knots_maxi_2026-10/content/x.svg", "/kiwix/catalog/v2/entries"} {
-		rec := do(p, "GET", target)
+		rec := do(t, p, "GET", target)
 		csp := rec.Header().Values("Content-Security-Policy")
 		if len(csp) != 1 || csp[0] != SandboxCSP {
 			t.Errorf("%s: CSP = %q, want exactly the sandbox policy", target, csp)
@@ -108,7 +108,7 @@ func TestProxySandboxesEveryResponse(t *testing.T) {
 
 func TestProxyStripsCredentials(t *testing.T) {
 	p, got := newTestProxy(t, true)
-	do(p, "GET", "/kiwix/catalog/v2/root.xml", "Cookie", "__Host-lorehouse_session=secret", "Authorization", "Bearer x")
+	do(t, p, "GET", "/kiwix/catalog/v2/root.xml", "Cookie", "__Host-lorehouse_session=secret", "Authorization", "Bearer x")
 	if got.cookie != "" || got.auth != "" {
 		t.Errorf("forwarded cookie=%q auth=%q", got.cookie, got.auth)
 	}
@@ -117,7 +117,7 @@ func TestProxyStripsCredentials(t *testing.T) {
 func TestProxyAliases(t *testing.T) {
 	p, got := newTestProxy(t, true)
 
-	rec := do(p, "GET", "/kiwix/content/wikipedia_en_knots_maxi/Caulker%27s_bowline%3F")
+	rec := do(t, p, "GET", "/kiwix/content/wikipedia_en_knots_maxi/Caulker%27s_bowline%3F")
 	if got.path != "/kiwix/content/wikipedia_en_knots_maxi_2026-10/Caulker's_bowline?" || !strings.HasSuffix(got.escaped, "/Caulker%27s_bowline%3F") {
 		t.Errorf("alias path rewritten to %q (escaped %q)", got.path, got.escaped)
 	}
@@ -125,7 +125,7 @@ func TestProxyAliases(t *testing.T) {
 		t.Errorf("alias Cache-Control = %q", cc)
 	}
 
-	rec = do(p, "GET", "/kiwix/raw/wikipedia_en_knots_maxi_2026-07/content/Bowline")
+	rec = do(t, p, "GET", "/kiwix/raw/wikipedia_en_knots_maxi_2026-07/content/Bowline")
 	if got.path != "/kiwix/raw/wikipedia_en_knots_maxi_2026-07/content/Bowline" {
 		t.Errorf("dated path changed to %q", got.path)
 	}
@@ -133,20 +133,20 @@ func TestProxyAliases(t *testing.T) {
 		t.Errorf("dated raw Cache-Control = %q", cc)
 	}
 
-	rec = do(p, "GET", "/kiwix/raw/wikipedia_en_knots_maxi/content/Bowline")
+	rec = do(t, p, "GET", "/kiwix/raw/wikipedia_en_knots_maxi/content/Bowline")
 	if cc := rec.Header().Get("Cache-Control"); cc != "public, max-age=60" {
 		t.Errorf("alias raw Cache-Control = %q", cc)
 	}
 
-	do(p, "GET", "/kiwix/search?books.name=wikipedia_en_knots_maxi&books.name=stackexchange_en_cooking&pattern=knot")
+	do(t, p, "GET", "/kiwix/search?books.name=wikipedia_en_knots_maxi&books.name=stackexchange_en_cooking&pattern=knot")
 	if got.query != "books.name=wikipedia_en_knots_maxi_2026-10&books.name=stackexchange_en_cooking&pattern=knot" {
 		t.Errorf("search query = %q", got.query)
 	}
-	do(p, "GET", "/kiwix/suggest?content=wikipedia_en_knots_maxi&term=bow")
+	do(t, p, "GET", "/kiwix/suggest?content=wikipedia_en_knots_maxi&term=bow")
 	if got.query != "content=wikipedia_en_knots_maxi_2026-10&term=bow" {
 		t.Errorf("suggest query = %q", got.query)
 	}
-	do(p, "GET", "/kiwix/search?pattern=a+b&books.name=unknown")
+	do(t, p, "GET", "/kiwix/search?pattern=a+b&books.name=unknown")
 	if got.query != "pattern=a+b&books.name=unknown" {
 		t.Errorf("unrelated query rewritten: %q", got.query)
 	}
@@ -154,7 +154,7 @@ func TestProxyAliases(t *testing.T) {
 
 func TestProxyNotReady(t *testing.T) {
 	p, _ := newTestProxy(t, false)
-	rec := do(p, "GET", "/kiwix/catalog/v2/root.xml")
+	rec := do(t, p, "GET", "/kiwix/catalog/v2/root.xml")
 	if rec.Code != 503 || rec.Header().Get("Retry-After") == "" {
 		t.Errorf("not ready: %d Retry-After=%q", rec.Code, rec.Header().Get("Retry-After"))
 	}
@@ -162,8 +162,8 @@ func TestProxyNotReady(t *testing.T) {
 
 func TestProxyUpstreamDown(t *testing.T) {
 	p := NewProxy("127.0.0.1:1", func() bool { return true }, func() *Catalog { return nil },
-		slog.New(slog.NewTextHandler(io.Discard, nil)))
-	if rec := do(p, "GET", "/kiwix/catalog/v2/root.xml"); rec.Code != 502 {
+		slog.New(slog.DiscardHandler))
+	if rec := do(t, p, "GET", "/kiwix/catalog/v2/root.xml"); rec.Code != 502 {
 		t.Errorf("upstream down = %d, want 502", rec.Code)
 	}
 }
@@ -179,7 +179,7 @@ func TestProxyCacheHeadersOnlyForCacheableResponses(t *testing.T) {
 		"/kiwix/raw/wikipedia_en_knots_maxi_2026-10/content/Bowline":    "public, max-age=31536000, immutable",
 		"/kiwix/search?books.name=wikipedia_en_knots_maxi&pattern=knot": "public, max-age=60",
 	} {
-		if got := do(p, "GET", target).Header().Get("Cache-Control"); got != want {
+		if got := do(t, p, "GET", target).Header().Get("Cache-Control"); got != want {
 			t.Errorf("%s: Cache-Control = %q, want %q", target, got, want)
 		}
 	}
@@ -194,14 +194,14 @@ func TestProxyRejectsDotSegments(t *testing.T) {
 		"/kiwix/content/wikipedia_en_knots_maxi/%2e/A",
 		"/kiwix/raw/../viewer",
 	} {
-		if rec := do(p, "GET", target); rec.Code != http.StatusNotFound {
+		if rec := do(t, p, "GET", target); rec.Code != http.StatusNotFound {
 			t.Errorf("%s = %d, want 404", target, rec.Code)
 		}
 	}
 	if got.hits != 0 {
 		t.Errorf("upstream reached %d times", got.hits)
 	}
-	if rec := do(p, "GET", "/kiwix/content/wikipedia_en_knots_maxi_2026-10/..."); rec.Code != http.StatusOK {
+	if rec := do(t, p, "GET", "/kiwix/content/wikipedia_en_knots_maxi_2026-10/..."); rec.Code != http.StatusOK {
 		t.Errorf("a path segment of three dots is a normal name, got %d", rec.Code)
 	}
 }

@@ -20,6 +20,7 @@ import (
 )
 
 type fixture struct {
+	t          *testing.T
 	h          http.Handler
 	kiwixHits  int
 	ready      bool
@@ -37,7 +38,7 @@ func newFixture(t *testing.T, env map[string]string) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &fixture{}
+	f := &fixture{t: t}
 	ui := fstest.MapFS{
 		"index.html":            {Data: []byte("<!doctype html><title>Lorehouse</title>")},
 		"assets/app-1a2b.js":    {Data: []byte("console.log(1)")},
@@ -75,7 +76,7 @@ func newFixture(t *testing.T, env map[string]string) *fixture {
 }
 
 func (f *fixture) do(method, target string, hdr ...string) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(method, target, nil)
+	req := httptest.NewRequestWithContext(f.t.Context(), method, target, nil)
 	req.RemoteAddr = "203.0.113.10:4000"
 	for i := 0; i+1 < len(hdr); i += 2 {
 		if hdr[i] == "RemoteAddr" {
@@ -346,7 +347,7 @@ func TestBodyLimit(t *testing.T) {
 	h := bodyLimitMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, read = io.Copy(io.Discard, r.Body)
 	}))
-	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/x", strings.NewReader(strings.Repeat("x", maxBody+1))))
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/x", strings.NewReader(strings.Repeat("x", maxBody+1))))
 	var mbe *http.MaxBytesError
 	if !errors.As(read, &mbe) {
 		t.Errorf("reading an oversized body: %v, want MaxBytesError", read)

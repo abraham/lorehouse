@@ -242,6 +242,7 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 // slogFor is a logger whose records reach the env's log buffer, as the
 // server's logger does in production.
 func slogFor(e *env) *slog.Logger {
+	//nolint:sloglint // DiscardHandler enables no level, so the log buffer it feeds would see nothing
 	return slog.New(e.logs.Wrap(slog.NewTextHandler(io.Discard, nil)))
 }
 

@@ -6,7 +6,9 @@ linters:
     - bodyclose
     - errorlint
     - misspell
+    - noctx
     - nolintlint
+    - sloglint
     - unconvert
     - usestdlibvars
   exclusions:

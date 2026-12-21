@@ -114,7 +114,11 @@ func stream(t *testing.T, h http.Handler) time.Duration {
 	srv := httptest.NewServer(h)
 	defer srv.Close()
 	start := time.Now()
-	resp, err := http.Get(srv.URL)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}

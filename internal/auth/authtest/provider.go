@@ -6,6 +6,7 @@
 package authtest
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -116,12 +117,12 @@ func newProvider() (*Provider, error) {
 // Serve runs the provider as a standalone server for browser tests: it
 // listens on addr and calls itself issuer (which may differ from addr when a
 // port is published). Users sign in by choosing one of users on a page.
-func Serve(addr, issuer string, users map[string]Grant) (*Provider, error) {
+func Serve(ctx context.Context, addr, issuer string, users map[string]Grant) (*Provider, error) {
 	p, err := newProvider()
 	if err != nil {
 		return nil, err
 	}
-	l, err := net.Listen("tcp", addr)
+	l, err := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
 	if err != nil {
 		return nil, err
 	}

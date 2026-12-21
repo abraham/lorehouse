@@ -42,17 +42,17 @@ func TestWriteCacheControl(t *testing.T) {
 
 func TestDecode(t *testing.T) {
 	var v struct{ A int }
-	if err := Decode(httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"a":1}`)), &v); err != nil || v.A != 1 {
+	if err := Decode(httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", strings.NewReader(`{"a":1}`)), &v); err != nil || v.A != 1 {
 		t.Fatalf("Decode = %v, %+v", err, v)
 	}
 	for body, want := range map[string]string{`{"b":1}`: "unknown field", `{`: "invalid JSON"} {
-		err := Decode(httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body)), &v)
+		err := Decode(httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", strings.NewReader(body)), &v)
 		if e, ok := errors.AsType[*Error](err); !ok || e.Status != http.StatusBadRequest || !strings.Contains(e.Msg, want) {
 			t.Errorf("Decode(%s) = %v, want a 400 mentioning %q", body, err, want)
 		}
 	}
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"a":"`+strings.Repeat("x", 100)+`"}`))
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", strings.NewReader(`{"a":"`+strings.Repeat("x", 100)+`"}`))
 	r.Body = http.MaxBytesReader(w, r.Body, 10)
 	if _, ok := errors.AsType[*http.MaxBytesError](Decode(r, &v)); !ok {
 		t.Error("an oversized body must stay a MaxBytesError, for a 413")
@@ -76,7 +76,7 @@ func TestFail(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			logs.Reset()
 			w := httptest.NewRecorder()
-			Fail(w, httptest.NewRequest(http.MethodGet, "/x", nil), log, tc.err)
+			Fail(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/x", nil), log, tc.err)
 			if w.Code != tc.status || strings.TrimSpace(w.Body.String()) != tc.body {
 				t.Errorf("%d %s, want %d %s", w.Code, w.Body, tc.status, tc.body)
 			}
@@ -89,7 +89,7 @@ func TestFail(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	w := httptest.NewRecorder()
-	Fail(w, httptest.NewRequest(http.MethodGet, "/x", nil).WithContext(ctx), log, errors.New("broken pipe"))
+	Fail(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/x", nil).WithContext(ctx), log, errors.New("broken pipe"))
 	if w.Body.Len() != 0 || w.Code != 200 {
 		t.Errorf("answered a client that went away: %d %s", w.Code, w.Body)
 	}
@@ -113,7 +113,7 @@ func TestRoutes(t *testing.T) {
 		{http.MethodGet, "/api/nope", 404, `{"error":"not found"}`, ""},
 	} {
 		w := httptest.NewRecorder()
-		h.ServeHTTP(w, httptest.NewRequest(tc.method, tc.target, nil))
+		h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), tc.method, tc.target, nil))
 		if w.Code != tc.status || strings.TrimSpace(w.Body.String()) != tc.body || w.Header().Get("Allow") != tc.allow {
 			t.Errorf("%s %s = %d %s Allow=%q, want %d %s Allow=%q", tc.method, tc.target, w.Code, w.Body, w.Header().Get("Allow"),
 				tc.status, tc.body, tc.allow)

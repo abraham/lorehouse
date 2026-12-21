@@ -120,7 +120,7 @@ func newEnv(t *testing.T) *env {
 	e.svc = New(Config{
 		PublicURL: public, Kiwix: kiwix.NewClient(u.Host, nil), Ready: e.ready.Load,
 		Catalog: func() *kiwix.Catalog { return cat }, Indexes: e, SearchLimit: 4,
-		Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Log: slog.New(slog.DiscardHandler),
 	})
 	e.h = e.svc.Handler()
 	return e
@@ -128,7 +128,7 @@ func newEnv(t *testing.T) *env {
 
 func (e *env) do(method, target string, hdr ...string) *httptest.ResponseRecorder {
 	e.t.Helper()
-	req := httptest.NewRequest(method, target, nil)
+	req := httptest.NewRequestWithContext(e.t.Context(), method, target, nil)
 	for i := 0; i+1 < len(hdr); i += 2 {
 		req.Header.Set(hdr[i], hdr[i+1])
 	}
@@ -384,7 +384,7 @@ func TestCORSAndMisc(t *testing.T) {
 	}
 
 	rec := httptest.NewRecorder()
-	e.svc.OpenSearch(rec, httptest.NewRequest(http.MethodGet, "/opensearch.xml", nil))
+	e.svc.OpenSearch(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/opensearch.xml", nil))
 	body := rec.Body.String()
 	if !strings.Contains(body, `template="https://lore.example/search?q={searchTerms}"`) ||
 		!strings.Contains(body, `template="https://lore.example/api/v1/suggest?format=opensearch&amp;q={searchTerms}"`) {
@@ -421,7 +421,7 @@ func TestArticleProcessingIsBounded(t *testing.T) {
 		}})
 		svc := New(Config{
 			Kiwix: kiwix.NewClient("kiwix.test", &http.Client{Transport: kiwixSrv}), Ready: func() bool { return true }, MaxProcessing: 2,
-			Catalog: func() *kiwix.Catalog { return cat }, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+			Catalog: func() *kiwix.Catalog { return cat }, Log: slog.New(slog.DiscardHandler),
 		})
 
 		var wg sync.WaitGroup

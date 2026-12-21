@@ -97,7 +97,7 @@ func newEnv(t *testing.T, maxInflight int) *env {
 	}})
 	u, _ := url.Parse(kiwixSrv.URL)
 	pub, _ := url.Parse(public)
-	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	log := slog.New(slog.DiscardHandler)
 	svc := content.New(content.Config{PublicURL: pub, Kiwix: kiwix.NewClient(u.Host, nil), Ready: func() bool { return true },
 		Catalog: func() *kiwix.Catalog { return cat }, Indexes: indexes{dated: x}, Log: log})
 	e.h = New(Config{Content: svc, PublicURL: pub, Settings: func() settings.MCP { return *e.settings.Load() },
@@ -146,7 +146,7 @@ type reply struct {
 // post sends a raw JSON-RPC message from a client IP.
 func (e *env) post(ip, body string, hdr ...string) reply {
 	e.t.Helper()
-	req, _ := http.NewRequest(http.MethodPost, e.srv.URL, strings.NewReader(body))
+	req, _ := http.NewRequestWithContext(e.t.Context(), http.MethodPost, e.srv.URL, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
 	req.Header.Set("X-Forwarded-For", ip)
@@ -285,7 +285,7 @@ func TestStateless(t *testing.T) {
 		t.Errorf("tools/call = %d %v %s", resp.StatusCode, resp.Header, resp.Body)
 	}
 	for _, m := range []string{http.MethodGet, http.MethodDelete} {
-		req, _ := http.NewRequest(m, e.srv.URL, nil)
+		req, _ := http.NewRequestWithContext(t.Context(), m, e.srv.URL, nil)
 		req.Header.Set("Accept", "application/json, text/event-stream")
 		r, err := http.DefaultClient.Do(req)
 		if err != nil {
@@ -345,7 +345,7 @@ func (e *env) inFlight(ip string, n int, wg *sync.WaitGroup) {
 	before := e.searches.Load()
 	for range n {
 		wg.Go(func() {
-			req, _ := http.NewRequest(http.MethodPost, e.srv.URL, strings.NewReader(slowSearch))
+			req, _ := http.NewRequestWithContext(e.t.Context(), http.MethodPost, e.srv.URL, strings.NewReader(slowSearch))
 			req.Header.Set("Content-Type", "application/json")
 			req.Header.Set("Accept", "application/json, text/event-stream")
 			req.Header.Set("X-Forwarded-For", ip)
