@@ -48,6 +48,7 @@ type Config struct {
 	SuggestRate int // per IP per minute: typeahead
 	ArticleRate int // per IP per minute: cleaned articles from /api/v1/article
 	AuthRate    int // per IP per minute: /auth/* (sign-in, callback, logout)
+	RequestRate int // per IP per minute: every request, under the limits above
 
 	// OIDC sign-in. Optional as a set: without OIDC_ISSUER_URL, reading and
 	// search work and sign-in answers 503.
@@ -104,6 +105,7 @@ func Load(getenv func(string) string) (Config, error) {
 		SuggestRate:    r.Int("SUGGEST_RATE", 300, 1, 100000),
 		ArticleRate:    r.Int("ARTICLE_RATE", 120, 1, 100000),
 		AuthRate:       r.Int("AUTH_RATE", 30, 1, 100000),
+		RequestRate:    r.Int("REQUEST_RATE", 1200, 1, 1_000_000),
 
 		// Kept exactly as given: discovery requires the issuer to match byte for
 		// byte, and some providers (Authentik) use a trailing slash.

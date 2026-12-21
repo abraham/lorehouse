@@ -6,7 +6,7 @@
 # same issuer URL, http://127.0.0.1:18081, works for the server (loopback
 # inside the container) and for the browser (the published port).
 # Every request reaches Lorehouse from Docker's gateway address, so the
-# per-IP sign-in and search limits are raised for the run.
+# per-IP limits are raised for the run.
 set -euo pipefail
 
 image=${1:?usage: scripts/e2e.sh IMAGE}
@@ -51,7 +51,7 @@ docker run -d --name "$name" \
   -p "127.0.0.1:$port:8080" -p "127.0.0.1:$idp_port:$idp_port" \
   -e PUBLIC_URL="http://localhost:$port" -e TRUSTED_PROXIES=127.0.0.1/32 \
   -e OIDC_ISSUER_URL="http://127.0.0.1:$idp_port" -e OIDC_CLIENT_ID=lorehouse -e OIDC_CLIENT_SECRET=test-secret \
-  -e AUTH_RATE=10000 -e SEARCH_RATE=10000 -e ARTICLE_RATE=10000 \
+  -e AUTH_RATE=10000 -e SEARCH_RATE=10000 -e ARTICLE_RATE=10000 -e REQUEST_RATE=100000 \
   -v "$work/data:/data" \
   "$image" >/dev/null
 docker run -d --name "$name-idp" --network "container:$name" \

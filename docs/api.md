@@ -100,13 +100,18 @@ article per CPU is fetched and cleaned at a time; the rest wait their turn.
 
 ## Rate limits
 
-Per client IP, with a burst of a sixth of the per-minute allowance:
+Per client IP, with a burst of a sixth of the per-minute allowance. Every request counts against `REQUEST_RATE`,
+whatever it asks for (pages, assets, images, the API, health checks); these count against a tighter limit too:
 
-| Endpoints                                                            | Limit                           |
-| -------------------------------------------------------------------- | ------------------------------- |
-| `/api/v1/search`, `/api/v1/random`, `/kiwix/search`, `/kiwix/random` | `SEARCH_RATE`, default 30/min   |
-| `/api/v1/suggest`, `/kiwix/suggest`                                  | `SUGGEST_RATE`, default 300/min |
-| `/api/v1/article`                                                    | `ARTICLE_RATE`, default 120/min |
+| Endpoints                                                            | Limit                            |
+| -------------------------------------------------------------------- | -------------------------------- |
+| Every request                                                        | `REQUEST_RATE`, default 1200/min |
+| `/api/v1/search`, `/api/v1/random`, `/kiwix/search`, `/kiwix/random` | `SEARCH_RATE`, default 30/min    |
+| `/api/v1/suggest`, `/kiwix/suggest`                                  | `SUGGEST_RATE`, default 300/min  |
+| `/api/v1/article`                                                    | `ARTICLE_RATE`, default 120/min  |
+| `/auth/login`, `/auth/callback`, `/auth/logout`                      | `AUTH_RATE`, default 30/min      |
+
+MCP has its own limits, set in Settings (see [MCP](mcp.md)), and `/api/me` limits each signed-in user.
 
 Over the limit, the answer is 429 with `Retry-After`.
 

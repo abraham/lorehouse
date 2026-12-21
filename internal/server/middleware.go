@@ -149,23 +149,49 @@ func grouped(g string, h http.Handler, limits map[string]*ratelimit.IP, m *metri
 	}
 	l := limits[g]
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if slot, ok := r.Context().Value(groupKey{}).(*string); ok {
-			*slot = g
-		}
+		setGroup(r, g)
 		if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(d)); err != nil && !errors.Is(err, http.ErrNotSupported) {
 			http.Error(w, "internal server error", http.StatusInternalServerError)
 			return
 		}
-		if l != nil {
-			if ok, wait := l.Allow(realip.FromContext(r.Context())); !ok {
-				if m != nil {
-					m.RateLimited(g)
-				}
-				w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(wait.Seconds()))))
-				http.Error(w, "too many requests", http.StatusTooManyRequests)
-				return
-			}
+		if l != nil && !allow(w, r, l, g, m) {
+			return
 		}
 		h.ServeHTTP(w, r)
 	})
+}
+
+// limitMiddleware applies the per-IP limit every request counts against,
+// whatever it asks for (REQUEST_RATE). Search, suggestions, articles and
+// sign-in have tighter limits of their own on top.
+func limitMiddleware(next http.Handler, l *ratelimit.IP, m *metrics.Metrics) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !allow(w, r, l, groupAll, m) {
+			setGroup(r, groupAll)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// allow takes a request from the client's bucket, or answers 429 with
+// Retry-After and counts it against group g.
+func allow(w http.ResponseWriter, r *http.Request, l *ratelimit.IP, g string, m *metrics.Metrics) bool {
+	ok, wait := l.Allow(realip.FromContext(r.Context()))
+	if ok {
+		return true
+	}
+	if m != nil {
+		m.RateLimited(g)
+	}
+	w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(wait.Seconds()))))
+	http.Error(w, "too many requests", http.StatusTooManyRequests)
+	return false
+}
+
+// setGroup names the request's group for its log line and metrics.
+func setGroup(r *http.Request, g string) {
+	if slot, ok := r.Context().Value(groupKey{}).(*string); ok {
+		*slot = g
+	}
 }

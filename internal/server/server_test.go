@@ -286,6 +286,26 @@ func TestRateLimitPerClientIP(t *testing.T) {
 	}
 }
 
+// Every request counts against REQUEST_RATE, whatever it asks for: health
+// checks, assets, the app, the API, and paths the mux answers itself.
+func TestEveryRequestIsRateLimited(t *testing.T) {
+	f := newFixture(t, map[string]string{"REQUEST_RATE": "6"}) // burst 5
+	for i, target := range []string{"/healthz", "/assets/app.js", "/api/v1/collections", "/collections", "/kiwix/raw/b/content/x"} {
+		if rec := f.do("GET", target); rec.Code == http.StatusTooManyRequests {
+			t.Fatalf("request %d (%s) was rate limited", i, target)
+		}
+	}
+	rec := f.do("GET", "/opensearch.xml")
+	if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") == "" ||
+		rec.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("6th request = %d Retry-After=%q headers %v, want 429 with security headers",
+			rec.Code, rec.Header().Get("Retry-After"), rec.Header())
+	}
+	if rec := f.do("GET", "/healthz", "RemoteAddr", "198.51.100.7:1234"); rec.Code != http.StatusOK {
+		t.Errorf("another client = %d, want 200", rec.Code)
+	}
+}
+
 func TestArticleRateLimit(t *testing.T) {
 	f := newFixture(t, map[string]string{"ARTICLE_RATE": "6"}) // burst 5
 	for i := range 5 {
@@ -332,7 +352,8 @@ func TestBodyLimit(t *testing.T) {
 	}
 }
 
-func TestBackchannelLogoutIsNotRateLimited(t *testing.T) {
+// Back-channel logout has no sign-in limit; only the generous one every request has.
+func TestBackchannelLogoutSkipsTheSignInLimit(t *testing.T) {
 	f := newFixture(t, nil) // AUTH_RATE default: 30/min, burst 5
 	for i := range 20 {
 		if rec := f.do("POST", "/auth/backchannel-logout"); rec.Code == http.StatusTooManyRequests {

@@ -50,8 +50,9 @@ const (
 	groupKiwix    = "kiwix"
 	groupAssets   = "assets"
 	groupAuth     = "auth"
-	// Not rate limited: every call comes from the provider's IP, a burst of
-	// sign-outs must not be dropped, and the logout token is signed.
+	// No limit of its own, only the one every request has: every call comes
+	// from the provider's IP, a burst of sign-outs must not be dropped, and
+	// the logout token is signed.
 	groupBackchannel = "auth_backchannel"
 	groupAPIMe       = "api_me"
 	groupAPIAdmin    = "api_admin"
@@ -60,6 +61,7 @@ const (
 	groupMCP         = "mcp"
 	groupApp         = "app"
 	groupUnrouted    = "unrouted" // answered by the mux itself, such as a redirect to a clean path
+	groupAll         = "all"      // over the limit every request counts against, before routing
 )
 
 // router registers each route with its group.
@@ -104,7 +106,8 @@ func (m methods) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // New returns the full handler: recover → realIP → log → security headers →
-// body limit → routes, each with its group's deadline and rate limit.
+// rate limit for every request → body limit → routes, each with its group's
+// deadline and its own rate limit, if it has one.
 func New(o Options) http.Handler {
 	cfg := o.Config
 	rt := &router{mux: http.NewServeMux(), metrics: o.Metrics, limits: map[string]*ratelimit.IP{
@@ -188,6 +191,7 @@ func New(o Options) http.Handler {
 
 	var h http.Handler = rt.mux
 	h = bodyLimitMiddleware(h)
+	h = limitMiddleware(h, ratelimit.NewIP(cfg.RequestRate, burst(cfg.RequestRate), 100_000), o.Metrics)
 	h = headersMiddleware(h, cfg.PublicURL.Scheme == "https")
 	h = logMiddleware(h, o.Log, o.Metrics)
 	h = realip.New(cfg.TrustedProxies).Middleware(h)
