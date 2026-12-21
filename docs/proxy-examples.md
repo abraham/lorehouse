@@ -13,6 +13,9 @@ proxy:
   Lorehouse sends `X-Accel-Buffering: no` and a ping every 15 s, and ends each stream after 2 minutes (the browser
   reconnects at once). So read timeouts of 60 s or more are fine, and a proxy that buffers responses must not
   buffer this one.
+- **Health checks are optional.** `/healthz` and `/readyz` are safe to forward but nothing outside needs them; the
+  container checks itself over localhost. If the proxy health-checks its backends, point it at `/readyz` (see
+  [Health checks](operations.md#health-checks)).
 - **Don't cache, compress or rewrite.** Lorehouse sets its own `Cache-Control`, compresses what's worth compressing,
   and sets security headers. Large media under `/kiwix/raw/` streams for up to 30 minutes per request.
 

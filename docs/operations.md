@@ -85,6 +85,25 @@ start). Lorehouse notifies when a version is installed, a pack is skipped for sp
 is pinged after every run (`/fail` on failure, including a pack skipped for space), so a missed ping means the updater
 stopped running.
 
+## Health checks
+
+Two endpoints on the main port report on the server. They answer JSON, need no account, are logged only at the
+`debug` level, and count against `REQUEST_RATE` like every request.
+
+| Endpoint       | Answers                                                                                                     |
+| -------------- | ----------------------------------------------------------------------------------------------------------- |
+| `GET /healthz` | 200 `{"status":"ok"}` whenever Lorehouse is running. Use it to tell whether the process is alive.           |
+| `GET /readyz`  | 200 `{"status":"ready"}` once kiwix-serve answers; 503 `{"status":"starting"}` while it starts or restarts. |
+
+The image's `HEALTHCHECK` runs `lorehouse healthcheck` every 30 seconds (after a 60-second start period), which calls
+`/healthz` on localhost inside the container, so Docker marks the container unhealthy when the server stops answering.
+It doesn't depend on the reverse proxy.
+
+Whether the proxy forwards them doesn't matter much: they reveal nothing but "up" and "ready", and nothing outside
+needs them. For an uptime monitor, use `/readyz` (it also catches kiwix-serve being down), either through `PUBLIC_URL`
+or directly at `lorehouse:8080` from a container on the same network. To keep them private, block `/healthz` and
+`/readyz` at the proxy; the container's own check is unaffected.
+
 ## Metrics
 
 Prometheus metrics are served on `METRICS_ADDR` (see `compose.yaml` for binding it to a monitoring network). Besides
