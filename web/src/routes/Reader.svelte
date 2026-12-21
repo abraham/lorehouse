@@ -90,7 +90,12 @@
     article ? `/kiwix/content/${encodeURIComponent(article.version)}/${escapePath(article.path)}` : '',
   );
   const searchTitle = $derived(target ? target.path.replaceAll('_', ' ') : '');
-  const title = $derived(article ? article.title : error?.status === 404 ? 'Article not found' : '');
+  // While an article loads, its URL names it, so the tab and the page-change
+  // announcement don't wait for (or show the last article's) title.
+  const urlTitle = $derived(target ? searchTitle || (findCollection(target.collection)?.title ?? '') : '');
+  const title = $derived(
+    loading && urlTitle ? urlTitle : article ? article.title : error?.status === 404 ? 'Article not found' : '',
+  );
 </script>
 
 <svelte:head><title>{title ? `${title} – Lorehouse` : 'Lorehouse'}</title></svelte:head>

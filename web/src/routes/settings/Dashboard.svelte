@@ -44,7 +44,7 @@
           {#if u.file}· {u.file}{/if}
         </p>
         {#if u.phase === 'download' && u.total}
-          <progress max={u.total} value={u.done ?? 0}></progress>
+          <progress max={u.total} value={u.done ?? 0} aria-label="Download progress"></progress>
           <p class="muted">
             {bytes(u.done)} of {bytes(u.total)}
             {#if !u.paused && u.bytes_per_sec}· {bytes(u.bytes_per_sec)}/s · {duration(u.eta_seconds)} left{/if}
@@ -89,7 +89,7 @@
     <div class="card">
       <h2>Disk</h2>
       {#if disk?.total_bytes}
-        <progress max="1" value={used}></progress>
+        <progress max="1" value={used} aria-label="Disk space used"></progress>
         <p class="muted">{bytes(disk.free_bytes)} free of {bytes(disk.total_bytes)}</p>
       {/if}
     </div>

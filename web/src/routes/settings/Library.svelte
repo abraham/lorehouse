@@ -68,7 +68,13 @@
       {#if versions[0].configured}<span class="badge good">updated automatically</span>{/if}
     </h2>
     <table>
-      <thead><tr><th>Version</th><th>Size</th><th>Articles</th><th>Title index</th><th></th></tr></thead>
+      <thead>
+        <tr>
+          <th>Version</th><th>Size</th><th>Articles</th><th>Title index</th><th>
+            <span class="visually-hidden">Actions</span>
+          </th>
+        </tr>
+      </thead>
       <tbody>
         {#each versions as b (b.file)}
           <tr>

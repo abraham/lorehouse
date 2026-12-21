@@ -47,7 +47,7 @@
   }
 
   function pick(next: string) {
-    navigate(`/search?${new URLSearchParams({ q, collection: next })}`);
+    navigate(`/search?${new URLSearchParams({ q, collection: next })}`, { keepFocus: true });
   }
 
   // On a result, ↑↓ move to the next or previous one; elsewhere the arrow

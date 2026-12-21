@@ -1,5 +1,26 @@
-import { expect, test, vi } from 'vitest';
-import { loginURL, navigate, param, route, sectionOf, sync } from './router.svelte';
+import { tick } from 'svelte';
+import { afterEach, expect, test, vi } from 'vitest';
+import { announcer, loginURL, navigate, param, popped, route, sectionOf, sync } from './router.svelte';
+
+const added: Element[] = [];
+const title = document.title;
+afterEach(() => {
+  added.splice(0).forEach((el) => el.remove());
+  document.title = title;
+});
+
+/** A <main> holding a text field, and a button outside it with focus. */
+function page() {
+  const main = document.createElement('main');
+  main.tabIndex = -1;
+  const field = document.createElement('input');
+  main.append(field);
+  const button = document.createElement('button');
+  document.body.append(button, main);
+  added.push(button, main);
+  button.focus();
+  return { main, field, button };
+}
 
 test('sectionOf maps paths to the app’s pages', () => {
   expect(sectionOf('/')).toBe('home');
@@ -57,4 +78,47 @@ test('sync reads the location', () => {
 test('loginURL returns to the current page', () => {
   navigate('/search?q=a b');
   expect(loginURL()).toBe('/auth/login?rd=%2Fsearch%3Fq%3Da%2520b');
+});
+
+test('a page change focuses <main> and announces the new title', async () => {
+  const { main } = page();
+  document.title = 'Collections – Lorehouse';
+  navigate('/collections');
+  await expect.poll(() => document.activeElement).toBe(main);
+  expect(announcer.text).toBe('Collections – Lorehouse');
+});
+
+test('focus stays where the new page put it', async () => {
+  const { field } = page();
+  navigate('/');
+  field.focus(); // as Home's search box focuses itself
+  await tick();
+  await tick();
+  expect(document.activeElement).toBe(field);
+  expect(announcer.text).toBe(document.title);
+});
+
+test('keepFocus changes the URL without moving focus or announcing', async () => {
+  const { button } = page();
+  navigate('/search?q=knot', { keepFocus: true });
+  await tick();
+  await tick();
+  expect(document.activeElement).toBe(button);
+  expect(announcer.text).toBe('');
+});
+
+test('back and forward are page changes, unless only the hash moved', async () => {
+  const { main, button } = page();
+  navigate('/search?q=a', { keepFocus: true });
+  history.pushState(null, '', '/search?q=a#x');
+  popped();
+  await tick();
+  await tick();
+  expect(route.hash).toBe('#x');
+  expect(document.activeElement).toBe(button);
+  expect(announcer.text).toBe('');
+  history.pushState(null, '', '/search?q=b');
+  popped();
+  await expect.poll(() => document.activeElement).toBe(main);
+  expect(route.search).toBe('?q=b');
 });

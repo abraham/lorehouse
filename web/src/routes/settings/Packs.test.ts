@@ -98,6 +98,7 @@ test('the packs kept up to date', async () => {
   const rows = s.getByRole('row');
   await expect.element(rows.nth(1)).toHaveTextContent('knots–Remove');
   await expect.element(rows.nth(2)).toHaveTextContent('ropesmaxiRemove');
+  expect(s.container.querySelector('thead th:last-child')?.textContent).toBe('Actions');
 });
 
 test('no packs yet, also before the settings load', async () => {

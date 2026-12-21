@@ -1,7 +1,7 @@
 <script lang="ts">
   import { prefetchArticle } from './lib/api';
   import { applyPrefs, prefs } from './lib/prefs.svelte';
-  import { navigate, param, route, sectionOf, sync } from './lib/router.svelte';
+  import { announcer, navigate, param, popped, route, sectionOf, sync } from './lib/router.svelte';
   import { session } from './lib/session.svelte';
   import Header from './components/Header.svelte';
   import LoadFailed from './components/LoadFailed.svelte';
@@ -69,6 +69,14 @@
     navigate(url.pathname + url.search + url.hash);
   }
 
+  let main: HTMLElement;
+
+  // Without changing the URL: a #main hash would be the reader's to scroll to.
+  function skip(event: MouseEvent) {
+    event.preventDefault();
+    main.focus();
+  }
+
   // Prefetch an article once the pointer rests on its link, not on every link
   // it crosses on the way somewhere else.
   const hoverDelay = 100;
@@ -87,11 +95,12 @@
 </script>
 
 <svelte:document onclick={onClick} onmouseover={onHover} />
-<svelte:window onhashchange={sync} onpopstate={sync} />
+<svelte:window onhashchange={sync} onpopstate={popped} />
 
+<a class="skip" href="#main" onclick={skip}>Skip to content</a>
 <Header query={section === 'search' ? param('q') : ''} />
 
-<main>
+<main id="main" tabindex="-1" bind:this={main}>
   {#if section === 'home'}
     <Home />
   {:else if section === 'search'}
@@ -124,7 +133,30 @@
   <a href="https://github.com/abraham/lorehouse" rel="noreferrer">Lorehouse on GitHub</a>
 </footer>
 
+<div class="visually-hidden" aria-live="polite" aria-atomic="true">{announcer.text}</div>
+
 <style>
+  .skip {
+    position: absolute;
+    top: -10rem;
+    left: 0.5rem;
+    z-index: 50;
+    padding: 0.5rem 0.8rem;
+    background: var(--card);
+    color: var(--fg);
+    border: 1px solid var(--border);
+    border-radius: 0.4rem;
+  }
+
+  .skip:focus {
+    top: 0.5rem;
+  }
+
+  /* Focused by code after a page change or the skip link, never for typing into. */
+  main:focus {
+    outline: none;
+  }
+
   footer {
     padding: 1.5rem 1.25rem;
     border-top: 1px solid var(--border);

@@ -42,7 +42,7 @@ test('shows Loading… until the article arrives', async () => {
   const { screen, f } = await open('/wiki/knots_en_all/Bowline', { [bowline]: pending });
   await expect.element(screen.getByText('Loading…')).toBeVisible();
   expect(f.calls[0].url).toBe('/api/v1/article/knots_en_all/Bowline');
-  expect(document.title).toBe('Lorehouse');
+  expect(document.title).toBe('Bowline – Lorehouse'); // from the URL, until the article names itself
 });
 
 test('a path that isn’t an article loads nothing and says so', async () => {
@@ -159,6 +159,13 @@ test('a collection’s own URL shows its main page', async () => {
   });
   await expect.element(screen.getByRole('heading', { level: 1, name: 'Knots' })).toBeVisible();
   expect(f.calls[0].url).toBe('/api/v1/article/knots_en_all/');
+});
+
+test('while a main page loads, the collection names it', async () => {
+  library.collections = [collectionFixture()];
+  library.loaded = true;
+  await open('/wiki/knots_en_all', { 'GET /api/v1/article/knots_en_all/': pending });
+  await expect.poll(() => document.title).toBe('Knots – Lorehouse');
 });
 
 test('a collection without a main page offers no search', async () => {

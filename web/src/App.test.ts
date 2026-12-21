@@ -3,7 +3,7 @@ import { userEvent } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 import App from './App.svelte';
 import { prefs } from './lib/prefs.svelte';
-import { navigate, route } from './lib/router.svelte';
+import { announcer, navigate, route } from './lib/router.svelte';
 import { session } from './lib/session.svelte';
 import { mockFetch } from './test/fetch';
 import { articleFixture, meFixture, settingsFixture, statusFixture } from './test/fixtures';
@@ -233,4 +233,23 @@ test('prefetches nothing but articles on this site', async () => {
   hover(document);
   await wait(150);
   expect(f.calls.map((c) => c.url)).toEqual([]);
+});
+
+test('the skip link focuses the page without changing the URL', async () => {
+  const { screen } = await open('/collections');
+  const skip = screen.getByRole('link', { name: 'Skip to content' });
+  (skip.element() as HTMLAnchorElement).click();
+  expect(document.activeElement).toBe(screen.container.querySelector('main'));
+  expect(location.hash).toBe('');
+});
+
+test('following a link focuses the new page and announces its title', async () => {
+  const { screen } = await open('/collections');
+  await screen.getByRole('link', { name: 'API' }).click();
+  await expect.element(screen.getByRole('heading', { level: 1, name: 'API' })).toBeVisible();
+  await expect.poll(() => document.activeElement).toBe(screen.container.querySelector('main'));
+  expect(announcer.text).toBe('API – Lorehouse');
+  await screen.getByRole('link', { name: 'Lorehouse', exact: true }).click();
+  await expect.element(screen.getByRole('combobox', { name: 'Search' })).toHaveFocus();
+  await expect.poll(() => announcer.text).toBe('Lorehouse');
 });

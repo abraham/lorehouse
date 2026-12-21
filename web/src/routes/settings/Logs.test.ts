@@ -39,7 +39,7 @@ beforeEach(() => {
 async function setup(over: Record<string, unknown> = {}) {
   const f = mockFetch({ ...routes, ...over });
   const s = await render(Logs);
-  return { f, s, log: s.getByRole('log') };
+  return { f, s, log: s.getByRole('region', { name: 'Log lines' }) };
 }
 
 const lines = (log: Element) =>

@@ -59,6 +59,8 @@ test('versions grouped by pack', async () => {
   const rows = screen.getByRole('row');
   // A header row per pack.
   expect(rows.elements()).toHaveLength(5);
+  const lastHeaders = screen.container.querySelectorAll('thead th:last-child');
+  expect([...lastHeaders].map((th) => th.textContent)).toEqual(['Actions', 'Actions']);
   await expect
     .element(rows.nth(1).getByRole('cell').nth(0))
     .toHaveTextContent('2026-10-01 newest knots_en_all_2026-10.zim');

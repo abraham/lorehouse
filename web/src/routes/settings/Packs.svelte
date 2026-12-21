@@ -93,7 +93,7 @@
     <p class="muted">No packs yet. Add some from the catalog below; the next update downloads them.</p>
   {:else}
     <table>
-      <thead><tr><th>Name</th><th>Flavour</th><th></th></tr></thead>
+      <thead><tr><th>Name</th><th>Flavour</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
       <tbody>
         {#each packs as p (p.name + p.flavour)}
           <tr>

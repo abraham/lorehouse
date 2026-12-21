@@ -95,7 +95,7 @@ test('a download in progress', async () => {
   await expect.element(screen.getByText('Running (manual)')).toBeVisible();
   expect(screen.getByRole('button', { name: 'Update now' }).elements()).toHaveLength(0);
   await expect.element(screen.getByText(/wikipedia_en_all/)).toHaveTextContent(`wikipedia_en_all · download · ${file}`);
-  const bar = screen.getByRole('progressbar').first();
+  const bar = screen.getByRole('progressbar', { name: 'Download progress' });
   await expect.element(bar).toHaveAttribute('max', '8000000000');
   await expect.element(bar).toHaveAttribute('value', '2000000000');
   await expect.element(screen.getByText(/of 8.0 GB/)).toHaveTextContent('2.0 GB of 8.0 GB · 5.0 MB/s · 20 min left');
@@ -185,7 +185,7 @@ test('disk, library and user totals', async () => {
     adminCollectionFixture({ collection: 'knots_maxi', flavour: 'maxi' }),
   ];
   const screen = await setup(statusFixture({ collections, disk: { free_bytes: 25e9, total_bytes: 100e9 } })).screen;
-  await expect.element(screen.getByRole('progressbar')).toHaveAttribute('value', '0.75');
+  await expect.element(screen.getByRole('progressbar', { name: 'Disk space used' })).toHaveAttribute('value', '0.75');
   await expect.element(screen.getByText('25.0 GB free of 100.0 GB')).toBeVisible();
   await expect.element(screen.getByText('2 packs, 3 versions')).toBeVisible();
   await expect

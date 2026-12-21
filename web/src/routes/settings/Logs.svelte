@@ -46,8 +46,11 @@
     </select>
   </div>
   {#if logsError}<p class="error" role="alert">Couldn’t load the logs: {logsError}</p>{/if}
-  <div class="log card" role="log" aria-live="polite">
-    {#each shown as r, i (i)}
+  <!-- Not a live region: a busy server would read out line after line. It
+       scrolls, so it takes focus for keyboard users. -->
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+  <div class="log card" role="region" aria-label="Log lines" tabindex="0">
+    {#each shown as r (r)}
       <div class="line {r.level.toLowerCase()}">
         <span class="time">{when(r.time)}</span>
         <span class="level">{r.level}</span>
