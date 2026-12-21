@@ -85,11 +85,13 @@
       {#if error.status === 404}
         <h1>Article not found</h1>
         <p>{error.message}</p>
-        <p>
-          <a href="/search?{new URLSearchParams({ q: searchTitle, book: target?.book ?? '' })}">
-            Search for “{searchTitle}”
-          </a>
-        </p>
+        {#if searchTitle}
+          <p>
+            <a href="/search?{new URLSearchParams({ q: searchTitle, book: target?.book ?? '' })}">
+              Search for “{searchTitle}”
+            </a>
+          </p>
+        {/if}
       {:else if error.status === 503}
         <h1>Starting up</h1>
         <p>The content server isn’t ready yet. Try again in a few seconds.</p>

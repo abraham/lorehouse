@@ -4,6 +4,7 @@ import { loginURL, navigate, param, route, sectionOf, sync } from './router.svel
 test('sectionOf maps paths to the app’s pages', () => {
   expect(sectionOf('/')).toBe('home');
   expect(sectionOf('/search')).toBe('search');
+  expect(sectionOf('/books')).toBe('books');
   expect(sectionOf('/wiki/k/Bowline')).toBe('reader');
   expect(sectionOf('/me')).toBe('me');
   expect(sectionOf('/me/history')).toBe('me');

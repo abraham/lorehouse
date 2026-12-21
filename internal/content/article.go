@@ -267,7 +267,7 @@ var slugUnsafe = regexp.MustCompile(`[^\p{L}\p{N}_-]+`)
 
 // toc lists the headings below the title, giving ids to those without one.
 func toc(root *html.Node) []Heading {
-	var out []Heading
+	out := []Heading{} // [] in JSON, not null, for a page without headings
 	used := map[string]bool{}
 	walk(root, func(n *html.Node) bool {
 		if !isHeading(n) || n.DataAtom == atom.H1 {

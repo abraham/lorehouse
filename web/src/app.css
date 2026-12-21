@@ -484,6 +484,55 @@ kbd {
   margin: 0.5rem auto;
 }
 
+/* mwoffliner's main page for a ZIM of selected articles: image cards with
+ * the title over the picture, in masonry columns. */
+.article-body :has(> a.item) {
+  columns: 10rem;
+  column-gap: 0.6rem;
+}
+
+.article-body a.item {
+  display: block;
+  break-inside: avoid;
+  margin-bottom: 0.6rem;
+  border-radius: 0.4rem;
+  overflow: hidden;
+  background: var(--card);
+  color: var(--fg);
+  text-decoration: none;
+}
+
+.article-body a.item figure {
+  position: relative;
+  margin: 0;
+}
+
+.article-body a.item img {
+  display: block;
+  width: 100%;
+  background: #fff; /* transparent diagrams, as in the original */
+}
+
+.article-body a.item figcaption {
+  padding: 0.4rem 0.6rem;
+  font-family: system-ui, sans-serif;
+  font-size: 0.9rem;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.article-body a.item img + figcaption {
+  position: absolute;
+  inset: auto 0 0;
+  background: rgb(0 0 0 / 0.55);
+  color: #fff;
+}
+
+.article-body a.item:hover figcaption,
+.article-body a.item:focus-visible figcaption {
+  text-decoration: underline;
+}
+
 @media (max-width: 640px) {
   .article-body .infobox {
     float: none;

@@ -19,6 +19,16 @@ test('on the home page: no search box, and nothing while the session is checked'
   expect(screen.getByRole('navigation', { name: 'Account' }).element().children).toHaveLength(0);
 });
 
+test('a Books link, marked current on the books page', async () => {
+  navigate('/');
+  const screen = await render(Header);
+  const books = screen.getByRole('link', { name: 'Books' });
+  await expect.element(books).toHaveAttribute('href', '/books');
+  await expect.element(books).not.toHaveAttribute('aria-current');
+  navigate('/books');
+  await expect.element(books).toHaveAttribute('aria-current', 'page');
+});
+
 test('elsewhere: a search box with the query', async () => {
   navigate('/search?q=knots');
   const screen = await render(Header, { query: 'knots' });

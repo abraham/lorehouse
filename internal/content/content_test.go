@@ -79,6 +79,8 @@ func newEnv(t *testing.T) *env {
 		case p == "/kiwix/suggest":
 			_, _ = io.WriteString(w, `[{"value":"Caulker&apos;s knot","label":"x","kind":"path","path":"Caulker&apos;s_knot"},
 				{"value":"knot ","label":"containing","kind":"pattern"}]`)
+		case p == "/kiwix/content/"+knotsNew: // a book's own URL leads to its main page
+			http.Redirect(w, r, "/kiwix/content/"+knotsNew+"/Test_knot", http.StatusFound)
 		case p == "/kiwix/random":
 			http.Redirect(w, r, "/kiwix/content/"+r.URL.Query().Get("content")+"/Test_knot", http.StatusFound)
 		default:
@@ -482,6 +484,28 @@ func TestTitleHeadingIsNotRepeated(t *testing.T) {
 			if a.Title != tc.title || !strings.Contains(a.HTML, tc.want) || (tc.gone != "" && strings.Contains(a.HTML, tc.gone)) {
 				t.Errorf("title %q html %s", a.Title, a.HTML)
 			}
+			// These pages have no headings: toc is still a list (the reader reads its length).
+			if b, _ := json.Marshal(a); !strings.Contains(string(b), `"toc":[]`) {
+				t.Errorf("json = %s, want an empty toc list", b)
+			}
 		})
 	}
+}
+
+func TestMainPage(t *testing.T) {
+	e := newEnv(t)
+	var a struct {
+		ArticleResult
+		HTML string `json:"html"`
+	}
+	e.json("/api/v1/article/knots_en_maxi/", 200, &a)
+	if a.Title != "Test knot" || a.Path != "Test_knot" || a.RedirectedFrom != "" || a.URL != "/wiki/knots_en_maxi/Test_knot" {
+		t.Errorf("main page = %+v", a.ArticleResult)
+	}
+	before := e.raws.Load()
+	e.json("/api/v1/article/knots_en_maxi/", 200, nil)
+	if n := e.raws.Load() - before; n != 0 {
+		t.Errorf("the main page was fetched again %d times, want it cached", n)
+	}
+	e.json("/api/v1/article/"+noeuds+"/", 404, nil) // kiwix-serve has no main page for it
 }

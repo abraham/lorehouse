@@ -46,7 +46,7 @@ test('shows Loading… until the article arrives', async () => {
 });
 
 test('a path that isn’t an article loads nothing', async () => {
-  const { screen, f } = await open('/wiki/knots_en_all', {});
+  const { screen, f } = await open('/wiki/', {});
   await expect.element(screen.getByText('Loading…')).toBeVisible();
   expect(f.calls).toHaveLength(0);
 });
@@ -146,6 +146,22 @@ test('Original view shows kiwix-serve’s page in a sandbox, and back', async ()
   await clean.click();
   await expect.element(frame).not.toBeInTheDocument();
   await expect.element(screen.getByText('Old.')).toBeVisible();
+});
+
+test('a book’s own URL shows its main page', async () => {
+  const { screen, f } = await open('/wiki/knots_en_all', {
+    'GET /api/v1/article/knots_en_all/': articleFixture({ path: 'Main_Page', title: 'Knots' }),
+  });
+  await expect.element(screen.getByRole('heading', { level: 1, name: 'Knots' })).toBeVisible();
+  expect(f.calls[0].url).toBe('/api/v1/article/knots_en_all/');
+});
+
+test('a book without a main page offers no search', async () => {
+  const { screen } = await open('/wiki/knots_en_all', {
+    'GET /api/v1/article/knots_en_all/': json({ error: 'knots_en_all has no main page' }, 404),
+  });
+  await expect.element(screen.getByText('knots_en_all has no main page')).toBeVisible();
+  expect(screen.getByRole('link', { name: /Search for/ }).elements()).toHaveLength(0);
 });
 
 test('a missing article offers a search for its title', async () => {

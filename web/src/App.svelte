@@ -9,6 +9,7 @@
   import NotFound from './routes/NotFound.svelte';
   import Reader from './routes/Reader.svelte';
   import Search from './routes/Search.svelte';
+  import Books from './routes/Books.svelte';
 
   // The signed-in pages and Settings are separate chunks, so the public
   // bundle stays small.
@@ -31,6 +32,7 @@
     switch (sectionOf(url.pathname)) {
       case 'home':
       case 'search':
+      case 'books':
       case 'reader':
         return true;
       case 'me':
@@ -92,6 +94,8 @@
     <Home />
   {:else if section === 'search'}
     <Search />
+  {:else if section === 'books'}
+    <Books />
   {:else if section === 'reader'}
     <Reader />
   {:else if section === 'me'}

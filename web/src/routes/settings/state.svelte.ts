@@ -191,12 +191,7 @@ function open() {
   es.addEventListener('audit', () => admin.auditVersion++);
 }
 
-export function bytes(n: number | undefined): string {
-  if (!n) return '0 B';
-  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-  const i = Math.min(Math.floor(Math.log(n) / Math.log(1000)), units.length - 1);
-  return `${(n / 1000 ** i).toFixed(i ? 1 : 0)} ${units[i]}`;
-}
+export { formatBytes as bytes } from '../../lib/api';
 
 export function duration(seconds: number | undefined): string {
   if (!seconds || !isFinite(seconds)) return '';

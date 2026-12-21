@@ -19,13 +19,13 @@ every pack; repeat `book` to choose several.
 
 ## Endpoints
 
-| Endpoint                                                          | Returns                                                                                |
-| ----------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| `GET /books`                                                      | Every installed version: name, alias, title, language, date, counts, size.             |
-| `GET /suggest?q=&book=&limit=`                                    | Titles starting with `q`, tolerating typos. Up to 20.                                  |
-| `GET /search?q=&book=&lang=&start=&count=`                        | Full-text search: title, path, snippet, word count, total. Up to 50 per page.          |
-| `GET /article/{book}/{path}?format=json\|markdown\|html&section=` | A cleaned article: title, lead, table of contents, sanitized HTML, source and license. |
-| `GET /random?book=`                                               | A random article.                                                                      |
+| Endpoint                                                          | Returns                                                                                                                                            |
+| ----------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /books`                                                      | Every installed version: name, alias, title, language, date, counts, size.                                                                         |
+| `GET /suggest?q=&book=&limit=`                                    | Titles starting with `q`, tolerating typos. Up to 20.                                                                                              |
+| `GET /search?q=&book=&lang=&start=&count=`                        | Full-text search: title, path, snippet, word count, total. Up to 50 per page.                                                                      |
+| `GET /article/{book}/{path}?format=json\|markdown\|html&section=` | A cleaned article: title, lead, table of contents, sanitized HTML, source and license. An empty path (`/article/{book}/`) is the book's main page. |
+| `GET /random?book=`                                               | A random article.                                                                                                                                  |
 
 Errors are JSON: `{"error": "…"}` with a 4xx or 5xx status. A 503 with `Retry-After` means kiwix-serve is still
 starting; a 502 means it failed to answer.

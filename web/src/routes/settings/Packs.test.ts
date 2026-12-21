@@ -1,5 +1,6 @@
 import { beforeEach, expect, test, vi } from 'vitest';
-import { render } from 'vitest-browser-svelte';
+import { tick } from 'svelte';
+import { render, type RenderResult } from 'vitest-browser-svelte';
 import { languageName } from '../../lib/books.svelte';
 import { session } from '../../lib/session.svelte';
 import { json, mockFetch, pending, type Call } from '../../test/fetch';
@@ -60,6 +61,15 @@ beforeEach(() => {
 // The catalog waits for a pause in typing. Fake timers keep the timer of one
 // test's page from firing during the next.
 const typed = () => vi.advanceTimersByTimeAsync(250);
+
+/** Types into the catalog search and lets the page react before the clock
+ * moves: a real fill can resolve before the debounce timer is reset. */
+async function typeSearch(s: RenderResult<typeof Packs>, text: string) {
+  const box = s.getByRole('searchbox', { name: 'Search the catalog' }).element() as HTMLInputElement;
+  box.value = text;
+  box.dispatchEvent(new Event('input', { bubbles: true }));
+  await tick();
+}
 
 /** Renders the page and, unless told not to, lets the first catalog request go. */
 async function setup(
@@ -198,10 +208,9 @@ test('a catalog failure that isn’t an Error', async () => {
 
 test('searching waits for a pause in typing', async () => {
   const { f, s } = await setup({}, undefined, { wait: false });
-  const box = s.getByRole('searchbox', { name: 'Search the catalog' });
-  await box.fill('wiki');
+  await typeSearch(s, 'wiki');
   await vi.advanceTimersByTimeAsync(200);
-  await box.fill('  wikipedia ');
+  await typeSearch(s, '  wikipedia ');
   await vi.advanceTimersByTimeAsync(249);
   expect(f.to('GET', '/api/admin/catalog')).toHaveLength(0);
   await vi.advanceTimersByTimeAsync(1);
@@ -227,7 +236,7 @@ test('a new search drops the answer to the last one', async () => {
     [catalog]: () => (n++ === 0 ? pending() : { total: 1, entries: [entry({ title: 'Second' })] }),
   });
   await expect.element(s.getByText('Loading…')).toBeVisible();
-  await s.getByRole('searchbox', { name: 'Search the catalog' }).fill('second');
+  await typeSearch(s, 'second');
   await typed();
   await expect.element(s.getByText('Second')).toBeVisible();
   await expect.element(s.getByText('1 book', { exact: true })).toBeVisible();
@@ -253,7 +262,7 @@ test('an answer arriving after a newer search started is dropped', async () => {
   const { s } = await setup({
     [catalog]: () => (n++ === 0 ? new Response(slow, { headers: { 'Content-Type': 'application/json' } }) : second),
   });
-  await s.getByRole('searchbox', { name: 'Search the catalog' }).fill('fresh');
+  await typeSearch(s, 'fresh');
   await typed();
   // The first answer's body only arrives now, after the second search started.
   finish();

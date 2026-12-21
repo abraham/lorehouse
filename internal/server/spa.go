@@ -30,7 +30,7 @@ func newSPA(fsys fs.FS) *spa { return &spa{fsys: fsys} }
 
 // isClientRoute reports whether p is rendered by the SPA's router.
 func isClientRoute(p string) bool {
-	if p == "/" || p == "/search" {
+	if p == "/" || p == "/search" || p == "/books" {
 		return true
 	}
 	for _, prefix := range []string{"/wiki", "/me", "/settings"} {

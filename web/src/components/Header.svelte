@@ -21,6 +21,7 @@
 
 <header>
   <a class="brand" href="/">Lorehouse</a>
+  <a class="books" href="/books" aria-current={route.path === '/books' ? 'page' : undefined}>Books</a>
   {#if route.path !== '/'}
     <div class="search"><SearchBox value={query} /></div>
   {/if}
@@ -65,6 +66,17 @@
     font-weight: 700;
     font-size: 1.15rem;
     text-decoration: none;
+    color: var(--fg);
+  }
+
+  .books {
+    color: var(--muted);
+    font-weight: 600;
+    text-decoration: none;
+  }
+
+  .books:hover,
+  .books[aria-current='page'] {
     color: var(--fg);
   }
 

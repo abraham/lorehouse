@@ -356,3 +356,17 @@ test('the clean view keeps the wiki layout', async ({ page }) => {
   await page.goto(`/wiki/${book}/Knot`);
   await expect.poll(() => style('figure.mw-halign-right', 'float')).toBe('none');
 });
+
+test('the Books page lists the library and opens a book’s main page', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('link', { name: 'Books', exact: true }).click();
+  await expect(page).toHaveURL('/books');
+  await page.reload(); // the server serves the app here too
+  await page.getByRole('link', { name: 'Knots by Wikipedia' }).click();
+  await expect(page).toHaveURL(`/wiki/${book}`);
+  // The main page's article cards: masonry columns, titles over the pictures.
+  const card = page.locator('.article-body a.item').first();
+  await expect(card).toBeVisible();
+  expect(await card.evaluate((a) => getComputedStyle(a.parentElement!).columnWidth)).not.toBe('auto');
+  expect(await card.locator('figcaption').evaluate((f) => getComputedStyle(f).position)).toBe('absolute');
+});

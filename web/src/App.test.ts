@@ -86,6 +86,12 @@ test('search, with the query in the header', async () => {
   await expect.element(screen.getByRole('combobox', { name: 'Search' })).toHaveValue('knots');
 });
 
+test('the books page', async () => {
+  const { screen } = await open('/books');
+  await expect.element(screen.getByRole('heading', { name: 'Books', level: 1 })).toBeVisible();
+  expect(document.title).toBe('Books – Lorehouse');
+});
+
 test('the reader', async () => {
   const { screen } = await open('/wiki/knots_en_all/Bowline', {
     'GET /api/v1/article/knots_en_all/Bowline': articleFixture(),
@@ -130,6 +136,8 @@ test('routes links to the app’s public pages', async () => {
   await expect.element(screen.getByRole('combobox', { name: 'Search' })).toHaveValue('');
   expect(click(link('/'))).toBe(true);
   expect(route.path).toBe('/');
+  expect(click(link('/books'))).toBe(true);
+  expect(route.path).toBe('/books');
 });
 
 test('/me is routed only when signed in', async () => {

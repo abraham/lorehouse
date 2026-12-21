@@ -34,6 +34,7 @@ type Kiwix interface {
 	Search(ctx context.Context, q string, books []string, start, count int) (kiwix.SearchResult, error)
 	Suggest(ctx context.Context, dated, term string, count int) ([]kiwix.Suggestion, error)
 	Random(ctx context.Context, dated string) (string, error)
+	MainPage(ctx context.Context, dated string) (string, error)
 }
 
 type Config struct {
@@ -362,6 +363,7 @@ type cached struct {
 }
 
 // Article fetches, cleans and caches an article. Redirects are followed.
+// An empty path is the book's main page.
 func (s *Service) Article(ctx context.Context, book, path string) (ArticleResult, error) {
 	r, err := s.articleTarget(book, path)
 	if err != nil {
@@ -383,24 +385,34 @@ func (s *Service) Article(ctx context.Context, book, path string) (ArticleResult
 		c, ok = s.cache.get(key)
 	}
 	if !ok {
-		raw, final, err := s.kiwix.Raw(ctx, r.dated, path)
+		entry := path
+		if entry == "" {
+			entry, err = s.kiwix.MainPage(ctx, r.dated)
+			switch {
+			case errors.Is(err, kiwix.ErrNotFound):
+				return ArticleResult{}, httpjson.Errorf(http.StatusNotFound, "%s has no main page", r.name)
+			case err != nil:
+				return ArticleResult{}, err
+			}
+		}
+		raw, final, err := s.kiwix.Raw(ctx, r.dated, entry)
 		switch {
 		case errors.Is(err, kiwix.ErrNotFound):
-			return ArticleResult{}, httpjson.Errorf(http.StatusNotFound, "no article %q in %s", path, r.name)
+			return ArticleResult{}, httpjson.Errorf(http.StatusNotFound, "no article %q in %s", entry, r.name)
 		case errors.Is(err, kiwix.ErrNotHTML):
-			return ArticleResult{}, httpjson.Errorf(http.StatusNotFound, "%q in %s is not an article", path, r.name)
+			return ArticleResult{}, httpjson.Errorf(http.StatusNotFound, "%q in %s is not an article", entry, r.name)
 		case err != nil:
 			return ArticleResult{}, err
 		}
 		a, err := process(raw, links{book: r.name, dated: r.dated, path: final})
 		if errors.Is(err, errNotHTML) {
-			return ArticleResult{}, httpjson.Errorf(http.StatusNotFound, "%q in %s is not an article", path, r.name)
+			return ArticleResult{}, httpjson.Errorf(http.StatusNotFound, "%q in %s is not an article", entry, r.name)
 		}
 		if err != nil {
 			return ArticleResult{}, err
 		}
 		c = &cached{article: a, path: final}
-		if final != path {
+		if path != "" && final != path {
 			c.redirectedFrom = path
 		}
 		s.cache.add(key, c, a.size()+len(key))
@@ -409,15 +421,16 @@ func (s *Service) Article(ctx context.Context, book, path string) (ArticleResult
 		URL: WikiURL(r.name, c.path), Article: c.article}, nil
 }
 
-// articleTarget resolves an article's book and checks its path. "." and ".."
-// segments are rejected: they would step outside the book on kiwix-serve.
+// articleTarget resolves an article's book and checks its path (empty for
+// the main page). "." and ".." segments are rejected: they would step outside
+// the book on kiwix-serve.
 func (s *Service) articleTarget(book, path string) (resolved, error) {
 	r, err := s.resolve(book)
 	if err != nil {
 		return resolved{}, err
 	}
 	if path == "" {
-		return resolved{}, httpjson.Errorf(http.StatusBadRequest, "path is required")
+		return r, nil
 	}
 	for seg := range strings.SplitSeq(path, "/") {
 		if seg == "." || seg == ".." {
@@ -522,4 +535,5 @@ func etag(parts ...string) string {
 
 // renderVersion changes whenever article processing changes its output.
 // 2: a mobile-format page's title heading is no longer repeated in the body.
-const renderVersion = "2"
+// 3: toc is [] rather than null for a page without headings.
+const renderVersion = "3"

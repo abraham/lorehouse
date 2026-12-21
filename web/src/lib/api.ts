@@ -29,20 +29,22 @@ export function escapePath(path: string): string {
   return path.split('/').map(encodeURIComponent).join('/');
 }
 
-export function wikiURL(book: string, path: string): string {
-  return `/wiki/${encodeURIComponent(book)}/${escapePath(path)}`;
+/** The reader's URL for an article; without a path, for the book's main page. */
+export function wikiURL(book: string, path = ''): string {
+  return path ? `/wiki/${encodeURIComponent(book)}/${escapePath(path)}` : `/wiki/${encodeURIComponent(book)}`;
 }
 
 export function articleURL(book: string, path: string): string {
   return `/api/v1/article/${encodeURIComponent(book)}/${escapePath(path)}`;
 }
 
-/** Splits a reader URL path, /wiki/{book}/{path…}, into its parts. */
+/** Splits a reader URL path, /wiki/{book}/{path…}, into its parts. The path is
+ * empty for /wiki/{book}: the book's main page. */
 export function parseWikiPath(pathname: string): { book: string; path: string } | null {
-  const m = /^\/wiki\/([^/]+)\/(.+)$/.exec(pathname);
+  const m = /^\/wiki\/([^/]+)(?:\/(.*))?$/.exec(pathname);
   if (!m) return null;
   try {
-    return { book: decodeURIComponent(m[1]), path: m[2].split('/').map(decodeURIComponent).join('/') };
+    return { book: decodeURIComponent(m[1]), path: (m[2] ?? '').split('/').map(decodeURIComponent).join('/') };
   } catch {
     return null;
   }
@@ -96,6 +98,13 @@ export function prefetchArticle(href: string) {
     })
     .catch(() => prefetched.delete(url))
     .finally(() => prefetching--);
+}
+
+export function formatBytes(n: number | undefined): string {
+  if (!n) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  const i = Math.min(Math.floor(Math.log(n) / Math.log(1000)), units.length - 1);
+  return `${(n / 1000 ** i).toFixed(i ? 1 : 0)} ${units[i]}`;
 }
 
 export function formatDate(unix: number): string {

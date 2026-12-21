@@ -219,7 +219,7 @@
             "name": "path",
             "in": "path",
             "required": true,
-            "description": "The article's path in the ZIM, which may contain slashes.",
+            "description": "The article's path in the ZIM, which may contain slashes. Empty (/article/{book}/) for the book's main page.",
             "schema": {
               "type": "string"
             }

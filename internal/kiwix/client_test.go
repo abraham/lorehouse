@@ -41,6 +41,10 @@ func fakeServeHTTP(t *testing.T) *Client {
 		case "/kiwix/suggest":
 			_, _ = fmt.Fprint(w, `[{"value":"Caf&eacute; au lait","kind":"path","path":"Caf&eacute;_au_lait"},
 				{"value":"containing café","kind":"pattern"}]`)
+		case "/kiwix/content/b_2026-10":
+			http.Redirect(w, r, "/kiwix/content/b_2026-10/A/Main_Page", http.StatusFound)
+		case "/kiwix/content/odd_2026-10":
+			w.WriteHeader(http.StatusOK)
 		case "/kiwix/random":
 			http.Redirect(w, r, "/kiwix/content/"+r.URL.Query().Get("content")+"/Tea", http.StatusFound)
 		default:
@@ -91,6 +95,19 @@ func TestClientSuggestAndRandom(t *testing.T) {
 	}
 	if p, err := c.Random(t.Context(), "b_2026-10"); err != nil || p != "Tea" {
 		t.Errorf("Random = %q %v", p, err)
+	}
+}
+
+func TestClientMainPage(t *testing.T) {
+	c := fakeServeHTTP(t)
+	if p, err := c.MainPage(t.Context(), "b_2026-10"); err != nil || p != "A/Main_Page" {
+		t.Errorf("MainPage = %q %v, want the redirect's path with its namespace", p, err)
+	}
+	if _, err := c.MainPage(t.Context(), "gone_2026-10"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("MainPage of a missing book = %v, want ErrNotFound", err)
+	}
+	if _, err := c.MainPage(t.Context(), "odd_2026-10"); err == nil || errors.Is(err, ErrNotFound) {
+		t.Errorf("MainPage without a redirect = %v, want an error", err)
 	}
 }
 

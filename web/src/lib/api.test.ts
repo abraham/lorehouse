@@ -49,12 +49,15 @@ describe('paths', () => {
 
   test('wikiURL and articleURL', () => {
     expect(wikiURL('knots en', 'A/B c')).toBe('/wiki/knots%20en/A/B%20c');
+    expect(wikiURL('knots en')).toBe('/wiki/knots%20en'); // the main page
     expect(articleURL('knots', 'A/B c')).toBe('/api/v1/article/knots/A/B%20c');
   });
 
   test('parseWikiPath splits and decodes', () => {
     expect(parseWikiPath('/wiki/knots%20en/A/B%20c')).toEqual({ book: 'knots en', path: 'A/B c' });
-    expect(parseWikiPath('/wiki/knots')).toBeNull();
+    expect(parseWikiPath('/wiki/knots')).toEqual({ book: 'knots', path: '' }); // the main page
+    expect(parseWikiPath('/wiki/knots/')).toEqual({ book: 'knots', path: '' });
+    expect(parseWikiPath('/wiki/')).toBeNull();
     expect(parseWikiPath('/search')).toBeNull();
     expect(parseWikiPath('/wiki/knots/%E0%A4%A')).toBeNull();
   });

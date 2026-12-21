@@ -246,6 +246,23 @@ func (c *Client) Random(ctx context.Context, dated string) (string, error) {
 	return "", fmt.Errorf("kiwix-serve random answered %d", resp.StatusCode)
 }
 
+// MainPage returns the path of a book's main page: kiwix-serve redirects the
+// book's own URL to it, with the namespace old ZIMs need (A/Main_Page).
+func (c *Client) MainPage(ctx context.Context, dated string) (string, error) {
+	resp, err := c.get(ctx, "/content/"+url.PathEscape(dated), nil)
+	if err != nil {
+		return "", err
+	}
+	_ = resp.Body.Close()
+	switch p, ok := contentPath(resp.Header.Get("Location"), dated); {
+	case ok && resp.StatusCode >= 300 && resp.StatusCode < 400:
+		return p, nil
+	case resp.StatusCode == http.StatusNotFound:
+		return "", ErrNotFound
+	}
+	return "", fmt.Errorf("kiwix-serve answered %d for the main page of %s", resp.StatusCode, dated)
+}
+
 // Up reports whether kiwix-serve answers its catalog root.
 func (c *Client) Up(ctx context.Context) bool {
 	resp, err := c.get(ctx, "/catalog/v2/root.xml", nil)
