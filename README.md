@@ -3,6 +3,12 @@
 An offline reader for Kiwix ZIM packs such as Wikipedia, kept up to date automatically. It's built for homelabs and runs
 as one small container behind your reverse proxy.
 
+![Reading an article: contents beside the text, bookmarks and the reading list a click away](docs/images/reader.png)
+
+| Search as you type, forgiving typos                               | Settings for admins: updates, disk and the library  |
+| ----------------------------------------------------------------- | --------------------------------------------------- |
+| ![Suggestions for the misspelt "bowlnie"](docs/images/search.png) | ![The Settings dashboard](docs/images/settings.png) |
+
 ## Features
 
 - **Always current.** Downloads new versions of your packs on a schedule, verifies them and keeps the newest N. An old
