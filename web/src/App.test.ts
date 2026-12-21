@@ -253,3 +253,24 @@ test('following a link focuses the new page and announces its title', async () =
   await expect.element(screen.getByRole('combobox', { name: 'Search' })).toHaveFocus();
   await expect.poll(() => announcer.text).toBe('Lorehouse');
 });
+
+test('a page that throws shows an error, and recovers on Try again or another page', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  let calls = 0;
+  const { screen } = await open('/wiki/knots_en_all/Bowline', {
+    // Missing its contents list, the first answer breaks the reader's render.
+    'GET /api/v1/article/knots_en_all/Bowline': () =>
+      calls++ ? articleFixture() : { ...articleFixture(), toc: undefined },
+    'GET /api/v1/article/knots_en_all/Broken': { ...articleFixture(), toc: undefined },
+  });
+  const failed = screen.getByRole('alert');
+  await expect.element(failed).toMatchTextContent(/Something went wrong/);
+  await expect.element(screen.getByRole('link', { name: 'Collections' })).toBeVisible(); // the header stays
+  await screen.getByRole('button', { name: 'Try again' }).click();
+  await expect.element(screen.getByRole('heading', { level: 1, name: 'Bowline' })).toBeVisible();
+
+  navigate('/wiki/knots_en_all/Broken');
+  await expect.element(failed).toBeVisible();
+  navigate('/collections');
+  await expect.element(screen.getByRole('heading', { level: 1, name: 'Collections' })).toBeVisible();
+});

@@ -21,11 +21,16 @@
 
   $effect(() => {
     if (!q || !collection) return;
-    current?.abort();
-    current = new AbortController();
+    const ctl = new AbortController();
+    current = ctl;
     hits = [];
     total = 0;
     load(0);
+    // The next query, or leaving the page, cancels this one's requests.
+    return () => {
+      ctl.abort();
+      loading = false;
+    };
   });
 
   async function load(start: number) {

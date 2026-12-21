@@ -252,3 +252,21 @@ test('says why there is no collection to search', async () => {
   await expect.element(screen.getByText('No collections are installed yet.')).toBeVisible();
   await expect.element(screen.getByText(/No results/)).not.toBeInTheDocument();
 });
+
+test('leaving the page, or clearing the query, cancels the search', async () => {
+  const f = mockFetch({ [search]: pending });
+  loadLibrary();
+  navigate('/search?q=knot');
+  const screen = await render(Search);
+  await expect.element(screen.getByText('Searching…')).toBeVisible();
+  const signal = () => (f.fn.mock.calls.at(-1)?.[1] as RequestInit).signal!;
+  const first = signal();
+  navigate('/search');
+  await expect.element(screen.getByText('Type in the search box above.')).toBeVisible();
+  expect(first.aborted).toBe(true);
+  await expect.element(screen.getByText('Searching…')).not.toBeInTheDocument();
+  navigate('/search?q=bend');
+  await expect.poll(() => f.calls).toHaveLength(2);
+  screen.unmount();
+  expect(signal().aborted).toBe(true);
+});

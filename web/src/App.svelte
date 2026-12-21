@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { prefetchArticle } from './lib/api';
   import { applyPrefs, prefs } from './lib/prefs.svelte';
   import { announcer, navigate, param, popped, route, sectionOf, sync } from './lib/router.svelte';
@@ -18,6 +19,15 @@
   const loadSettings = () => import('./routes/settings/Settings.svelte');
 
   const section = $derived(sectionOf(route.path));
+
+  // A page that throws while rendering shows an error in place of itself,
+  // not a blank app; going to another page tries again.
+  let retry: (() => void) | undefined;
+  $effect(() => {
+    void route.path;
+    untrack(() => retry?.());
+    retry = undefined;
+  });
 
   $effect(() => {
     void [prefs.theme, prefs.font_size, prefs.width];
@@ -101,31 +111,50 @@
 <Header query={section === 'search' ? param('q') : ''} />
 
 <main id="main" tabindex="-1" bind:this={main}>
-  {#if section === 'home'}
-    <Home />
-  {:else if section === 'search'}
-    <Search />
-  {:else if section === 'collections'}
-    <Collections />
-  {:else if section === 'developers'}
-    <Developers />
-  {:else if section === 'reader'}
-    <Reader />
-  {:else if section === 'me'}
-    {#await loadMe() then m}
-      <m.default />
-    {:catch error}
-      <LoadFailed {error} />
-    {/await}
-  {:else if section === 'settings'}
-    {#await loadSettings() then m}
-      <m.default />
-    {:catch error}
-      <LoadFailed {error} />
-    {/await}
-  {:else}
-    <NotFound />
-  {/if}
+  <svelte:boundary onerror={(_, reset) => (retry = reset)}>
+    {#if section === 'home'}
+      <Home />
+    {:else if section === 'search'}
+      <Search />
+    {:else if section === 'collections'}
+      <Collections />
+    {:else if section === 'developers'}
+      <Developers />
+    {:else if section === 'reader'}
+      <Reader />
+    {:else if section === 'me'}
+      {#await loadMe() then m}
+        <m.default />
+      {:catch error}
+        <LoadFailed {error} />
+      {/await}
+    {:else if section === 'settings'}
+      {#await loadSettings() then m}
+        <m.default />
+      {:catch error}
+        <LoadFailed {error} />
+      {/await}
+    {:else}
+      <NotFound />
+    {/if}
+    {#snippet failed(error, reset)}
+      <div class="failed" role="alert">
+        <h1>Something went wrong</h1>
+        <p>This page hit an error. Trying again often works; if not, reload.</p>
+        <p class="muted">{error instanceof Error ? error.message : String(error)}</p>
+        <p>
+          <button
+            onclick={() => {
+              retry = undefined;
+              reset();
+            }}
+          >
+            Try again
+          </button>
+        </p>
+      </div>
+    {/snippet}
+  </svelte:boundary>
 </main>
 
 <footer>
@@ -150,6 +179,12 @@
 
   .skip:focus {
     top: 0.5rem;
+  }
+
+  .failed {
+    max-width: 40rem;
+    margin: 4rem auto;
+    padding: 0 1.25rem;
   }
 
   /* Focused by code after a page change or the skip link, never for typing into. */

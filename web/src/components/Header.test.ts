@@ -80,6 +80,12 @@ test('falls back to the email, then to "?"', async () => {
   await expect.element(screen.getByLabelText(', Account menu')).toMatchTextContent(/^\?$/);
 });
 
+test('the initial is a whole character, even outside the BMP', async () => {
+  signIn({ name: '😀 Ada' });
+  const screen = await render(Header);
+  await expect.element(screen.getByLabelText('😀 Ada, Account menu')).toMatchTextContent(/^😀\s*😀 Ada$/);
+});
+
 test('the menu closes on navigation', async () => {
   signIn();
   const screen = await render(Header);

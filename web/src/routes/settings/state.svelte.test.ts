@@ -127,6 +127,14 @@ describe('admin requests', () => {
     expect(admin.error).toBe('sign in again');
   });
 
+  test('the way back keeps the query', async () => {
+    const assign = vi.spyOn(page, 'assign').mockImplementation(() => {});
+    navigate('/settings/packs?q=wiki');
+    mockFetch({ [status]: json({ error: 'sign in again' }, 401) });
+    await loadStatus();
+    expect(assign).toHaveBeenCalledWith('/auth/login?step_up=1&rd=%2Fsettings%2Fpacks%3Fq%3Dwiki');
+  });
+
   test('other failures stay on the page', async () => {
     const assign = vi.spyOn(page, 'assign').mockImplementation(() => {});
     mockFetch({ 'GET /api/admin/settings': json({ error: 'forbidden' }, 403) });
@@ -306,6 +314,19 @@ describe('live events', () => {
     expect(admin.logs).toHaveLength(1000);
     expect(admin.logs[0].msg).toBe('line 1');
     expect(admin.logs.at(-1)).toEqual({ time: '2026-12-01T10:00:00Z', level: 'WARN', msg: 'new' });
+  });
+
+  test('events that aren’t JSON are skipped', () => {
+    connected();
+    const [es] = FakeEventSource.instances;
+    admin.logs = [];
+    admin.index = { collection: '', progress: 0 };
+    es.dispatchEvent(new MessageEvent('log', { data: '{not json' }));
+    es.dispatchEvent(new MessageEvent('progress', { data: '' }));
+    expect(admin.logs).toEqual([]);
+    expect(admin.index).toEqual({ collection: '', progress: 0 });
+    es.emit('log', { time: '', level: 'INFO', msg: 'next' });
+    expect(admin.logs).toHaveLength(1);
   });
 
   test('audit events bump the audit version', () => {

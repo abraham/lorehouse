@@ -101,12 +101,12 @@ export const admin = $state<{
 });
 
 // An admin whose sign-in is over 12 hours old has to sign in again.
-async function adminRequest<T>(url: string, init?: RequestInit): Promise<T> {
+export async function adminRequest<T>(url: string, init?: RequestInit): Promise<T> {
   try {
     return await request<T>(url, { cache: 'no-store', ...init });
   } catch (err) {
     if (err instanceof ApiError && err.status === 401)
-      page.assign('/auth/login?step_up=1&rd=' + encodeURIComponent(location.pathname));
+      page.assign('/auth/login?step_up=1&rd=' + encodeURIComponent(location.pathname + location.search));
     throw err;
   }
 }
@@ -162,6 +162,15 @@ export function connect(): () => void {
   };
 }
 
+/** An event's JSON data, or undefined (and skipped) if it isn't JSON. */
+function data<T>(event: Event): T | undefined {
+  try {
+    return JSON.parse((event as MessageEvent).data) as T;
+  } catch {
+    return undefined;
+  }
+}
+
 function open() {
   const es = new EventSource('/api/admin/events');
   source = es;
@@ -177,16 +186,15 @@ function open() {
     }
   };
   es.addEventListener('progress', (e) => {
-    const p = JSON.parse((e as MessageEvent).data) as {
-      updater?: UpdaterStatus;
-      index?: { collection: string; progress: number };
-    };
+    const p = data<{ updater?: UpdaterStatus; index?: { collection: string; progress: number } }>(e);
+    if (!p) return;
     if (admin.status && p.updater) admin.status.updater = p.updater;
     if (p.index) admin.index = p.index;
   });
   for (const type of ['run', 'library', 'reset']) es.addEventListener(type, () => loadStatus());
   es.addEventListener('log', (e) => {
-    admin.logs = [...admin.logs.slice(-999), JSON.parse((e as MessageEvent).data) as LogRecord];
+    const record = data<LogRecord>(e);
+    if (record) admin.logs = [...admin.logs.slice(-999), record];
   });
   es.addEventListener('audit', () => admin.auditVersion++);
 }

@@ -140,6 +140,15 @@ test('closes on blur and reopens on focus', async () => {
   await expect.element(s.list).toBeVisible();
 });
 
+test('focus back before the list closes keeps it open', async () => {
+  const s = await setup();
+  await typeAndWait(s, 'bo');
+  s.input.element().blur();
+  (s.input.element() as HTMLInputElement).focus();
+  await new Promise((r) => setTimeout(r, 200));
+  await expect.element(s.list).toBeVisible();
+});
+
 test('a late answer stays closed once the box lost focus', async () => {
   let answer!: (v: unknown) => void;
   const s = await setup({}, { [suggest]: () => new Promise((r) => (answer = r)) });

@@ -18,6 +18,7 @@
   let open = $state(false);
   let input: HTMLInputElement;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let closing: ReturnType<typeof setTimeout> | undefined;
   let inflight: AbortController | undefined;
   const id = $props.id();
 
@@ -54,7 +55,13 @@
 
   function cancel() {
     clearTimeout(timer);
+    clearTimeout(closing);
     inflight?.abort();
+  }
+
+  function onFocus() {
+    clearTimeout(closing); // back before the list closed: keep it
+    open = items.length > 0;
   }
 
   function go(to: string) {
@@ -110,8 +117,8 @@
     bind:value={q}
     oninput={onInput}
     onkeydown={onKeydown}
-    onfocus={() => (open = items.length > 0)}
-    onblur={() => setTimeout(() => (open = false), 150)}
+    onfocus={onFocus}
+    onblur={() => (closing = setTimeout(() => (open = false), 150))}
     type="search"
     name="q"
     placeholder="Search"

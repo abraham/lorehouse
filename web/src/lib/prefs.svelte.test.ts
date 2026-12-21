@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import { json, mockFetch } from '../test/fetch';
 import { meFixture } from '../test/fixtures';
-import { applyPrefs, loadServerPrefs, prefs, prefsSync, savePrefs, storedPrefs } from './prefs.svelte';
+import { applyPrefs, loadServerPrefs, prefs, prefsSync, savePrefs, storedPrefs, validPrefs } from './prefs.svelte';
 import { session } from './session.svelte';
 
 const stored = () => JSON.parse(localStorage.getItem('lorehouse.prefs') ?? 'null');
@@ -70,4 +70,28 @@ test('storedPrefs reads this device’s over the defaults', () => {
   expect(storedPrefs()).toMatchObject({ theme: 'dark', font_size: 18 });
   localStorage.setItem('lorehouse.prefs', '{not json');
   expect(storedPrefs().theme).toBe('system');
+});
+
+test('validPrefs keeps only valid fields', () => {
+  expect(validPrefs({ theme: 'light', font_size: 16.4, width: 'wide', default_collection: 'k' })).toEqual({
+    theme: 'light',
+    font_size: 16,
+    width: 'wide',
+    default_collection: 'k',
+  });
+  expect(validPrefs({ theme: 'sepia', font_size: 99, width: 'huge', default_collection: 3, extra: 1 })).toEqual({});
+  expect(validPrefs({ font_size: '18' })).toEqual({});
+  expect(validPrefs(null)).toEqual({});
+  expect(validPrefs('dark')).toEqual({});
+});
+
+test('storedPrefs and loadServerPrefs drop invalid fields', async () => {
+  localStorage.setItem('lorehouse.prefs', JSON.stringify({ theme: 'dark', width: 'huge', font_size: 2 }));
+  expect(storedPrefs()).toEqual({ theme: 'dark', font_size: 18, width: 'normal', default_collection: '' });
+  localStorage.setItem('lorehouse.prefs', 'null');
+  expect(storedPrefs().theme).toBe('system');
+  signIn();
+  mockFetch({ 'GET /api/me/preferences': { theme: 'light', width: 'huge' } });
+  await loadServerPrefs();
+  expect(prefs).toMatchObject({ theme: 'light', width: 'normal' });
 });

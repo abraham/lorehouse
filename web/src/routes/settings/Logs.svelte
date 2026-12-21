@@ -1,6 +1,5 @@
 <script lang="ts">
-  import { request } from '../../lib/api';
-  import { admin, loadLogs, when } from './state.svelte';
+  import { admin, adminRequest, loadLogs, when } from './state.svelte';
 
   type Entry = { at: string; user: string; action: string; detail: Record<string, unknown>; ip: string };
   let level = $state('INFO');
@@ -11,14 +10,14 @@
 
   $effect(() => {
     loadLogs().catch((err) => (logsError = err instanceof Error ? err.message : String(err)));
-    request('/api/admin/whoami', { cache: 'no-store' })
+    adminRequest('/api/admin/whoami')
       .then((w) => (whoami = JSON.stringify(w, null, 2)))
       .catch((err) => (whoami = `Couldn’t load it: ${err instanceof Error ? err.message : String(err)}`));
   });
 
   $effect(() => {
     void admin.auditVersion;
-    request<{ entries: Entry[] }>('/api/admin/audit?limit=100', { cache: 'no-store' })
+    adminRequest<{ entries: Entry[] }>('/api/admin/audit?limit=100')
       .then((r) => {
         audit = r.entries;
         auditError = '';

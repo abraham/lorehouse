@@ -1,5 +1,6 @@
-import { beforeEach, expect, test } from 'vitest';
+import { beforeEach, expect, test, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
+import { page } from '../../lib/location';
 import { json, mockFetch } from '../../test/fetch';
 import Logs from './Logs.svelte';
 import { admin, when, type LogRecord } from './state.svelte';
@@ -142,4 +143,14 @@ test('a failed log load says so', async () => {
   const { s, log } = await setup({ 'GET /api/admin/logs': json({ error: 'down' }, 503) });
   await expect.element(s.getByRole('alert')).toHaveTextContent('Couldn’t load the logs: down');
   await expect.element(log).not.toHaveTextContent('No log lines yet.');
+});
+
+test('an expired admin sign-in sends the admin to sign in again', async () => {
+  const assign = vi.spyOn(page, 'assign').mockImplementation(() => {});
+  await setup({
+    'GET /api/admin/whoami': json({ error: 'sign in again' }, 401),
+    'GET /api/admin/audit?limit=100': json({ error: 'sign in again' }, 401),
+  });
+  await expect.poll(() => assign.mock.calls.length).toBe(2);
+  expect(assign.mock.calls[0][0]).toMatch(/^\/auth\/login\?step_up=1&rd=/);
 });

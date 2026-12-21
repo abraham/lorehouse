@@ -8,6 +8,8 @@
   let notice = $state('');
   let menu: HTMLDetailsElement | undefined = $state();
   const who = $derived(session.me ? session.me.name || session.me.email : '');
+  // The first character, not the first UTF-16 unit, which can be half an emoji.
+  const initial = $derived(([...who][0] ?? '?').toUpperCase());
 
   async function onSignOut() {
     if (!(await signOut())) notice = 'Couldn’t sign out. Reload the page and try again.';
@@ -32,7 +34,7 @@
       <details class="menu" bind:this={menu} {@attach dismissible}>
         <!-- The label starts with the visible name, for voice control. -->
         <summary aria-label="{who}, Account menu">
-          <span class="avatar" aria-hidden="true">{(who || '?').slice(0, 1).toUpperCase()}</span>
+          <span class="avatar" aria-hidden="true">{initial}</span>
           <span class="name">{who}</span>
         </summary>
         <ul>
