@@ -114,3 +114,25 @@
     <NotFound />
   {/if}
 </main>
+
+<footer>
+  <a href="https://github.com/abraham/lorehouse" rel="noreferrer">Lorehouse on GitHub</a>
+</footer>
+
+<style>
+  footer {
+    padding: 1.5rem 1.25rem;
+    border-top: 1px solid var(--border);
+    color: var(--muted);
+    font-size: 0.85rem;
+    text-align: center;
+  }
+
+  footer a {
+    color: inherit;
+  }
+
+  footer a:hover {
+    color: var(--fg);
+  }
+</style>

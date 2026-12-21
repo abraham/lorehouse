@@ -4,6 +4,7 @@ package store
 
 import (
 	"bytes"
+	"database/sql"
 	"errors"
 	"io/fs"
 	"os"
@@ -214,5 +215,48 @@ func TestBackup(t *testing.T) {
 	_ = rows.Close()
 	if len(names) != 1 || names[0] != "Ada" {
 		t.Errorf("users in the backup = %v, want [Ada]", names)
+	}
+}
+
+// Migration 4 renamed book_name to collection_name and the default_book
+// preference to default_collection, keeping what users had saved.
+func TestMigrationToCollectionsKeepsData(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "lorehouse.db")
+	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=foreign_keys(1)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := db.ExecContext(t.Context(), q, args...); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	exec(`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL)`)
+	for v, f := range []string{"0001_init.sql", "0002_updater.sql", "0003_me.sql"} {
+		body, err := fs.ReadFile(migrations, "migrations/"+f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		exec(string(body))
+		exec(`INSERT INTO schema_migrations (version, applied_at) VALUES (?, 0)`, v+1)
+	}
+	exec(`INSERT INTO users (id, iss, sub, created_at, last_login_at) VALUES (1, 'i', 's', 0, 0)`)
+	exec(`INSERT INTO bookmarks (user_id, book_name, path, title, list, created_at) VALUES (1, 'knots', 'Bowline', 'Bowline', 'bookmarks', 0)`)
+	exec(`INSERT INTO history (user_id, book_name, path, title, viewed_at) VALUES (1, 'knots', 'Bowline', 'Bowline', 0)`)
+	exec(`INSERT INTO preferences (user_id, json) VALUES (1, '{"theme":"dark","default_book":"knots"}')`)
+	_ = db.Close()
+
+	s, err := Open(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	var b, h, prefs string
+	_ = s.db.QueryRowContext(t.Context(), `SELECT collection_name FROM bookmarks`).Scan(&b)
+	_ = s.db.QueryRowContext(t.Context(), `SELECT collection_name FROM history`).Scan(&h)
+	_ = s.db.QueryRowContext(t.Context(), `SELECT json FROM preferences`).Scan(&prefs)
+	if b != "knots" || h != "knots" || prefs != `{"theme":"dark","default_collection":"knots"}` {
+		t.Errorf("bookmark %q history %q preferences %s", b, h, prefs)
 	}
 }

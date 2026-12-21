@@ -74,6 +74,12 @@ test('a page that fails to load offers a reload', async () => {
   await expect.element(screen.getByRole('button', { name: 'Reload' })).toBeVisible();
 });
 
+test('every page ends with a link to the project on GitHub', async () => {
+  const { screen } = await open('/collections');
+  const link = screen.getByRole('contentinfo').getByRole('link', { name: 'Lorehouse on GitHub' });
+  await expect.element(link).toHaveAttribute('href', 'https://github.com/abraham/lorehouse');
+});
+
 test('the home page, without a search box in the header', async () => {
   const { screen } = await open('/');
   await expect.element(screen.getByRole('heading', { name: 'Lorehouse', level: 1 })).toBeVisible();
