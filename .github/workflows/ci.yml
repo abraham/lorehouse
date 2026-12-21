@@ -25,6 +25,7 @@ jobs:
       - run: gh extension install github/gh-actions-lock --pin v0.5.1
       - run: gh actions-lock --verify
       - uses: actions/setup-go@v7.1.0
+        id: go
         with:
           go-version-file: go.mod
       - name: gofmt
@@ -39,9 +40,14 @@ jobs:
       - uses: golangci/golangci-lint-action@v10.0.0
         with:
           version: v2.16.0
+      # The action runs its own setup-go: give it the Go already installed (its
+      # go-version default, stable, would win over go-version-file), and no
+      # second module cache restore over the first one.
       - uses: golang/govulncheck-action@v1.1.0
         with:
-          go-version-file: go.mod
+          go-version-input: ${{ steps.go.outputs.go-version }}
+          check-latest: false
+          cache: false
           repo-checkout: false
       - name: Go license check
         run: go tool go-licenses check ./... --disallowed_types=forbidden,restricted --ignore github.com/abraham/lorehouse
