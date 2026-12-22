@@ -1,11 +1,12 @@
 name: Release
 
-# A v* tag on a commit that passed CI builds both architectures, smoke-tests
-# amd64, and publishes the image together with a GitHub release that carries
-# the third-party licenses and the source of every library in the GPL
-# kiwix-tools binaries. The release is created as a draft before the image is
-# pushed and published after it, so the image is never public without its
-# source. No caches are restored: what's published is built from the tag alone.
+# A v* tag builds both architectures, smoke-tests amd64, and publishes the
+# image together with a GitHub release that carries the third-party licenses
+# and the source of every library in the GPL kiwix-tools binaries. The release
+# is created as a draft before the image is pushed and published after it, so
+# the image is never public without its source. No caches are restored: what's
+# published is built from the tag alone. CI isn't checked: main only takes
+# commits that passed it, so tag a commit on main.
 on:
   push:
     tags: ['v*']
@@ -14,33 +15,7 @@ permissions:
   contents: read
 
 jobs:
-  # The tagged commit must have passed ci-required (Go tests, e2e, arm64, ...).
-  # Tag a commit on main after its CI run; a run still in progress is awaited.
-  ci-passed:
-    runs-on: ubuntu-latest
-    permissions:
-      checks: read
-    steps:
-      - name: Wait for ci-required on ${{ github.sha }}
-        run: |
-          for i in $(seq 1 90); do
-            result=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?check_name=ci-required" \
-              --jq '.check_runs | sort_by(.started_at) | last | "\(.status // "missing") \(.conclusion // "")"')
-            case "$result" in
-              "completed success") echo "ci-required passed"; exit 0 ;;
-              completed*) echo "::error::ci-required is '$result' on this commit"; exit 1 ;;
-              missing*) [ "$i" -ge 10 ] && { echo "::error::CI never ran on this commit; tag a commit on main"; exit 1; } ;;
-            esac
-            echo "ci-required: $result; waiting"
-            sleep 30
-          done
-          echo "::error::ci-required didn't finish in 45 minutes"
-          exit 1
-        env:
-          GH_TOKEN: ${{ github.token }}
-
   publish:
-    needs: ci-passed
     runs-on: ubuntu-latest
     permissions:
       contents: write # the GitHub release and its assets
