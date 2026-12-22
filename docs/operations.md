@@ -15,8 +15,8 @@ Everything lives in `/data` (the `lorehouse-data` volume):
 
 ## Updates
 
-On its schedule (default 04:00 daily, in the container's `TZ`), Lorehouse asks the Kiwix catalog for the newest
-version of each pack. If it isn't installed yet, Lorehouse:
+On its schedule (default 04:00 daily, in the container's `TZ`), and as soon as you add a pack in **Settings**, Lorehouse
+asks the Kiwix catalog for the newest version of each pack. If it isn't installed yet, Lorehouse:
 
 1. Checks the free space: the download must fit and leave `min_free_gb` spare. If not, the pack is skipped, you get a
    notification, and the run counts as failed until space is freed.
@@ -31,7 +31,8 @@ Lowering `keep` takes effect on the next run. Files you add to `zim/` by hand ar
 configured pack (same name, flavour and language in the ZIM's metadata); pin a version to keep it.
 
 Admins watch and steer updates in **Settings**: **Update now**, and **Pause**, **Resume** or **Cancel** the download in
-progress (cancelling deletes what was downloaded; the next run starts that file afresh). Only one run happens at a time.
+progress (cancelling deletes what was downloaded; the next run starts that file afresh). Only one run happens at a time;
+a pack added during a run is downloaded by that run, after the others.
 
 `bandwidth_limit_mbps` caps the download speed, and downloads pause during `quiet_hours`. After a run, partial
 downloads untouched for seven days are deleted, except the one for a pack's newest version, which resumes whenever

@@ -90,7 +90,7 @@
 <section>
   <h2>Kept up to date</h2>
   {#if packs.length === 0}
-    <p class="muted">No packs yet. Add some from the catalog below; the next update downloads them.</p>
+    <p class="muted">No packs yet. Add some from the catalog below to download them.</p>
   {:else}
     <table>
       <thead><tr><th>Name</th><th>Flavour</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
@@ -164,10 +164,7 @@
               class="secondary"
               disabled={saving}
               onclick={() =>
-                setPacks(
-                  [...packs, { name: e.name, flavour: e.flavour }],
-                  `${e.title} added; the next update downloads it.`,
-                )}
+                setPacks([...packs, { name: e.name, flavour: e.flavour }], `${e.title} added and queued for download.`)}
             >
               Add
             </button>

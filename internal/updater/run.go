@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -20,11 +21,12 @@ func (u *Updater) Run(ctx context.Context, trigger string) ([]PackResult, error)
 	if !u.running.CompareAndSwap(false, true) {
 		return nil, ErrBusy
 	}
-	defer u.running.Store(false)
+	defer u.release()
 	return u.run(ctx, trigger)
 }
 
 func (u *Updater) run(ctx context.Context, trigger string) ([]PackResult, error) {
+	u.added.Store(false) // even if the run fails early, or release would retry it forever
 	unlock, err := lockFile(filepath.Join(u.cfg.DataDir, ".lock"))
 	if err != nil {
 		return nil, err
@@ -47,10 +49,18 @@ func (u *Updater) run(ctx context.Context, trigger string) ([]PackResult, error)
 	// Every return after StartRun goes through FinishRun below, so no run stays "running".
 	pins, runErr := u.cfg.Store.Pins(ctx)
 	if runErr == nil {
-		for _, p := range s.Packs {
-			if ctx.Err() != nil {
+		seen := map[settings.Pack]bool{}
+		for ctx.Err() == nil {
+			// Reread the list for each pack, so one added during the run
+			// is downloaded by it. Clear added first, to not miss a later one.
+			u.added.Store(false)
+			packs := u.cfg.Settings.Get().Packs
+			i := slices.IndexFunc(packs, func(p settings.Pack) bool { return !seen[p] })
+			if i < 0 {
 				break
 			}
+			p := packs[i]
+			seen[p] = true
 			r := u.updatePack(ctx, s, p, pins)
 			results = append(results, r)
 			total += r.Bytes

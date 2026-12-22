@@ -295,7 +295,7 @@ test('adding a pack from the catalog', async () => {
     'PUT /api/admin/settings': (call: Call) => settingsFixture(call.body as Partial<Settings>),
   });
   await s.getByRole('button', { name: 'Add' }).click();
-  await expect.element(s.getByRole('status')).toHaveTextContent('Wikipedia added; the next update downloads it.');
+  await expect.element(s.getByRole('status')).toHaveTextContent('Wikipedia added and queued for download.');
   expect(f.to('PUT', '/api/admin/settings')[0].body).toEqual({
     packs: [
       { name: 'knots_en_all', flavour: '' },
@@ -321,7 +321,7 @@ test('one save at a time, so a second add can’t drop the first', async () => {
   await expect.element(s.getByRole('button', { name: 'Remove' })).toBeDisabled();
   expect(f.to('PUT', '/api/admin/settings')).toHaveLength(1);
   finish(null);
-  await expect.element(s.getByRole('status')).toHaveTextContent('Wikipedia added; the next update downloads it.');
+  await expect.element(s.getByRole('status')).toHaveTextContent('Wikipedia added and queued for download.');
   await s.getByRole('button', { name: 'Add' }).click();
   await expect.poll(() => f.to('PUT', '/api/admin/settings')).toHaveLength(2);
   expect(f.to('PUT', '/api/admin/settings')[1].body).toEqual({
