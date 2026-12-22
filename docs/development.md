@@ -140,19 +140,20 @@ and `setup.ts` resets the session, library, preferences, URL and storage between
 
 Push a `v*` tag on a commit of `main` (for example `git tag v1.2.0 && git push origin v1.2.0`). `release.yml`:
 
-1. waits for `ci-required` to pass on that commit, and stops if it failed or never ran;
-2. builds amd64 and runs the smoke test;
-3. collects the release assets from the image: `third-party-licenses.tar.gz`; the kiwix-tools, libkiwix, libzim and
+1. builds amd64 and runs the smoke test;
+2. collects the release assets from the image: `third-party-licenses.tar.gz`; the kiwix-tools, libkiwix, libzim and
    kiwix-build (recipes and patches) source archives at the versions the image names in
    `/licenses/kiwix-tools/SOURCE.md`; and `kiwix-tools-<version>-dependency-sources.tar`, with every other library in
    the static binaries (Xapian, ICU, curl, …) as pinned by that kiwix-build tag, checked against its SHA-256s
    (`scripts/kiwix-sources.py`);
-4. creates the GitHub release as a draft with generated notes and those assets;
-5. pushes `ghcr.io/abraham/lorehouse` for both architectures as `1.2.0`, `1.2` and `1` (and `latest` unless the tag
+3. creates the GitHub release as a draft with generated notes and those assets;
+4. pushes `ghcr.io/abraham/lorehouse` for both architectures as `1.2.0`, `1.2` and `1` (and `latest` unless the tag
    has a `-` suffix, which also marks a pre-release);
-6. publishes the release.
+5. publishes the release.
 
-So the image is never public without its source. A failed run leaves at most a draft, which a rerun replaces. Release
+It doesn't check CI: `main` only takes commits that passed `ci-required`, so always tag one of those.
+
+The image is never public without its source. A failed run leaves at most a draft, which a rerun replaces. Release
 builds restore no caches.
 
 When the kiwix-tools image is updated, also set `KIWIX_BUILD_REF` in the Dockerfile to the kiwix-build tag that
