@@ -4,6 +4,8 @@ package updater
 
 import (
 	"context"
+	"encoding/json"
+	"os"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -120,6 +122,46 @@ func (e *uenv) runs() []store.Run {
 	return runs
 }
 
+// A restart picks up an interrupted download where it stopped, without
+// waiting for the schedule.
+func TestStartResumesAnInterruptedDownload(t *testing.T) {
+	const file = "p_maxi_2026-03.zim"
+	e := newUEnv(t, withPacks(1, pack("p", "maxi")))
+	e.publish(file)
+	e.stallFile, e.stall = file, make(chan struct{})
+	defer close(e.stall)
+	ctx, shutdown := context.WithCancel(t.Context())
+	defer shutdown()
+	e.u.Start(ctx)
+	waitUntil(t, "the download to stall", func() bool { return e.stalled.Load() && e.u.downloading(file) })
+	waitUntil(t, "half the file", func() bool {
+		fi, err := os.Stat(filepath.Join(e.incoming, file+".part"))
+		return err == nil && fi.Size() == int64(len(e.files[file])/2)
+	})
+	shutdown()
+	e.u.Wait()
+
+	// The mirror stalls any request from the start of the file, so this
+	// finishes only by resuming.
+	e.u = New(e.u.cfg)
+	e.start()
+	waitUntil(t, "the download to finish", func() bool { return slices.Equal(e.lib.files(), []string{file}) })
+	e.u.Wait()
+	runs := e.runs()
+	if len(runs) != 2 || runs[0].Trigger != "startup" || runs[0].Status != "ok" || runs[1].Status != "interrupted" {
+		t.Errorf("runs = %+v, want an interrupted run, then a finished one", runs)
+	}
+}
+
+func TestStartWithoutPacksRunsNothing(t *testing.T) {
+	e := newUEnv(t, withPacks(1))
+	e.start()
+	e.u.Wait()
+	if runs := e.runs(); len(runs) != 0 {
+		t.Errorf("runs = %+v", runs)
+	}
+}
+
 func TestAddingAPackDownloadsIt(t *testing.T) {
 	e := newUEnv(t, withPacks(1))
 	e.publish("p_maxi_2026-03.zim")
@@ -150,21 +192,26 @@ func TestAddingAPackDuringARun(t *testing.T) {
 	e := newUEnv(t, withPacks(1, pack("p", "maxi")))
 	e.publish("p_maxi_2026-03.zim")
 	e.publish("q_maxi_2026-03.zim")
-	e.start()
-	done := e.startStalled("p_maxi_2026-03.zim")
+	e.stallFile, e.stall = "p_maxi_2026-03.zim", make(chan struct{})
 	defer close(e.stall)
+	e.start()
+	waitUntil(t, "the download to stall", func() bool { return e.stalled.Load() && e.u.downloading("p_maxi_2026-03.zim") })
 
 	e.setPacks(pack("p", "maxi"), pack("q", "maxi"))
 	if err := e.u.Cancel("p_maxi_2026-03.zim"); err != nil {
 		t.Fatal(err)
 	}
-	res := <-done
 	e.u.Wait()
-	if len(res) != 2 || res[0].Outcome != "cancelled" || res[1].Outcome != "installed" {
-		t.Errorf("results = %+v", res)
+	runs := e.runs()
+	if len(runs) != 1 {
+		t.Fatalf("%d runs, want 1", len(runs))
 	}
-	if runs := e.runs(); len(runs) != 1 {
-		t.Errorf("%d runs, want 1", len(runs))
+	var detail struct{ Packs []PackResult }
+	if err := json.Unmarshal([]byte(runs[0].Detail), &detail); err != nil {
+		t.Fatal(err)
+	}
+	if res := detail.Packs; len(res) != 2 || res[0].Outcome != "cancelled" || res[1].Outcome != "installed" {
+		t.Errorf("results = %+v", res)
 	}
 }
 

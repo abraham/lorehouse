@@ -10,8 +10,9 @@ import (
 	"github.com/robfig/cron/v3"
 )
 
-// Start runs the schedule from settings until ctx ends, rescheduling when
-// settings change and updating at once when a pack is added.
+// Start updates the packs now, which resumes a download the last shutdown
+// interrupted, and then on the schedule from settings until ctx ends. It
+// reschedules when settings change and updates at once when a pack is added.
 func (u *Updater) Start(ctx context.Context) {
 	u.mu.Lock()
 	u.base = ctx
@@ -25,6 +26,9 @@ func (u *Updater) Start(ctx context.Context) {
 		u.packsChanged(s.Packs)
 	})
 	u.cron.Start()
+	if len(u.cfg.Settings.Get().Packs) > 0 {
+		_ = u.Trigger("startup") // busy only if the schedule just fired
+	}
 	go func() {
 		<-ctx.Done()
 		<-u.cron.Stop().Done()

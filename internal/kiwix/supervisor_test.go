@@ -108,6 +108,28 @@ func TestSupervisorReadyReloadStop(t *testing.T) {
 	}
 }
 
+// An update at startup can finish before kiwix-serve handles SIGHUP, which
+// would kill it.
+func TestReloadWaitsForStartup(t *testing.T) {
+	s := newSupervisor(t)
+	var restarts atomic.Int32
+	s.OnRestart = func() { restarts.Add(1) }
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	go func() { _ = s.Run(ctx) }()
+
+	for {
+		if err := s.Reload(ctx, func(context.Context) bool { return hups(t, s) == "1" }); err == nil {
+			break
+		} else if !errors.Is(err, ErrNotRunning) {
+			t.Fatal(err)
+		}
+	}
+	if n := restarts.Load(); n != 0 {
+		t.Errorf("the reload killed kiwix-serve %d times", n)
+	}
+}
+
 func TestSupervisorRestartsAfterExit(t *testing.T) {
 	t.Setenv("FAKE_CRASH_ONCE", filepath.Join(t.TempDir(), "crashed"))
 	s := newSupervisor(t)
