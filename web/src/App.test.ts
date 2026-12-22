@@ -78,8 +78,14 @@ test('every page ends with links to the API page and the project on GitHub', asy
   const { screen } = await open('/collections');
   const footer = screen.getByRole('contentinfo');
   await expect
-    .element(footer.getByRole('link', { name: 'Lorehouse on GitHub' }))
+    .element(footer.getByRole('link', { name: 'Abraham Williams' }))
+    .toHaveAttribute('href', 'https://abrah.am');
+  await expect
+    .element(footer.getByRole('link', { name: 'Source on GitHub' }))
     .toHaveAttribute('href', 'https://github.com/abraham/lorehouse');
+  await expect
+    .element(footer.getByRole('link', { name: 'MIT license' }))
+    .toHaveAttribute('href', 'https://github.com/abraham/lorehouse/blob/main/LICENSE');
   const api = footer.getByRole('link', { name: 'API' });
   await expect.element(api).toHaveAttribute('href', '/developers');
   expect(click(api.element())).toBe(true);

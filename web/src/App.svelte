@@ -158,8 +158,10 @@
 </main>
 
 <footer>
+  Made by <a href="https://abrah.am" rel="noreferrer">Abraham Williams</a> ·
+  <a href="https://github.com/abraham/lorehouse" rel="noreferrer">Source on GitHub</a> ·
   <a href="/developers">API</a> ·
-  <a href="https://github.com/abraham/lorehouse" rel="noreferrer">Lorehouse on GitHub</a>
+  <a href="https://github.com/abraham/lorehouse/blob/main/LICENSE" rel="noreferrer">MIT license</a>
 </footer>
 
 <div class="visually-hidden" aria-live="polite" aria-atomic="true">{announcer.text}</div>
