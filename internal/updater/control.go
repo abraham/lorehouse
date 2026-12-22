@@ -85,7 +85,7 @@ func (u *Updater) DeleteVersion(ctx context.Context, file string) error {
 	if !u.running.CompareAndSwap(false, true) {
 		return ErrBusy
 	}
-	defer u.running.Store(false)
+	defer u.release()
 	unlock, err := lockFile(filepath.Join(u.cfg.DataDir, ".lock"))
 	if err != nil {
 		return err

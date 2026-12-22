@@ -132,6 +132,7 @@ type Updater struct {
 	running atomic.Bool
 	wg      sync.WaitGroup
 	paused  atomic.Bool // the current download waits, as in quiet hours
+	added   atomic.Bool // a pack was added that no run has seen yet
 
 	dlMu      sync.Mutex
 	dlFile    string             // the file being downloaded, or ""
@@ -143,6 +144,7 @@ type Updater struct {
 	base     context.Context
 	cron     *cron.Cron
 	cronID   cron.EntryID
+	packs    []settings.Pack // as of the last settings change, to notice added ones
 	lastDone int64
 	lastAt   time.Time
 }

@@ -4,20 +4,26 @@ package updater
 
 import (
 	"context"
+	"slices"
 
 	"github.com/abraham/lorehouse/internal/settings"
 	"github.com/robfig/cron/v3"
 )
 
-// Start runs the schedule from settings until ctx ends, rescheduling when settings change.
+// Start runs the schedule from settings until ctx ends, rescheduling when
+// settings change and updating at once when a pack is added.
 func (u *Updater) Start(ctx context.Context) {
 	u.mu.Lock()
 	u.base = ctx
 	u.cron = cron.New()
+	u.packs = u.cfg.Settings.Get().Packs
 	u.mu.Unlock()
 	u.restoreLastRun(ctx)
 	u.reschedule(u.cfg.Settings.Get().Schedule)
-	u.cfg.Settings.OnChange(func(s settings.Settings) { u.reschedule(s.Schedule) })
+	u.cfg.Settings.OnChange(func(s settings.Settings) {
+		u.reschedule(s.Schedule)
+		u.packsChanged(s.Packs)
+	})
 	u.cron.Start()
 	go func() {
 		<-ctx.Done()
@@ -59,6 +65,31 @@ func (u *Updater) reschedule(spec string) {
 	u.cronID = id
 }
 
+// packsChanged gets added packs downloaded without waiting for the schedule:
+// by the run in progress, or else by a new one.
+func (u *Updater) packsChanged(packs []settings.Pack) {
+	u.mu.Lock()
+	added := slices.ContainsFunc(packs, func(p settings.Pack) bool { return !slices.Contains(u.packs, p) })
+	u.packs = packs
+	u.mu.Unlock()
+	if added {
+		u.added.Store(true)
+		_ = u.Trigger("pack added") // when busy, the run in progress or release sees to it
+	}
+}
+
+// release ends a claim on running. A pack added too late for the run that
+// held it, or while a version was being deleted, starts another run.
+func (u *Updater) release() {
+	u.running.Store(false)
+	u.mu.Lock()
+	ctx := u.base
+	u.mu.Unlock()
+	if u.added.Load() && ctx.Err() == nil {
+		_ = u.Trigger("pack added") // when busy, whoever claimed it releases it too
+	}
+}
+
 // Trigger starts a run in the background, or returns ErrBusy. It claims the
 // run before returning, so of two concurrent triggers only one succeeds.
 func (u *Updater) Trigger(trigger string) error {
@@ -71,7 +102,7 @@ func (u *Updater) Trigger(trigger string) error {
 	u.wg.Add(1)
 	go func() {
 		defer u.wg.Done()
-		defer u.running.Store(false)
+		defer u.release()
 		if _, err := u.run(ctx, trigger); err != nil {
 			u.cfg.Log.Error("update run failed", "err", err)
 		}
