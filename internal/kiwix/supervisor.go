@@ -209,13 +209,25 @@ func (s *Supervisor) HasCollection(ctx context.Context, urlName string) (bool, e
 var ErrNotRunning = errors.New("kiwix: kiwix-serve is not running")
 
 // Reload sends SIGHUP so kiwix-serve rereads library.xml, then polls done
-// until it reports the expected change is visible, or ctx expires.
+// until it reports the expected change is visible, or ctx expires. While
+// kiwix-serve starts, it waits: a SIGHUP before its handler is set kills it.
 func (s *Supervisor) Reload(ctx context.Context, done func(context.Context) bool) error {
-	s.mu.Lock()
-	p := s.proc
-	s.mu.Unlock()
-	if p == nil {
-		return ErrNotRunning
+	var p *os.Process
+	for {
+		s.mu.Lock()
+		p = s.proc
+		s.mu.Unlock()
+		if p == nil {
+			return ErrNotRunning
+		}
+		if s.Ready() {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("kiwix: kiwix-serve isn't ready to reload: %w", ctx.Err())
+		case <-time.After(100 * time.Millisecond):
+		}
 	}
 	if err := p.Signal(syscall.SIGHUP); err != nil {
 		return fmt.Errorf("kiwix: SIGHUP: %w", err)

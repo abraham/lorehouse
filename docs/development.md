@@ -18,8 +18,8 @@ This builds the image from this checkout and starts:
   HTTP on <http://localhost:8000> redirects to HTTPS. Containers reach every dev hostname through Traefik too.
 - **Lorehouse** with `TRUSTED_PROXIES` set to Traefik's fixed address. A one-shot `zim` service first downloads
   `wikipedia_en_knots_maxi` (13 MB) into the data volume, and Lorehouse adds it to `library.xml` on startup.
-  `dev/config.yaml` seeds the settings with that pack, so signing in as `ada` and calling `POST /api/admin/update`
-  runs the updater against the real Kiwix catalog.
+  `dev/config.yaml` seeds the settings with that pack, so the updater runs against the real Kiwix catalog at every
+  start; signing in as `ada` and calling `POST /api/admin/update` runs it again.
 - **Authelia** at <https://auth.lorehouse.localhost:8443> for sign-in. Sign in as `ada` (in `admins`) or `bob`
   (no groups); both passwords are `lorehouse`.
 - **Prometheus** at <http://localhost:9091>, scraping `lorehouse:9090` over an internal monitoring network. Lorehouse binds
