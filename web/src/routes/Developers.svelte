@@ -2,12 +2,12 @@
   // For people connecting programs to this Lorehouse: the MCP server for AI
   // assistants and the REST API, with this server's own address and one of
   // its collections in every example.
-  import { collectionName, currentCollections, library } from '../lib/collections.svelte';
+  import { collectionName, currentCollections } from '../lib/collections.svelte';
 
   const origin = location.origin;
   const docs = 'https://github.com/abraham/lorehouse/blob/main/docs';
   const example = $derived(
-    library.loaded && currentCollections().length ? collectionName(currentCollections()[0]) : 'wikipedia_en_all_maxi',
+    currentCollections().length ? collectionName(currentCollections()[0]) : 'wikipedia_en_all_maxi',
   );
 
   const tools = [

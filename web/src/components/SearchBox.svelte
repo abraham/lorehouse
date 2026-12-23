@@ -2,6 +2,7 @@
   // Search-as-you-type: suggestions from the title index, ↑↓ to choose,
   // Enter to open one or to search, Escape to close.
   import { content } from '../lib/api';
+  import { Remote } from '../lib/remote.svelte';
   import { navigate } from '../lib/router.svelte';
   import type { Suggestion } from '../lib/types';
 
@@ -13,13 +14,14 @@
   }: { value?: string; collection?: string; large?: boolean; autofocus?: boolean } = $props();
 
   let q = $derived(value); // the typed text until value changes
-  let items = $state<Suggestion[]>([]);
+  const suggestions = new Remote<Suggestion[]>();
+  const items = $derived(suggestions.data ?? []);
   let active = $state(-1);
   let open = $state(false);
+  const expanded = $derived(open && items.length > 0);
   let input: HTMLInputElement;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let closing: ReturnType<typeof setTimeout> | undefined;
-  let inflight: AbortController | undefined;
   const id = $props.id();
 
   $effect(() => {
@@ -31,43 +33,35 @@
 
   function onInput() {
     clearTimeout(timer);
-    inflight?.abort();
+    suggestions.cancel();
     active = -1;
     if (!q.trim()) {
-      items = [];
+      suggestions.reset();
       open = false;
       return;
     }
     const text = q;
     timer = setTimeout(async () => {
-      const ctl = new AbortController();
-      inflight = ctl;
-      try {
-        const got = await content.suggest(text, collection || undefined, 8, ctl.signal);
-        if (ctl.signal.aborted) return;
-        items = got;
-        open = items.length > 0 && document.activeElement === input;
-      } catch {
-        // aborted, or the server is busy: keep typing
-      }
+      await suggestions.run((signal) => content.suggest(text, collection || undefined, 8, signal), { keep: 'pending' });
+      open = document.activeElement === input;
     }, 60);
   }
 
   function cancel() {
     clearTimeout(timer);
     clearTimeout(closing);
-    inflight?.abort();
+    suggestions.cancel();
   }
 
   function onFocus() {
     clearTimeout(closing); // back before the list closed: keep it
-    open = items.length > 0;
+    open = true;
   }
 
   function go(to: string) {
     cancel(); // a late answer must not reopen the list over the next page
     open = false;
-    items = [];
+    suggestions.reset();
     input.blur();
     navigate(to);
   }
@@ -126,12 +120,13 @@
     autocomplete="off"
     spellcheck="false"
     role="combobox"
-    aria-expanded={open}
+    aria-expanded={expanded}
+    aria-busy={suggestions.pending}
     aria-controls={id}
     aria-autocomplete="list"
     aria-activedescendant={active >= 0 ? `${id}-${active}` : undefined}
   />
-  {#if open}
+  {#if expanded}
     <ul class="suggestions" role="listbox" {id}>
       {#each items as s, i (s.collection + s.path)}
         <!-- Options hold no links: the input keeps focus and handles the keys (↑↓, Enter). -->
@@ -149,6 +144,9 @@
         </li>
       {/each}
     </ul>
+  {:else if open && suggestions.error}
+    <!-- Searching works without them, so this doesn't get in the way. -->
+    <p class="suggestions failed" role="status">Couldn’t load suggestions. Press Enter to search.</p>
   {/if}
 </form>
 
@@ -192,6 +190,12 @@
     border: 1px solid var(--border);
     border-radius: 0.6rem;
     box-shadow: 0 8px 24px var(--shadow);
+  }
+
+  .failed {
+    padding: 0.6rem 0.9rem;
+    color: var(--muted);
+    font-size: 0.9rem;
   }
 
   [role='option'] {

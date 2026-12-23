@@ -1,6 +1,7 @@
 <script lang="ts">
   import { request } from '../lib/api';
   import { packName } from '../lib/collections.svelte';
+  import { Action, Remote } from '../lib/remote.svelte';
   import { send } from '../lib/session.svelte';
   import type { Article, Bookmark } from '../lib/types';
 
@@ -9,36 +10,37 @@
   // article is null while the next one loads, so the buttons never show (or
   // act on) another article's bookmarks.
   let { article, error = $bindable('') }: { article: Article | null; error?: string } = $props();
-  let marks = $state<Marks>({ bookmarks: null, reading: null });
-  let busy = $state(false);
+  const marks = new Remote<Marks>();
+  const saving = new Action();
+  // Until the check answers, whether a click would add or remove isn't known.
+  const disabled = $derived(!marks.data || saving.pending);
 
   $effect(() => {
-    const a = article;
-    marks = { bookmarks: null, reading: null };
-    error = '';
-    if (!a) return;
-    const ctl = new AbortController();
-    request<Marks>(`/api/me/bookmarks/check?${new URLSearchParams({ collection: a.collection, path: a.path })}`, {
-      cache: 'no-store',
-      signal: ctl.signal,
-    })
-      .then((m) => {
-        if (!ctl.signal.aborted) marks = m;
-      })
-      .catch((err) => {
-        if (!ctl.signal.aborted)
-          error = `Couldn’t check this article’s bookmarks: ${err instanceof Error ? err.message : String(err)}`;
-      });
-    return () => ctl.abort();
+    if (!article) return;
+    check(article);
+    return () => {
+      marks.reset();
+      saving.reset();
+    };
   });
 
-  async function toggle(list: keyof Marks) {
-    const a = article;
-    if (!a || busy) return;
-    error = '';
-    busy = true;
-    try {
-      const existing = marks[list];
+  $effect(() => {
+    error = marks.error
+      ? `Couldn’t check this article’s bookmarks: ${marks.error.message}`
+      : (saving.error?.message ?? '');
+  });
+
+  const check = (a: Article) =>
+    marks.run((signal) =>
+      request<Marks>(`/api/me/bookmarks/check?${new URLSearchParams({ collection: a.collection, path: a.path })}`, {
+        cache: 'no-store',
+        signal,
+      }),
+    );
+
+  function toggle(a: Article, list: keyof Marks) {
+    return saving.perform(async () => {
+      const existing = marks.data?.[list];
       // A bookmark is only ever deleted when it is this article's.
       if (existing && (existing.path !== a.path || existing.collection !== packName(a.version)))
         throw new Error('Reload and try again.');
@@ -51,28 +53,27 @@
           title: a.title,
           list,
         });
-      if (article === a) marks[list] = next;
-    } catch (err) {
-      error = err instanceof Error ? err.message : String(err);
-    } finally {
-      busy = false;
-    }
+      if (article === a) marks.update((m) => ({ ...m, [list]: next }));
+    });
   }
 </script>
 
 <button
-  class={['chip', { on: !!marks.bookmarks }]}
-  aria-pressed={!!marks.bookmarks}
-  onclick={() => toggle('bookmarks')}
-  disabled={busy || !article}
+  class={['chip', { on: !!marks.data?.bookmarks }]}
+  aria-pressed={!!marks.data?.bookmarks}
+  onclick={() => article && toggle(article, 'bookmarks')}
+  {disabled}
 >
-  {marks.bookmarks ? '★ Bookmarked' : '☆ Bookmark'}
+  {marks.data?.bookmarks ? '★ Bookmarked' : '☆ Bookmark'}
 </button>
 <button
-  class={['chip', { on: !!marks.reading }]}
-  aria-pressed={!!marks.reading}
-  onclick={() => toggle('reading')}
-  disabled={busy || !article}
+  class={['chip', { on: !!marks.data?.reading }]}
+  aria-pressed={!!marks.data?.reading}
+  onclick={() => article && toggle(article, 'reading')}
+  {disabled}
 >
-  {marks.reading ? '✓ On reading list' : '+ Read later'}
+  {marks.data?.reading ? '✓ On reading list' : '+ Read later'}
 </button>
+{#if marks.error}
+  <button class="chip" onclick={() => article && check(article)}>Check again</button>
+{/if}

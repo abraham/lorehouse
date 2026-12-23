@@ -30,7 +30,7 @@ const results = (hits: SearchHit[], total = hits.length) => ({
 const search = 'GET /api/v1/search';
 
 function loadLibrary() {
-  library.collections = [
+  library.set([
     collectionFixture(),
     collectionFixture({ id: 'id-old', collection: 'knots_en_all_2026-08', alias: '', latest: false }),
     collectionFixture({
@@ -42,8 +42,7 @@ function loadLibrary() {
       flavour: 'maxi',
       article_count: 500,
     }),
-  ];
-  library.loaded = true;
+  ]);
 }
 
 /** A response whose body arrives only when finish() is called. */
@@ -213,8 +212,27 @@ test('a failed search says why', async () => {
   loadLibrary();
   navigate('/search?q=knot');
   const screen = await render(Search);
-  await expect.element(screen.getByRole('alert')).toHaveTextContent('index missing');
+  await expect
+    .element(screen.getByRole('alert'))
+    .toHaveTextContent('Couldn’t load the results: index missing Try again');
   await expect.element(screen.getByText('Searching…')).not.toBeInTheDocument();
+});
+
+test('a failed next page keeps the results, and trying again gets that page', async () => {
+  const nextPage = 'GET /api/v1/search?q=knot&collection=knots_en_all&start=1&count=20';
+  const f = mockFetch({ [search]: results([hit(1)], 2), [nextPage]: json({ error: 'busy' }, 503) });
+  loadLibrary();
+  navigate('/search?q=knot&collection=knots_en_all');
+  const screen = await render(Search);
+  await screen.getByRole('button', { name: 'More results' }).click();
+  await expect.element(screen.getByRole('alert')).toHaveTextContent('Couldn’t load the results: busy Try again');
+  await expect.element(screen.getByRole('link', { name: 'Knot 1' })).toBeVisible();
+  mockFetch({ [nextPage]: results([hit(2)], 2) });
+  await screen.getByRole('button', { name: 'Try again' }).click();
+  await expect.element(screen.getByRole('link', { name: 'Knot 2' })).toBeVisible();
+  await expect.element(screen.getByRole('link', { name: 'Knot 1' })).toBeVisible();
+  await expect.element(screen.getByRole('alert')).not.toBeInTheDocument();
+  expect(f.calls).toHaveLength(2);
 });
 
 test('a network failure says why', async () => {
@@ -222,7 +240,7 @@ test('a network failure says why', async () => {
   loadLibrary();
   navigate('/search?q=knot');
   const screen = await render(Search);
-  await expect.element(screen.getByRole('alert')).toHaveTextContent('offline');
+  await expect.element(screen.getByRole('alert')).toHaveTextContent('Couldn’t load the results: offline Try again');
 });
 
 test('a new query cancels the last one, so its late answer is dropped', async () => {
@@ -270,11 +288,10 @@ test('↑ and ↓ move between results', async () => {
 test('says why there is no collection to search', async () => {
   mockFetch();
   navigate('/search?q=knot');
-  library.loaded = true;
-  library.error = 'down';
+  library.fail(new Error('down'));
   const screen = await render(Search);
-  await expect.element(screen.getByRole('alert')).toHaveTextContent('Couldn’t load the collections: down');
-  library.error = '';
+  await expect.element(screen.getByRole('alert')).toHaveTextContent('Couldn’t load the collections: down Try again');
+  library.set([]);
   await expect.element(screen.getByText('No collections are installed yet.')).toBeVisible();
   await expect.element(screen.getByText(/No results/)).not.toBeInTheDocument();
 });

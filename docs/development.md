@@ -110,12 +110,17 @@ On macOS with Colima, only the home directory is shared with the VM, so run both
 The web unit tests (`npm test` in `web/`) are Vitest in browser mode: every `src/**/*.test.ts` runs in headless
 Chromium, with each file in fresh modules, and components render through `vitest-browser-svelte`. The helpers live
 in `web/src/test/`: `fetch.ts` replaces `fetch` with routes keyed `"METHOD /path"`, `fixtures.ts` builds API objects,
-and `setup.ts` resets the session, library, preferences, URL and storage between tests. Full page loads go through
+`admin.ts` resets the Settings pages' state, and `setup.ts` resets the session, library, preferences, URL and storage
+between tests. Full page loads go through
 `src/lib/location.ts` so tests can spy on them. CI runs `npm run test:coverage`, which fails below the thresholds in
 `vite.config.ts`.
 
 ## Conventions
 
+- **Requests in the UI are `RemoteData`.** Anything asynchronous is in one of four states: initial, pending, success or
+  failure. Loads are a `Remote<T>` shown through `RemoteContent`, which covers loading, the failure and trying again;
+  writes are an `Action` with an `ActionStatus`, and disable their button while pending. Never show an empty or default
+  value for data that hasn't loaded. Only prefetching and recording history ignore failures, on purpose.
 - **Versions live in one place.** Go is set in `go.mod` and Node in `web/package.json` `engines.node`. CI checks that
   the Dockerfile images agree (`scripts/check-versions.sh`).
 - **Workflows are locked.** After changing any `uses:` in `.github/workflows/`, run `gh actions-lock` and commit
@@ -234,6 +239,8 @@ security), and a ruleset on `main` that requires `ci-required`.
 - `web/`: the Vite + TypeScript + Svelte app, with no router or UI library:
   - `src/lib/`: the API client and types (hand-written from `internal/content/openapi.json`, as `openapi-typescript`
     doesn't support TypeScript 6 yet), routing, the session and CSRF writes, preferences and the collection list;
+  - `src/lib/remote.svelte.ts`: the state of everything asynchronous (see Conventions), which
+    `src/components/RemoteContent.svelte` and `ActionStatus.svelte` show;
   - `src/routes/`: home, search, the collection list (`/collections`), the API page (`/developers`, linked from the
     footer), the reader (`/wiki/{collection}` is a collection's main page), and the
     lazily loaded My library (`routes/me/`) and Settings chunks;

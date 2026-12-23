@@ -3,6 +3,7 @@ import { page } from '../../lib/location';
 import { navigate } from '../../lib/router.svelte';
 import { session } from '../../lib/session.svelte';
 import { json, mockFetch, pending } from '../../test/fetch';
+import { resetAdmin } from '../../test/admin';
 import { meFixture, settingsFixture, statusFixture } from '../../test/fixtures';
 import {
   admin,
@@ -55,32 +56,24 @@ function deferred() {
 }
 
 beforeEach(() => {
-  Object.assign(admin, {
-    status: null,
-    settings: null,
-    index: { collection: '', progress: 0 },
-    logs: [],
-    auditVersion: 0,
-    live: false,
-    error: '',
-  });
+  resetAdmin();
 });
 
 describe('admin requests', () => {
   test('loadStatus fills in the status, uncached, and clears an earlier error', async () => {
     const f = mockFetch({ [status]: statusFixture() });
-    admin.error = 'old';
+    admin.status.fail(new Error('old'));
     await loadStatus();
-    expect(admin.status).toEqual(statusFixture());
-    expect(admin.error).toBe('');
+    expect(admin.status.data).toEqual(statusFixture());
+    expect(admin.status.error).toBeUndefined();
     expect(f.fn.mock.calls[0][1]).toMatchObject({ cache: 'no-store' });
   });
 
   test('loadStatus reports a failure', async () => {
     mockFetch({ [status]: json({ error: 'down' }, 503) });
     await loadStatus();
-    expect(admin.error).toBe('down');
-    expect(admin.status).toBeNull();
+    expect(admin.status.error?.message).toBe('down');
+    expect(admin.status.data).toBeUndefined();
   });
 
   test('loadStatus reports a failure that isn’t an Error', async () => {
@@ -90,7 +83,7 @@ describe('admin requests', () => {
       },
     });
     await loadStatus();
-    expect(admin.error).toBe('offline');
+    expect(admin.status.error?.message).toBe('offline');
   });
 
   test('only the latest status answer is used', async () => {
@@ -102,10 +95,10 @@ describe('admin requests', () => {
     // The older answer arrives first, while the newer is still out.
     answers[0].answer(statusFixture({ updater: { running: true } }));
     await first;
-    expect(admin.status).toBeNull();
+    expect(admin.status.data).toBeUndefined();
     answers[1].answer(statusFixture({ updater: { running: false } }));
     await second;
-    expect(admin.status?.updater).toEqual({ running: false });
+    expect(admin.status.data?.updater).toEqual({ running: false });
 
     // An older failure arriving last doesn't overwrite a newer success.
     const third = loadStatus();
@@ -114,8 +107,8 @@ describe('admin requests', () => {
     await fourth;
     answers[2].answer(json({ error: 'late' }, 500));
     await third;
-    expect(admin.error).toBe('');
-    expect(admin.status).toEqual(statusFixture());
+    expect(admin.status.error).toBeUndefined();
+    expect(admin.status.data).toEqual(statusFixture());
   });
 
   test('a 401 sends the admin to sign in again, back to this page', async () => {
@@ -124,7 +117,7 @@ describe('admin requests', () => {
     mockFetch({ [status]: json({ error: 'sign in again' }, 401) });
     await loadStatus();
     expect(assign).toHaveBeenCalledWith('/auth/login?step_up=1&rd=%2Fsettings%2Flogs');
-    expect(admin.error).toBe('sign in again');
+    expect(admin.status.error?.message).toBe('sign in again');
   });
 
   test('the way back keeps the query', async () => {
@@ -140,13 +133,13 @@ describe('admin requests', () => {
     mockFetch({ 'GET /api/admin/settings': json({ error: 'forbidden' }, 403) });
     await loadSettings();
     expect(assign).not.toHaveBeenCalled();
-    expect(admin.error).toBe('forbidden');
+    expect(admin.settings.error?.message).toBe('forbidden');
   });
 
   test('loadSettings fills in the settings', async () => {
     mockFetch({ 'GET /api/admin/settings': settingsFixture({ keep: 4 }) });
     await loadSettings();
-    expect(admin.settings?.keep).toBe(4);
+    expect(admin.settings.data?.keep).toBe(4);
   });
 
   test('loadSettings reports a failure that isn’t an Error', async () => {
@@ -156,35 +149,36 @@ describe('admin requests', () => {
       },
     });
     await loadSettings();
-    expect(admin.error).toBe('offline');
+    expect(admin.settings.error?.message).toBe('offline');
   });
 
-  test('loadLogs fills in the records, and rejects on failure', async () => {
+  test('loadLogs fills in the records, and keeps them when a refresh fails', async () => {
     const records: LogRecord[] = [{ time: '2026-12-01T10:00:00Z', level: 'INFO', msg: 'started' }];
     mockFetch({ 'GET /api/admin/logs': { records } });
     await loadLogs();
-    expect(admin.logs).toEqual(records);
+    expect(admin.logs.data).toEqual(records);
     mockFetch({ 'GET /api/admin/logs': json({ error: 'nope' }, 500) });
-    await expect(loadLogs()).rejects.toThrow('nope');
-    expect(admin.logs).toEqual(records);
+    await loadLogs();
+    expect(admin.logs.error?.message).toBe('nope');
+    expect(admin.logs.data).toEqual(records);
   });
 
   test('saveSettings sends the patch with the CSRF token and keeps the server’s answer', async () => {
-    session.me = meFixture({ is_admin: true });
+    session.set(meFixture({ is_admin: true }));
     const saved = settingsFixture({ keep: 3 });
     const f = mockFetch({ 'PUT /api/admin/settings': saved });
     await saveSettings({ keep: 3 });
     const [call] = f.to('PUT', '/api/admin/settings');
     expect(call.body).toEqual({ keep: 3 });
     expect(call.headers['x-csrf-token']).toBe('csrf-1');
-    expect(admin.settings).toEqual(saved);
+    expect(admin.settings.data).toEqual(saved);
   });
 
   test('saveSettings rejects on failure, keeping the settings', async () => {
-    admin.settings = settingsFixture();
+    admin.settings.set(settingsFixture());
     mockFetch({ 'PUT /api/admin/settings': json({ error: 'bad cron' }, 400) });
     await expect(saveSettings({ schedule: 'x' })).rejects.toThrow('bad cron');
-    expect(admin.settings).toEqual(settingsFixture());
+    expect(admin.settings.data).toEqual(settingsFixture());
   });
 });
 
@@ -220,13 +214,13 @@ describe('live events', () => {
     const [es] = FakeEventSource.instances;
     expect(es.url).toBe('/api/admin/events');
     es.open();
-    expect(admin.live).toBe(true);
+    expect(admin.stream.status).toBe('success');
     offA();
     expect(es.readyState).toBe(FakeEventSource.OPEN);
-    expect(admin.live).toBe(true);
+    expect(admin.stream.status).toBe('success');
     offB();
     expect(es.readyState).toBe(FakeEventSource.CLOSED);
-    expect(admin.live).toBe(false);
+    expect(admin.stream.status).toBe('initial');
     connected();
     expect(FakeEventSource.instances).toHaveLength(2);
   });
@@ -238,8 +232,8 @@ describe('live events', () => {
     const [es] = FakeEventSource.instances;
     es.open();
     es.fail(false);
-    expect(admin.live).toBe(false);
-    await expect.poll(() => admin.status).toEqual(statusFixture());
+    expect(admin.stream.status).toBe('failure');
+    await expect.poll(() => admin.status.data).toEqual(statusFixture());
     expect(f.to('GET', '/api/admin/status')).toHaveLength(1);
     await vi.advanceTimersByTimeAsync(10_000);
     expect(FakeEventSource.instances).toHaveLength(1);
@@ -257,7 +251,7 @@ describe('live events', () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(FakeEventSource.instances).toHaveLength(2);
     FakeEventSource.instances[1].open();
-    expect(admin.live).toBe(true);
+    expect(admin.stream.status).toBe('success');
   });
 
   test('leaving cancels a pending retry', async () => {
@@ -286,47 +280,47 @@ describe('live events', () => {
     const [es] = FakeEventSource.instances;
     // Without a status yet there's nothing to update.
     es.emit('progress', { updater: { running: true } });
-    expect(admin.status).toBeNull();
+    expect(admin.status.data).toBeUndefined();
 
-    admin.status = statusFixture();
+    admin.status.set(statusFixture());
     es.emit('progress', { updater: { running: true, phase: 'download', done: 5, total: 10 } });
-    expect(admin.status.updater).toEqual({ running: true, phase: 'download', done: 5, total: 10 });
+    expect(admin.status.data?.updater).toEqual({ running: true, phase: 'download', done: 5, total: 10 });
     expect(admin.index).toEqual({ collection: '', progress: 0 });
 
     es.emit('progress', { index: { collection: 'knots', progress: 0.5 } });
     expect(admin.index).toEqual({ collection: 'knots', progress: 0.5 });
-    expect(admin.status.updater?.done).toBe(5);
+    expect(admin.status.data?.updater?.done).toBe(5);
   });
 
   test.each(['run', 'library', 'reset'])('a %s event reloads the status', async (type) => {
     const f = mockFetch({ [status]: statusFixture() });
     connected();
     FakeEventSource.instances[0].emit(type);
-    await expect.poll(() => admin.status).toEqual(statusFixture());
+    await expect.poll(() => admin.status.data).toEqual(statusFixture());
     expect(f.to('GET', '/api/admin/status')).toHaveLength(1);
   });
 
   test('log lines are appended, keeping the last thousand', () => {
     connected();
     const [es] = FakeEventSource.instances;
-    admin.logs = Array.from({ length: 1000 }, (_, i) => ({ time: '', level: 'INFO', msg: `line ${i}` }));
+    admin.logs.set(Array.from({ length: 1000 }, (_, i) => ({ time: '', level: 'INFO', msg: `line ${i}` })));
     es.emit('log', { time: '2026-12-01T10:00:00Z', level: 'WARN', msg: 'new' });
-    expect(admin.logs).toHaveLength(1000);
-    expect(admin.logs[0].msg).toBe('line 1');
-    expect(admin.logs.at(-1)).toEqual({ time: '2026-12-01T10:00:00Z', level: 'WARN', msg: 'new' });
+    expect(admin.logs.data).toHaveLength(1000);
+    expect(admin.logs.data?.[0].msg).toBe('line 1');
+    expect(admin.logs.data?.at(-1)).toEqual({ time: '2026-12-01T10:00:00Z', level: 'WARN', msg: 'new' });
   });
 
   test('events that aren’t JSON are skipped', () => {
     connected();
     const [es] = FakeEventSource.instances;
-    admin.logs = [];
+    admin.logs.set([]);
     admin.index = { collection: '', progress: 0 };
     es.dispatchEvent(new MessageEvent('log', { data: '{not json' }));
     es.dispatchEvent(new MessageEvent('progress', { data: '' }));
-    expect(admin.logs).toEqual([]);
+    expect(admin.logs.data).toEqual([]);
     expect(admin.index).toEqual({ collection: '', progress: 0 });
     es.emit('log', { time: '', level: 'INFO', msg: 'next' });
-    expect(admin.logs).toHaveLength(1);
+    expect(admin.logs.data).toHaveLength(1);
   });
 
   test('audit events bump the audit version', () => {

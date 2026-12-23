@@ -3,16 +3,14 @@ import { userEvent } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 import { library } from '../../lib/collections.svelte';
 import { page as browserPage } from '../../lib/location';
-import { prefs, prefsSync } from '../../lib/prefs.svelte';
+import { prefs, prefsLoad } from '../../lib/prefs.svelte';
 import { session } from '../../lib/session.svelte';
 import { json, mockFetch } from '../../test/fetch';
 import { collectionFixture, meFixture } from '../../test/fixtures';
 import Account from './Account.svelte';
 
-const failed = 'That didn’t work. Reload and try again.';
-
 async function setup(routes: Record<string, unknown> = {}, me = meFixture()) {
-  Object.assign(session, { status: 'signed-in', me });
+  session.set(me);
   const f = mockFetch({ 'PUT /api/me/preferences': json(null, 204), ...routes });
   const screen = await render(Account);
   return { f, screen };
@@ -41,8 +39,7 @@ test('without a session it shows only the settings', async () => {
 });
 
 test('shows the current preferences', async () => {
-  library.collections = [collectionFixture()];
-  library.loaded = true;
+  library.set([collectionFixture()]);
   Object.assign(prefs, { theme: 'dark', font_size: 20, width: 'wide', default_collection: 'knots_en_all' });
   const { screen } = await setup();
   await expect.element(screen.getByRole('combobox', { name: 'Theme' })).toHaveValue('dark');
@@ -55,8 +52,7 @@ test('shows the current preferences', async () => {
 });
 
 test('changing a preference saves and syncs it', async () => {
-  library.collections = [collectionFixture()];
-  library.loaded = true;
+  library.set([collectionFixture()]);
   const { f, screen } = await setup();
   await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Theme' }), 'light');
   await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Page width' }), 'narrow');
@@ -80,8 +76,22 @@ test('says when preferences couldn’t sync', async () => {
   await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Theme' }), 'dark');
   await expect
     .element(screen.getByRole('alert'))
-    .toHaveTextContent('Saved on this device only; syncing failed: offline');
-  expect(prefsSync.error).toBe('offline');
+    .toHaveTextContent('Saved on this device only; syncing failed: offline Try again');
+  const f = mockFetch({ 'PUT /api/me/preferences': json(null, 204) });
+  await screen.getByRole('button', { name: 'Try again' }).click();
+  await expect.element(screen.getByRole('status')).toHaveTextContent('Saved.');
+  expect(f.calls[0].body).toMatchObject({ theme: 'dark' });
+});
+
+test('says when the synced preferences couldn’t load, and tries again', async () => {
+  prefsLoad.fail(new Error('down'));
+  const { screen } = await setup({ 'GET /api/me/preferences': { theme: 'dark' } });
+  await expect
+    .element(screen.getByRole('alert'))
+    .toHaveTextContent('Showing this device’s preferences; couldn’t load the synced ones: down Try again');
+  await screen.getByRole('button', { name: 'Try again' }).click();
+  await expect.element(screen.getByRole('combobox', { name: 'Theme' })).toHaveValue('dark');
+  await expect.element(screen.getByRole('alert')).not.toBeInTheDocument();
 });
 
 test('signs out other devices and says how many', async () => {
@@ -100,7 +110,7 @@ test('says “session” for one other device', async () => {
 test('a failed sign-out of other devices says so', async () => {
   const { screen } = await setup({ 'POST /api/me/sessions/revoke-others': json({ error: 'no' }, 500) });
   await screen.getByRole('button', { name: 'Sign out other devices' }).click();
-  await expect.element(screen.getByRole('status')).toHaveTextContent(failed);
+  await expect.element(screen.getByRole('alert')).toHaveTextContent('no');
 });
 
 test('Sign out leaves for where the server says', async () => {
@@ -116,7 +126,7 @@ test('a failed sign-out says so', async () => {
   const { screen } = await setup({ 'POST /auth/logout': json({ error: 'no' }, 500) });
   await screen.getByRole('button', { name: 'Sign out', exact: true }).click();
   await expect
-    .element(screen.getByRole('status'))
+    .element(screen.getByRole('alert'))
     .toHaveTextContent('Couldn’t sign out. Reload the page and try again.');
   expect(assign).not.toHaveBeenCalled();
 });
@@ -146,6 +156,6 @@ test('a failed delete says so and stays', async () => {
   const assign = vi.spyOn(browserPage, 'assign').mockImplementation(() => {});
   const { screen } = await setup({ 'DELETE /api/me': json({ error: 'no' }, 500) });
   await screen.getByRole('button', { name: 'Delete my data' }).click();
-  await expect.element(screen.getByRole('status')).toHaveTextContent(failed);
+  await expect.element(screen.getByRole('alert')).toHaveTextContent('no');
   expect(assign).not.toHaveBeenCalled();
 });

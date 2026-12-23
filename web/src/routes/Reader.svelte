@@ -8,6 +8,7 @@
     versionDate,
     versionsOf,
   } from '../lib/collections.svelte';
+  import { Remote } from '../lib/remote.svelte';
   import { loginURL, route } from '../lib/router.svelte';
   import { send, session } from '../lib/session.svelte';
   import type { Article } from '../lib/types';
@@ -16,43 +17,28 @@
   import Toc from '../components/Toc.svelte';
 
   const target = $derived(parseWikiPath(route.path));
-  let article = $state<Article | null>(null);
-  let error = $state<{ status: number; message: string } | null>(null);
-  let loading = $state(true);
+  const remote = new Remote<Article>();
+  const article = $derived(remote.data);
+  const loading = $derived(remote.status === 'initial' || remote.pending);
+  const errorStatus = $derived(remote.error instanceof ApiError ? remote.error.status : 0);
   let original = $state(false);
   let actionError = $state('');
   let body: HTMLElement | undefined = $state();
 
   $effect(() => {
     const t = target;
-    if (!t) {
-      // /wiki/ alone, or a path that isn't valid percent-encoding.
-      article = null;
-      loading = false;
-      error = { status: 404, message: 'This address doesn’t name an article.' };
-      return;
-    }
-    const ctl = new AbortController();
-    loading = true;
-    error = null;
     original = false;
-    content
-      .article(t.collection, t.path, ctl.signal)
-      .then((a) => {
-        if (ctl.signal.aborted) return; // another article was opened meanwhile
-        article = a;
-        loading = false;
-        queueMicrotask(scrollToHash);
-      })
-      .catch((err) => {
-        if (ctl.signal.aborted) return;
-        article = null;
-        loading = false;
-        error =
-          err instanceof ApiError ? { status: err.status, message: err.message } : { status: 0, message: String(err) };
-      });
-    return () => ctl.abort();
+    // /wiki/ alone, or a path that isn't valid percent-encoding.
+    if (!t) remote.fail(new ApiError(404, 'This address doesn’t name an article.'));
+    else load(t.collection, t.path);
   });
+  $effect(() => () => remote.cancel());
+
+  // The last article stays, dimmed, until this one arrives or fails.
+  async function load(collection: string, path: string) {
+    if (await remote.run((signal) => content.article(collection, path, signal), { keep: 'pending' }))
+      queueMicrotask(scrollToHash);
+  }
 
   $effect(() => {
     void route.hash;
@@ -76,14 +62,14 @@
   let recorded = '';
   $effect(() => {
     const a = article;
-    if (!a || session.status !== 'signed-in') return;
+    if (!a || !session.data) return;
     const key = `${a.version}/${a.path}`;
     if (key === recorded) return;
     recorded = key;
     send('POST', '/api/me/history', { collection: a.version, path: a.path, title: a.title }).catch(() => {}); // best effort
   });
 
-  const versions = $derived(article && library.loaded ? versionsOf(article.version) : []);
+  const versions = $derived(article && library.data ? versionsOf(article.version) : []);
   const newest = $derived(article ? findCollection(packName(article.version)) : undefined);
   const isOld = $derived(!!article && !!newest && newest.collection !== article.version);
   const originalURL = $derived(
@@ -94,7 +80,7 @@
   // announcement don't wait for (or show the last article's) title.
   const urlTitle = $derived(target ? searchTitle || (findCollection(target.collection)?.title ?? '') : '');
   const title = $derived(
-    loading && urlTitle ? urlTitle : article ? article.title : error?.status === 404 ? 'Article not found' : '',
+    loading && urlTitle ? urlTitle : article ? article.title : errorStatus === 404 ? 'Article not found' : '',
   );
 </script>
 
@@ -103,11 +89,11 @@
 <div class="reader">
   {#if loading && !article}
     <p class="muted page-msg" aria-live="polite">Loading…</p>
-  {:else if error}
+  {:else if remote.error}
     <div class="page-msg">
-      {#if error.status === 404}
+      {#if errorStatus === 404}
         <h1>Article not found</h1>
-        <p>{error.message}</p>
+        <p>{remote.error.message}</p>
         {#if searchTitle}
           <p>
             <a href="/search?{new URLSearchParams({ q: searchTitle, collection: target?.collection ?? '' })}">
@@ -115,12 +101,15 @@
             </a>
           </p>
         {/if}
-      {:else if error.status === 503}
+      {:else if errorStatus === 503}
         <h1>Starting up</h1>
         <p>The content server isn’t ready yet. Try again in a few seconds.</p>
       {:else}
         <h1>Couldn’t load the article</h1>
-        <p>{error.message}</p>
+        <p>{remote.error.message}</p>
+      {/if}
+      {#if errorStatus !== 404 && target}
+        <button onclick={() => load(target.collection, target.path)}>Try again</button>
       {/if}
     </div>
   {:else if article}
@@ -145,9 +134,9 @@
           {/if}
         </span>
         <span class="actions">
-          {#if session.status === 'signed-in'}
+          {#if session.data}
             <BookmarkButtons article={loading ? null : article} bind:error={actionError} />
-          {:else if session.status === 'signed-out'}
+          {:else if session.data === null}
             <a class="chip" href={loginURL()}>Sign in to bookmark</a>
           {/if}
           <DisplayMenu />

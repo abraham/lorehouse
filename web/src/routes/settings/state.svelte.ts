@@ -2,6 +2,7 @@
 // document, and live events from /api/admin/events.
 import { ApiError, request } from '../../lib/api';
 import { page } from '../../lib/location';
+import { Remote, type RemoteData } from '../../lib/remote.svelte';
 import { send } from '../../lib/session.svelte';
 
 export type PackStatus = {
@@ -86,22 +87,14 @@ export type Settings = {
 
 export type LogRecord = { time: string; level: string; msg: string; attrs?: Record<string, unknown> };
 
-export const admin = $state<{
-  status: Status | null;
-  settings: Settings | null;
-  index: { collection: string; progress: number };
-  logs: LogRecord[];
-  auditVersion: number;
-  live: boolean;
-  error: string;
-}>({
-  status: null,
-  settings: null,
+export const admin = $state({
+  status: new Remote<Status>(),
+  settings: new Remote<Settings>(),
+  logs: new Remote<LogRecord[]>(),
+  /** The live event stream. */
+  stream: { status: 'initial' } as RemoteData<string>,
   index: { collection: '', progress: 0 },
-  logs: [],
   auditVersion: 0,
-  live: false,
-  error: '',
 });
 
 // An admin whose sign-in is over 12 hours old has to sign in again.
@@ -115,37 +108,21 @@ export async function adminRequest<T>(url: string, init?: RequestInit): Promise<
   }
 }
 
-let statusSeq = 0;
-
 /** Refetches the dashboard status. Only the latest request's answer is used,
  * so an older, slower one can't bring back a finished run as "running". */
-export async function loadStatus() {
-  const seq = ++statusSeq;
-  try {
-    const status = await adminRequest<Status>('/api/admin/status');
-    if (seq !== statusSeq) return;
-    admin.status = status;
-    admin.error = '';
-  } catch (err) {
-    if (seq === statusSeq) admin.error = err instanceof Error ? err.message : String(err);
-  }
-}
+export const loadStatus = () => admin.status.run((signal) => adminRequest<Status>('/api/admin/status', { signal }));
 
-export async function loadSettings() {
-  try {
-    admin.settings = await adminRequest<Settings>('/api/admin/settings');
-  } catch (err) {
-    admin.error = err instanceof Error ? err.message : String(err);
-  }
-}
+export const loadSettings = () =>
+  admin.settings.run((signal) => adminRequest<Settings>('/api/admin/settings', { signal }));
 
-export async function loadLogs() {
-  admin.logs = (await adminRequest<{ records: LogRecord[] }>('/api/admin/logs')).records;
-}
+export const loadLogs = () =>
+  admin.logs.run(
+    async (signal) => (await adminRequest<{ records: LogRecord[] }>('/api/admin/logs', { signal })).records,
+  );
 
 /** Saves part of the settings; the server merges it over the rest. */
 export async function saveSettings(patch: Partial<Settings>): Promise<void> {
-  admin.settings = await send<Settings>('PUT', '/api/admin/settings', patch);
+  admin.settings.set(await send<Settings>('PUT', '/api/admin/settings', patch));
 }
 
 let source: EventSource | undefined;
@@ -161,7 +138,7 @@ export function connect(): () => void {
       clearTimeout(retry);
       source?.close();
       source = undefined;
-      admin.live = false;
+      admin.stream = { status: 'initial' };
     }
   };
 }
@@ -178,13 +155,15 @@ function data<T>(event: Event): T | undefined {
 function open() {
   const es = new EventSource('/api/admin/events');
   source = es;
-  es.onopen = () => (admin.live = true);
+  admin.stream = { status: 'pending' };
+  es.onopen = () => (admin.stream = { status: 'success', data: es.url });
   es.onerror = () => {
-    admin.live = false;
+    if (source !== es) return; // closed on leaving
+    admin.stream = { status: 'failure', error: new Error('disconnected') };
     // The server ends streams every few minutes and when the session stops
     // being a fresh admin's. Recheck: a 401 sends the admin to sign in again.
     loadStatus();
-    if (es.readyState === EventSource.CLOSED && users > 0) {
+    if (es.readyState === EventSource.CLOSED) {
       // The reconnect was refused (not 200): the browser won't retry by itself.
       retry = setTimeout(() => source === es && open(), 5000);
     }
@@ -192,13 +171,14 @@ function open() {
   es.addEventListener('progress', (e) => {
     const p = data<{ updater?: UpdaterStatus; index?: { collection: string; progress: number } }>(e);
     if (!p) return;
-    if (admin.status && p.updater) admin.status.updater = p.updater;
+    const { updater } = p;
+    if (updater) admin.status.update((s) => ({ ...s, updater }));
     if (p.index) admin.index = p.index;
   });
   for (const type of ['run', 'library', 'reset']) es.addEventListener(type, () => loadStatus());
   es.addEventListener('log', (e) => {
     const record = data<LogRecord>(e);
-    if (record) admin.logs = [...admin.logs.slice(-999), record];
+    if (record) admin.logs.update((lines) => [...lines.slice(-999), record]);
   });
   es.addEventListener('audit', () => admin.auditVersion++);
 }

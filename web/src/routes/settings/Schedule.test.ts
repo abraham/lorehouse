@@ -2,25 +2,18 @@ import { beforeEach, expect, test } from 'vitest';
 import { render } from 'vitest-browser-svelte';
 import { session } from '../../lib/session.svelte';
 import { json, mockFetch, type Call } from '../../test/fetch';
+import { resetAdmin } from '../../test/admin';
 import { meFixture, settingsFixture } from '../../test/fixtures';
 import Schedule from './Schedule.svelte';
 import { admin, type Settings } from './state.svelte';
 
 beforeEach(() => {
-  Object.assign(admin, {
-    status: null,
-    settings: null,
-    index: { collection: '', progress: 0 },
-    logs: [],
-    auditVersion: 0,
-    live: false,
-    error: '',
-  });
-  session.me = meFixture({ is_admin: true });
+  resetAdmin();
+  session.set(meFixture({ is_admin: true }));
 });
 
 async function setup(routes: Record<string, unknown> = {}) {
-  admin.settings = settingsFixture({ quiet_hours: '01:00-06:00', bandwidth_limit_mbps: 20 });
+  admin.settings.set(settingsFixture({ quiet_hours: '01:00-06:00', bandwidth_limit_mbps: 20 }));
   const f = mockFetch(routes);
   const s = await render(Schedule);
   return {
@@ -35,10 +28,11 @@ async function setup(routes: Record<string, unknown> = {}) {
   };
 }
 
-test('nothing until the settings load', async () => {
+test('loading until the settings arrive', async () => {
   mockFetch();
   const s = await render(Schedule);
-  expect(s.container.textContent?.trim()).toBe('');
+  await expect.element(s.getByText('Loading…')).toBeVisible();
+  expect(s.getByRole('button', { name: 'Save' }).elements()).toHaveLength(0);
 });
 
 test('shows the saved settings', async () => {
@@ -78,7 +72,7 @@ test('a refused save shows why and keeps the edits', async () => {
   const { f, s, quiet, save } = await setup({ 'PUT /api/admin/settings': json({ error: 'bad quiet hours' }, 400) });
   await quiet.fill('soon');
   await save.click();
-  await expect.element(s.getByRole('status')).toHaveTextContent('bad quiet hours');
+  await expect.element(s.getByRole('alert')).toHaveTextContent('bad quiet hours');
   await expect.element(quiet).toHaveValue('soon');
   mockFetch({
     'PUT /api/admin/settings': () => {
@@ -86,7 +80,7 @@ test('a refused save shows why and keeps the edits', async () => {
     },
   });
   await save.click();
-  await expect.element(s.getByRole('status')).toHaveTextContent('offline');
+  await expect.element(s.getByRole('alert')).toHaveTextContent('offline');
   expect(f.calls).toHaveLength(1);
 });
 

@@ -1,24 +1,19 @@
 <script lang="ts">
   import { page } from '../../lib/location';
   import { send, session, signOut } from '../../lib/session.svelte';
-  import { prefs, prefsSync, savePrefs } from '../../lib/prefs.svelte';
+  import { loadServerPrefs, prefs, prefsLoad, prefsSync, savePrefs } from '../../lib/prefs.svelte';
+  import { Action } from '../../lib/remote.svelte';
   import type { Preferences } from '../../lib/types';
+  import ActionStatus from '../../components/ActionStatus.svelte';
   import CollectionPicker from '../../components/CollectionPicker.svelte';
 
-  let notice = $state('');
+  const action = new Action();
 
-  async function revokeOthers() {
-    try {
-      const r = await send<{ revoked: number }>('POST', '/api/me/sessions/revoke-others');
-      notice = `Signed out ${r.revoked} other ${r.revoked === 1 ? 'session' : 'sessions'}.`;
-    } catch {
-      notice = 'That didn’t work. Reload and try again.';
-    }
-  }
-
-  async function onSignOut() {
-    if (!(await signOut())) notice = 'Couldn’t sign out. Reload the page and try again.';
-  }
+  const revokeOthers = () =>
+    action.perform(
+      () => send<{ revoked: number }>('POST', '/api/me/sessions/revoke-others'),
+      ({ revoked }) => `Signed out ${revoked} other ${revoked === 1 ? 'session' : 'sessions'}.`,
+    );
 
   async function deleteData() {
     if (
@@ -27,27 +22,24 @@
       )
     )
       return;
-    try {
-      await send('DELETE', '/api/me');
-      page.assign('/');
-    } catch {
-      notice = 'That didn’t work. Reload and try again.';
-    }
+    if (await action.perform(() => send('DELETE', '/api/me'), 'Your data is deleted.')) page.assign('/');
   }
 </script>
 
-{#if session.me}
+{#if session.data}
+  {const { name, email } = $derived(session.data)}
   <p>
-    Signed in as <strong>{session.me.name || session.me.email}</strong>{session.me.email && session.me.name
-      ? ` (${session.me.email})`
-      : ''}.
+    Signed in as <strong>{name || email}</strong>{email && name ? ` (${email})` : ''}.
   </p>
 {/if}
 
 <h2>Reading</h2>
 <p class="muted">Synced to every device you sign in on.</p>
-{#if prefsSync.error}
-  <p class="error" role="alert">Saved on this device only; syncing failed: {prefsSync.error}</p>
+{#if prefsLoad.error}
+  <p class="error" role="alert">
+    Showing this device’s preferences; couldn’t load the synced ones: {prefsLoad.error.message}
+    <button class="link" onclick={loadServerPrefs}>Try again</button>
+  </p>
 {/if}
 <div class="form">
   <label>
@@ -85,17 +77,27 @@
     showLabel
   />
 </div>
+{#if prefsSync.pending}
+  <p class="muted" role="status">Saving…</p>
+{:else if prefsSync.error}
+  <p class="error" role="alert">
+    Saved on this device only; syncing failed: {prefsSync.error.message}
+    <button class="link" onclick={() => savePrefs({})}>Try again</button>
+  </p>
+{:else if prefsSync.data}
+  <p class="muted" role="status">Saved.</p>
+{/if}
 
 <h2>Sessions</h2>
 <div class="row">
-  <button class="secondary" onclick={revokeOthers}>Sign out other devices</button>
-  <button class="secondary" onclick={onSignOut}>Sign out</button>
+  <button class="secondary" onclick={revokeOthers} disabled={action.pending}>Sign out other devices</button>
+  <button class="secondary" onclick={() => action.perform(signOut)} disabled={action.pending}>Sign out</button>
 </div>
 
 <h2>Your data</h2>
 <p class="muted">Deletes your account here with everything in it. Signing in again starts afresh.</p>
-<button class="secondary danger" onclick={deleteData}>Delete my data</button>
-{#if notice}<p role="status">{notice}</p>{/if}
+<button class="secondary danger" onclick={deleteData} disabled={action.pending}>Delete my data</button>
+<ActionStatus {action} />
 
 <style>
   h2 {

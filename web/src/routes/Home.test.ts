@@ -20,11 +20,7 @@ const collections = [
   }),
 ];
 
-function loaded(list = collections, error = '') {
-  library.collections = list;
-  library.loaded = true;
-  library.error = error;
-}
+const loaded = (list = collections) => library.set(list);
 
 test('says no collections are installed when the library is empty', async () => {
   mockFetch();
@@ -37,11 +33,14 @@ test('says no collections are installed when the library is empty', async () => 
   expect(document.title).toBe('Lorehouse');
 });
 
-test('says why the library couldn’t be loaded', async () => {
-  mockFetch();
-  loaded([], 'boom');
+test('says why the library couldn’t be loaded, and tries again', async () => {
+  mockFetch({ 'GET /api/v1/collections': { collections } });
+  library.fail(new Error('boom'));
   const screen = await render(Home);
-  await expect.element(screen.getByText('The library couldn’t be loaded: boom')).toBeVisible();
+  await expect.element(screen.getByRole('alert')).toHaveTextContent('Couldn’t load the library: boom Try again');
+  await screen.getByRole('button', { name: 'Try again' }).click();
+  await expect.element(screen.getByRole('button', { name: 'Random article' })).toBeVisible();
+  await expect.element(screen.getByRole('alert')).not.toBeInTheDocument();
 });
 
 test('only old versions count as no collections', async () => {
@@ -60,7 +59,7 @@ test('shows the search box while the library loads', async () => {
 });
 
 test('picking a collection saves it as the default', async () => {
-  Object.assign(session, { status: 'signed-in', me: meFixture() });
+  session.set(meFixture());
   const f = mockFetch({ 'PUT /api/me/preferences': json(null, 204) });
   loaded();
   const screen = await render(Home);
@@ -81,7 +80,7 @@ test('the picker shows the synced preference', async () => {
 });
 
 test('signed in, Home shows no history and asks for none', async () => {
-  Object.assign(session, { status: 'signed-in', me: meFixture() });
+  session.set(meFixture());
   const f = mockFetch();
   loaded();
   const screen = await render(Home);
@@ -118,11 +117,11 @@ test('a failed Random article says why, and clears on the next try', async () =>
   const screen = await render(Home);
   const button = screen.getByRole('button', { name: 'Random article' });
   await button.click();
-  await expect.element(screen.getByRole('alert')).toHaveTextContent('no collections');
+  await expect.element(screen.getByRole('alert')).toHaveTextContent('Couldn’t open a random article: no collections');
   await expect.element(button).toBeEnabled();
   mockFetch({ 'GET /api/v1/random': () => Promise.reject('offline') });
   await button.click();
-  await expect.element(screen.getByRole('alert')).toHaveTextContent('offline');
+  await expect.element(screen.getByRole('alert')).toHaveTextContent('Couldn’t open a random article: offline');
   mockFetch({
     'GET /api/v1/random': {
       collection: 'knots_en_all',

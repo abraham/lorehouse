@@ -8,7 +8,7 @@ import { meFixture } from '../test/fixtures';
 import Header from './Header.svelte';
 
 function signIn(over = {}) {
-  Object.assign(session, { status: 'signed-in', me: meFixture(over) });
+  session.set(meFixture(over));
 }
 
 test('on the home page: no search box, and nothing while the session is checked', async () => {
@@ -37,7 +37,7 @@ test('elsewhere: a search box with the query', async () => {
 
 test('signed out: a sign-in link back to this page', async () => {
   navigate('/wiki/knots_en_all/Bowline');
-  session.status = 'signed-out';
+  session.set(null);
   const screen = await render(Header);
   await expect
     .element(screen.getByRole('link', { name: 'Sign in' }))
@@ -45,7 +45,7 @@ test('signed out: a sign-in link back to this page', async () => {
 });
 
 test('sign-in unavailable: no link', async () => {
-  session.status = 'unavailable';
+  session.fail(new Error('sign_in_unavailable'));
   const screen = await render(Header);
   expect(screen.getByRole('link', { name: 'Sign in' }).query()).toBeNull();
 });
@@ -76,7 +76,7 @@ test('falls back to the email, then to "?"', async () => {
   await expect
     .element(screen.getByLabelText('ada@example.com, Account menu'))
     .toMatchTextContent(/^A\s*ada@example\.com$/);
-  session.me = meFixture({ name: '', email: '' });
+  session.set(meFixture({ name: '', email: '' }));
   await expect.element(screen.getByLabelText(', Account menu')).toMatchTextContent(/^\?$/);
 });
 

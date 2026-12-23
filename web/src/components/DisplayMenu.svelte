@@ -1,6 +1,6 @@
 <script lang="ts">
   import { dismissible } from '../lib/dismiss';
-  import { prefs, savePrefs } from '../lib/prefs.svelte';
+  import { prefs, prefsSync, savePrefs } from '../lib/prefs.svelte';
   import type { Preferences } from '../lib/types';
 
   const id = $props.id();
@@ -38,6 +38,7 @@
         <option value="wide">Wide</option>
       </select>
     </label>
+    {#if prefsSync.error}<p class="error" role="alert">Saved on this device only: syncing failed.</p>{/if}
   </div>
 </details>
 

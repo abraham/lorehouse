@@ -1,11 +1,20 @@
 import { expect, test } from 'vitest';
 import { json, mockFetch } from '../test/fetch';
 import { meFixture } from '../test/fixtures';
-import { applyPrefs, loadServerPrefs, prefs, prefsSync, savePrefs, storedPrefs, validPrefs } from './prefs.svelte';
+import {
+  applyPrefs,
+  loadServerPrefs,
+  prefs,
+  prefsLoad,
+  prefsSync,
+  savePrefs,
+  storedPrefs,
+  validPrefs,
+} from './prefs.svelte';
 import { session } from './session.svelte';
 
 const stored = () => JSON.parse(localStorage.getItem('lorehouse.prefs') ?? 'null');
-const signIn = () => Object.assign(session, { status: 'signed-in', me: meFixture() });
+const signIn = () => session.set(meFixture());
 
 test('applyPrefs sets the theme and reader variables on the page', () => {
   const root = document.documentElement;
@@ -32,16 +41,16 @@ test('savePrefs syncs when signed in, and reports a failed sync', async () => {
   const f = mockFetch({ 'PUT /api/me/preferences': json(null, 204) });
   await savePrefs({ font_size: 22 });
   expect(f.calls[0].body).toMatchObject({ font_size: 22, theme: 'system' });
-  expect(prefsSync.error).toBe('');
+  expect(prefsSync.status).toBe('success');
 
   mockFetch({ 'PUT /api/me/preferences': json({ error: 'busy' }, 503) });
   await savePrefs({ font_size: 23 });
-  expect(prefsSync.error).toBe('busy');
+  expect(prefsSync.error?.message).toBe('busy');
   expect(stored()).toMatchObject({ font_size: 23 });
 
   mockFetch({ 'PUT /api/me/preferences': json(null, 204) });
   await savePrefs({ font_size: 24 });
-  expect(prefsSync.error).toBe('');
+  expect(prefsSync.status).toBe('success');
 });
 
 test('loadServerPrefs takes the server’s and stores them', async () => {
@@ -62,6 +71,7 @@ test('loadServerPrefs keeps the local ones when the server fails', async () => {
   mockFetch({ 'GET /api/me/preferences': json({ error: 'down' }, 503) });
   await loadServerPrefs();
   expect(prefs.theme).toBe('dark');
+  expect(prefsLoad.error?.message).toBe('down');
 });
 
 test('storedPrefs reads this device’s over the defaults', () => {

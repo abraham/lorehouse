@@ -29,10 +29,11 @@ const wiki = collectionFixture({
 test('loadCollections fills the library, or records the error', async () => {
   mockFetch({ 'GET /api/v1/collections': { collections: [knots] } });
   await loadCollections();
-  expect(library).toMatchObject({ collections: [knots], loaded: true, error: '' });
+  expect(library.current).toEqual({ status: 'success', data: [knots] });
   mockFetch({ 'GET /api/v1/collections': json({ error: 'down' }, 503) });
   await loadCollections();
-  expect(library).toMatchObject({ collections: [knots], loaded: true, error: 'down' });
+  expect(library.current).toMatchObject({ status: 'failure', data: [knots] });
+  expect(library.error?.message).toBe('down');
 });
 
 test('names and dates of versions', () => {
@@ -45,7 +46,7 @@ test('names and dates of versions', () => {
 });
 
 test('finding collections and their versions', () => {
-  library.collections = [knotsOld, wiki, knots];
+  library.set([knotsOld, wiki, knots]);
   expect(currentCollections()).toEqual([wiki, knots]);
   expect(findCollection('knots_en_all')).toEqual(knots);
   expect(findCollection('knots_en_all_2026-08')).toEqual(knotsOld);
@@ -56,7 +57,7 @@ test('finding collections and their versions', () => {
 
 test('defaultCollection is the preference if installed, else the largest', () => {
   expect(defaultCollection()).toBe('');
-  library.collections = [knotsOld, knots, wiki];
+  library.set([knotsOld, knots, wiki]);
   expect(defaultCollection()).toBe('wiki_fr_all');
   prefs.default_collection = 'knots_en_all';
   expect(defaultCollection()).toBe('knots_en_all');
@@ -68,7 +69,7 @@ test('languages are named from ISO 639-3 codes', () => {
   const name = (code: string) => new Intl.DisplayNames(undefined, { type: 'language' }).of(code);
   expect(languageName('eng')).toBe(name('en'));
   expect(languageName('eng,fra')).toBe('eng,fra');
-  library.collections = [wiki, knots, knotsOld];
+  library.set([wiki, knots, knotsOld]);
   expect(collectionsByLanguage()).toEqual(
     [
       [name('en'), [knots]],

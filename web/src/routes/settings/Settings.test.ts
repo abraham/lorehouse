@@ -2,6 +2,7 @@ import { beforeEach, expect, test, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
 import { navigate } from '../../lib/router.svelte';
 import { json, mockFetch } from '../../test/fetch';
+import { resetAdmin } from '../../test/admin';
 import { settingsFixture, statusFixture } from '../../test/fixtures';
 import Settings from './Settings.svelte';
 import { admin } from './state.svelte';
@@ -32,15 +33,7 @@ const routes = {
 };
 
 beforeEach(() => {
-  Object.assign(admin, {
-    status: null,
-    settings: null,
-    index: { collection: '', progress: 0 },
-    logs: [],
-    auditVersion: 0,
-    live: false,
-    error: '',
-  });
+  resetAdmin();
   FakeEventSource.instances = [];
   vi.stubGlobal('EventSource', FakeEventSource);
   // The Packs page's catalog timer isn't cleared when it closes; fake timers
@@ -61,17 +54,19 @@ test('opens on the dashboard, loading the status and settings and connecting', a
   await expect.element(screen.getByRole('link', { name: 'Dashboard' })).toHaveAttribute('aria-current', 'page');
   await expect.element(screen.getByRole('link', { name: 'Logs & audit' })).not.toHaveAttribute('aria-current');
   expect(document.title).toBe('Dashboard – Settings – Lorehouse');
-  await expect.poll(() => admin.settings).toEqual(settingsFixture());
+  await expect.poll(() => admin.settings.data).toEqual(settingsFixture());
   expect(f.to('GET', '/api/admin/status')).toHaveLength(1);
   expect(FakeEventSource.instances.map((es) => es.url)).toEqual(['/api/admin/events']);
 });
 
 test('shows whether live updates are connected', async () => {
   const { screen } = await setup('/settings');
-  const badge = screen.getByText('Offline');
-  await expect.element(badge).toHaveAttribute('title', 'Live updates reconnecting');
-  FakeEventSource.instances[0].onopen?.(new Event('open'));
+  await expect.element(screen.getByText('Connecting…')).toHaveAttribute('title', 'Live updates connecting');
+  const [es] = FakeEventSource.instances;
+  es.onopen?.(new Event('open'));
   await expect.element(screen.getByText('Live', { exact: true })).toHaveAttribute('title', 'Live updates connected');
+  es.onerror?.(new Event('error'));
+  await expect.element(screen.getByText('Offline')).toHaveAttribute('title', 'Live updates reconnecting');
 });
 
 test.each([
@@ -121,7 +116,9 @@ test('an unknown page links back to the dashboard', async () => {
 
 test('shows a loading failure', async () => {
   const { screen } = await setup('/settings', { 'GET /api/admin/status': json({ error: 'database locked' }, 500) });
-  await expect.element(screen.getByRole('alert')).toHaveTextContent('database locked');
+  await expect
+    .element(screen.getByRole('alert'))
+    .toHaveTextContent('Couldn’t load the status: database locked Try again');
   expect(screen.getByText('Loading…').elements()).toHaveLength(0);
 });
 

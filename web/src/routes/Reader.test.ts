@@ -57,8 +57,7 @@ test('a path that isn’t an article loads nothing and says so', async () => {
 });
 
 test('renders the article with its contents', async () => {
-  library.collections = [collectionFixture()];
-  library.loaded = true;
+  library.set([collectionFixture()]);
   const { screen } = await open('/wiki/knots_en_all/Bowline', { [bowline]: articleFixture() });
   await expect.element(screen.getByRole('heading', { level: 1, name: 'Bowline' })).toBeVisible();
   await expect.element(screen.getByRole('heading', { level: 2, name: 'History' })).toBeVisible();
@@ -79,8 +78,7 @@ test('without the library it names the collection from the article, without cont
 });
 
 test('offers the other installed versions', async () => {
-  library.collections = versions;
-  library.loaded = true;
+  library.set(versions);
   const { screen } = await open('/wiki/knots_en_all/Bowline', { [bowline]: articleFixture() });
   await expect.element(screen.getByText(/switch to/)).toBeVisible();
   await expect
@@ -93,8 +91,7 @@ test('offers the other installed versions', async () => {
 });
 
 test('an old version links to the newest', async () => {
-  library.collections = versions.slice(0, 2);
-  library.loaded = true;
+  library.set(versions.slice(0, 2));
   const old = articleFixture({ version: 'knots_en_all_2026-08', collection: 'knots_en_all_2026-08' });
   const { screen } = await open('/wiki/knots_en_all_2026-08/Bowline', {
     'GET /api/v1/article/knots_en_all_2026-08/Bowline': old,
@@ -162,8 +159,7 @@ test('a collection’s own URL shows its main page', async () => {
 });
 
 test('while a main page loads, the collection names it', async () => {
-  library.collections = [collectionFixture()];
-  library.loaded = true;
+  library.set([collectionFixture()]);
   await open('/wiki/knots_en_all', { 'GET /api/v1/article/knots_en_all/': pending });
   await expect.poll(() => document.title).toBe('Knots – Lorehouse');
 });
@@ -195,6 +191,15 @@ test('says when the content server is starting', async () => {
   expect(document.title).toBe('Lorehouse');
 });
 
+test('a failed article can be tried again', async () => {
+  const { screen } = await open('/wiki/knots_en_all/Bowline', { [bowline]: json({ error: 'starting' }, 503) });
+  const again = screen.getByRole('button', { name: 'Try again' });
+  await expect.element(again).toBeVisible();
+  mockFetch({ [bowline]: articleFixture() });
+  await again.click();
+  await expect.element(screen.getByRole('heading', { level: 1, name: 'Bowline' })).toBeVisible();
+});
+
 test('other failures say why', async () => {
   const { screen } = await open('/wiki/knots_en_all/Bowline', { [bowline]: json({ error: 'kaboom' }, 500) });
   await expect.element(screen.getByRole('heading', { name: 'Couldn’t load the article' })).toBeVisible();
@@ -208,7 +213,7 @@ test('network failures say why', async () => {
 });
 
 test('signed out, it offers sign-in instead of bookmarks', async () => {
-  session.status = 'signed-out';
+  session.set(null);
   const { screen, f } = await open('/wiki/knots_en_all/Bowline', { [bowline]: articleFixture() });
   await expect
     .element(screen.getByRole('link', { name: 'Sign in to bookmark' }))
@@ -225,7 +230,7 @@ test('while the session is checked, neither sign-in nor bookmarks show', async (
 });
 
 test('signed in, it shows bookmarks and records the visit once', async () => {
-  Object.assign(session, { status: 'signed-in', me: meFixture() });
+  session.set(meFixture());
   const { screen, f } = await open('/wiki/knots_en_all/Bowline', {
     [bowline]: articleFixture(),
     [check]: { bookmarks: null, reading: null },
@@ -238,9 +243,9 @@ test('signed in, it shows bookmarks and records the visit once', async () => {
     path: 'Bowline',
     title: 'Bowline',
   });
-  session.status = 'checking';
+  session.reset();
   await expect.element(screen.getByRole('button', { name: /Bookmark/ })).not.toBeInTheDocument();
-  session.status = 'signed-in';
+  session.set(meFixture());
   await expect.element(screen.getByRole('button', { name: /Bookmark/ })).toBeVisible();
   expect(f.to('POST', '/api/me/history')).toHaveLength(1);
 });
@@ -252,12 +257,12 @@ test('records the visit once the session is known', async () => {
     [record]: json({ error: 'down' }, 503),
   });
   await expect.poll(() => f.calls).toHaveLength(1);
-  Object.assign(session, { status: 'signed-in', me: meFixture() });
+  session.set(meFixture());
   await expect.poll(() => f.to('POST', '/api/me/history')).toHaveLength(1);
 });
 
 test('a bookmark error shows as a banner', async () => {
-  Object.assign(session, { status: 'signed-in', me: meFixture() });
+  session.set(meFixture());
   const { screen } = await open('/wiki/knots_en_all/Bowline', {
     [bowline]: articleFixture(),
     [check]: json({ error: 'down' }, 503),
@@ -267,7 +272,7 @@ test('a bookmark error shows as a banner', async () => {
 });
 
 test('the next article dims the current one until it arrives, then records it too', async () => {
-  Object.assign(session, { status: 'signed-in', me: meFixture() });
+  session.set(meFixture());
   let next: (v: unknown) => void = () => {};
   const { screen, f } = await open('/wiki/knots_en_all/Bowline', {
     [bowline]: articleFixture(),

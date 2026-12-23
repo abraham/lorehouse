@@ -56,10 +56,19 @@ test('clicking the text size’s name changes nothing', async () => {
 });
 
 test('syncs changes when signed in', async () => {
-  Object.assign(session, { status: 'signed-in', me: meFixture() });
+  session.set(meFixture());
   const f = mockFetch({ 'PUT /api/me/preferences': json(null, 204) });
   const { larger } = await setup();
   await larger.click();
   await expect.poll(() => f.to('PUT', '/api/me/preferences')[0]?.body).toMatchObject({ font_size: 19 });
-  expect(prefsSync.error).toBe('');
+  await expect.poll(() => prefsSync.status).toBe('success');
+});
+
+test('says when a change didn’t sync', async () => {
+  session.set(meFixture());
+  mockFetch({ 'PUT /api/me/preferences': json({ error: 'busy' }, 503) });
+  const { screen, larger } = await setup();
+  await larger.click();
+  await expect.element(screen.getByRole('alert')).toHaveTextContent('Saved on this device only: syncing failed.');
+  expect(prefs.font_size).toBe(19);
 });

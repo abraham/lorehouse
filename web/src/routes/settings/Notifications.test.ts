@@ -2,6 +2,7 @@ import { beforeEach, expect, test } from 'vitest';
 import { render } from 'vitest-browser-svelte';
 import { session } from '../../lib/session.svelte';
 import { json, mockFetch, pending, type Call } from '../../test/fetch';
+import { resetAdmin } from '../../test/admin';
 import { meFixture, settingsFixture } from '../../test/fixtures';
 import Notifications from './Notifications.svelte';
 import { admin, type Settings } from './state.svelte';
@@ -9,20 +10,12 @@ import { admin, type Settings } from './state.svelte';
 const notifyTest = 'POST /api/admin/notify/test';
 
 beforeEach(() => {
-  Object.assign(admin, {
-    status: null,
-    settings: null,
-    index: { collection: '', progress: 0 },
-    logs: [],
-    auditVersion: 0,
-    live: false,
-    error: '',
-  });
-  session.me = meFixture({ is_admin: true });
+  resetAdmin();
+  session.set(meFixture({ is_admin: true }));
 });
 
 async function setup(routes: Record<string, unknown> = {}) {
-  admin.settings = settingsFixture({ notify: { ntfy: 'https://ntfy.sh/lh', webhook: '', healthchecks: '' } });
+  admin.settings.set(settingsFixture({ notify: { ntfy: 'https://ntfy.sh/lh', webhook: '', healthchecks: '' } }));
   const f = mockFetch(routes);
   const s = await render(Notifications);
   return {
@@ -36,10 +29,21 @@ async function setup(routes: Record<string, unknown> = {}) {
   };
 }
 
-test('nothing until the settings load', async () => {
-  mockFetch();
+test('loading, then why the settings didn’t load, then the form', async () => {
+  mockFetch({ 'GET /api/admin/settings': settingsFixture() });
   const s = await render(Notifications);
-  expect(s.container.textContent?.trim()).toBe('');
+  await expect.element(s.getByText('Loading…')).toBeVisible();
+  admin.settings.fail(new Error('down'));
+  await expect.element(s.getByRole('alert')).toHaveTextContent('Couldn’t load the settings: down Try again');
+  await s.getByRole('button', { name: 'Try again' }).click();
+  await expect.element(s.getByRole('button', { name: 'Save' })).toBeVisible();
+});
+
+test('saving shows it’s under way, and can’t be sent twice', async () => {
+  const { s, save } = await setup({ 'PUT /api/admin/settings': pending });
+  await save.click();
+  await expect.element(s.getByRole('status')).toHaveTextContent('Saving…');
+  await expect.element(save).toBeDisabled();
 });
 
 test('saving the channels', async () => {
@@ -63,14 +67,14 @@ test('saving the channels', async () => {
 test('a refused save shows why', async () => {
   const { s, save } = await setup({ 'PUT /api/admin/settings': json({ error: 'not a URL' }, 400) });
   await save.click();
-  await expect.element(s.getByRole('status')).toHaveTextContent('not a URL');
+  await expect.element(s.getByRole('alert')).toHaveTextContent('not a URL');
   mockFetch({
     'PUT /api/admin/settings': () => {
       throw 'offline';
     },
   });
   await save.click();
-  await expect.element(s.getByRole('status')).toHaveTextContent('offline');
+  await expect.element(s.getByRole('alert')).toHaveTextContent('offline');
 });
 
 test('sending a test shows each channel’s result', async () => {
@@ -87,6 +91,8 @@ test('sending a test shows each channel’s result', async () => {
   mockFetch({ [notifyTest]: pending });
   await send.click();
   await expect.element(s.getByRole('list')).not.toBeInTheDocument();
+  await expect.element(s.getByRole('status')).toHaveTextContent('Sending a test…');
+  await expect.element(send).toBeDisabled();
 });
 
 test('a test with nothing configured', async () => {
@@ -98,13 +104,13 @@ test('a test with nothing configured', async () => {
 test('a failed test shows why', async () => {
   const { s, send } = await setup({ [notifyTest]: json({ error: 'too many tests' }, 429) });
   await send.click();
-  await expect.element(s.getByRole('status')).toHaveTextContent('too many tests');
+  await expect.element(s.getByRole('alert')).toHaveTextContent('Couldn’t send a test: too many tests');
   mockFetch({
     [notifyTest]: () => {
       throw 'offline';
     },
   });
   await send.click();
-  await expect.element(s.getByRole('status')).toHaveTextContent('offline');
+  await expect.element(s.getByRole('alert')).toHaveTextContent('Couldn’t send a test: offline');
   expect(s.getByRole('list').elements()).toHaveLength(0);
 });
