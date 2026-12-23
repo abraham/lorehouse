@@ -78,6 +78,10 @@ func (u *Updater) packsChanged(packs []settings.Pack) {
 	u.mu.Unlock()
 	if added {
 		u.added.Store(true)
+		select {
+		case u.wake <- struct{}{}:
+		default:
+		}
 		_ = u.Trigger("pack added") // when busy, the run in progress or release sees to it
 	}
 }

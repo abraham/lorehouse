@@ -17,37 +17,40 @@ func (u *Updater) Pause(file string) error { return u.setPaused(file, true) }
 
 func (u *Updater) Resume(file string) error { return u.setPaused(file, false) }
 
-// setPaused checks the download and sets the flag under one lock, so a pause
-// can't land after its download ended and hold up the next one.
 func (u *Updater) setPaused(file string, paused bool) error {
-	u.dlMu.Lock()
-	if file == "" || u.dlFile != file {
-		u.dlMu.Unlock()
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	p := u.activeDownload(file)
+	if p == nil {
 		return ErrNoDownload
 	}
-	u.paused.Store(paused)
-	u.dlMu.Unlock()
-	u.setStatus(func(st *Status) { st.Paused = paused })
+	p.status.Paused = paused
+	u.downloadMetrics(0)
 	return nil
 }
 
 // Cancel stops the download of file and deletes what was downloaded. The
 // run goes on with the next pack; the next run starts the file afresh.
 func (u *Updater) Cancel(file string) error {
-	u.dlMu.Lock()
-	defer u.dlMu.Unlock()
-	if file == "" || u.dlFile != file || u.dlCancel == nil {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	p := u.activeDownload(file)
+	if p == nil {
 		return ErrNoDownload
 	}
-	u.cancelled = true
-	u.dlCancel()
+	p.cancelled = true
+	p.cancel()
 	return nil
 }
 
-func (u *Updater) downloading(file string) bool {
-	u.dlMu.Lock()
-	defer u.dlMu.Unlock()
-	return file != "" && u.dlFile == file
+// activeDownload is called with u.mu held.
+func (u *Updater) activeDownload(file string) *packUpdate {
+	for _, p := range u.active {
+		if p != nil && p.cancel != nil && p.status.File == file {
+			return p
+		}
+	}
+	return nil
 }
 
 // Pin keeps an installed version from being pruned, whatever the retention.

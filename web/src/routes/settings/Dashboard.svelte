@@ -23,7 +23,6 @@
   const packs = $derived(new Set(admin.status?.collections.map((b) => b.name + b.flavour)).size);
   const runs = $derived(admin.status?.runs ?? []);
   const lastRun = $derived(runs.find((r) => r.status !== 'running'));
-  const file = $derived(encodeURIComponent(u?.file ?? ''));
 </script>
 
 {#if admin.status}
@@ -38,43 +37,50 @@
         {/if}
       </div>
       {#if u?.running}
-        <p>
-          {u.pack ?? ''}
-          {#if u.phase}· <strong>{u.paused ? 'paused' : u.phase}</strong>{/if}
-          {#if u.file}· {u.file}{/if}
-        </p>
-        {#if u.phase === 'download' && u.total}
-          <progress max={u.total} value={u.done ?? 0} aria-label="Download progress"></progress>
-          <p class="muted">
-            {bytes(u.done)} of {bytes(u.total)}
-            {#if !u.paused && u.bytes_per_sec}· {bytes(u.bytes_per_sec)}/s · {duration(u.eta_seconds)} left{/if}
-          </p>
-          <div class="row">
-            {#if u.paused}
-              <button
-                class="secondary"
-                onclick={() => act(() => send('POST', `/api/admin/downloads/${file}/resume`), 'Resumed.')}
-              >
-                Resume
-              </button>
-            {:else}
-              <button
-                class="secondary"
-                onclick={() => act(() => send('POST', `/api/admin/downloads/${file}/pause`), 'Paused.')}
-              >
-                Pause
-              </button>
+        {#each u.active ?? [u] as p (p.pack)}
+          <div role="group" aria-label={p.pack}>
+            <p>
+              {p.pack ?? ''}
+              {#if p.phase}· <strong>
+                  {p.paused ? 'paused' : p.phase === 'waiting_space' ? 'waiting for disk space' : p.phase}
+                </strong>{/if}
+              {#if p.file}· {p.file}{/if}
+            </p>
+            {#if p.phase === 'download' && p.total}
+              {const file = $derived(encodeURIComponent(p.file ?? ''))}
+              <progress max={p.total} value={p.done ?? 0} aria-label="Download progress"></progress>
+              <p class="muted">
+                {bytes(p.done)} of {bytes(p.total)}
+                {#if !p.paused && p.bytes_per_sec}· {bytes(p.bytes_per_sec)}/s · {duration(p.eta_seconds)} left{/if}
+              </p>
+              <div class="row">
+                {#if p.paused}
+                  <button
+                    class="secondary"
+                    onclick={() => act(() => send('POST', `/api/admin/downloads/${file}/resume`), 'Resumed.')}
+                  >
+                    Resume
+                  </button>
+                {:else}
+                  <button
+                    class="secondary"
+                    onclick={() => act(() => send('POST', `/api/admin/downloads/${file}/pause`), 'Paused.')}
+                  >
+                    Pause
+                  </button>
+                {/if}
+                <button
+                  class="secondary danger"
+                  onclick={() =>
+                    confirm('Cancel this download and delete what has been downloaded?') &&
+                    act(() => send('POST', `/api/admin/downloads/${file}/cancel`), 'Cancelled.')}
+                >
+                  Cancel download
+                </button>
+              </div>
             {/if}
-            <button
-              class="secondary danger"
-              onclick={() =>
-                confirm('Cancel this download and delete what has been downloaded?') &&
-                act(() => send('POST', `/api/admin/downloads/${file}/cancel`), 'Cancelled.')}
-            >
-              Cancel download
-            </button>
           </div>
-        {/if}
+        {/each}
       {/if}
       <p class="muted">
         {#if lastRun}Last run {when(lastRun.finished_at ?? lastRun.started_at)}: <strong>{lastRun.status}</strong>.{/if}

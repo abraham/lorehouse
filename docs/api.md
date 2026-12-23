@@ -163,7 +163,7 @@ recorded in the audit trail.
 | `GET /api/admin/catalog?q=&lang=&category=&start=&count=` | Search the upstream Kiwix catalog.                                         |
 | `GET /api/admin/catalog/facets`                           | Its languages and categories.                                              |
 | `POST /api/admin/update`                                  | Start an update now (409 if one is running).                               |
-| `POST /api/admin/downloads/{file}/pause\|resume\|cancel`  | Control the download in progress.                                          |
+| `POST /api/admin/downloads/{file}/pause\|resume\|cancel`  | Control an active download by filename.                                    |
 | `POST /api/admin/versions/{file}/pin\|unpin`              | Keep a version regardless of `keep`.                                       |
 | `DELETE /api/admin/versions/{file}`                       | Delete a version and its index.                                            |
 | `POST /api/admin/index/{file}/rebuild`                    | Rebuild a version's title index in the background.                         |
@@ -172,6 +172,10 @@ recorded in the audit trail.
 | `GET /api/admin/audit?limit=`                             | The audit trail, newest first.                                             |
 | `GET /api/admin/whoami`                                   | Your identity, groups and how the request reached the server.              |
 | `POST /api/admin/sessions/revoke-all`                     | Sign everyone out.                                                         |
+
+Updater status includes an `active` array when packs are being processed, with up to two entries. Each entry reports
+its pack, phase, file (once known), and download progress when available. The top-level pack fields still summarize
+one active pack, preferring a download.
 
 Events carry an `id`; a client that reconnects with `Last-Event-ID` gets what it missed, or a `reset` event when that's
 too old, after which it should refetch the status.

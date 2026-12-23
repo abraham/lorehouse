@@ -18,13 +18,13 @@ import (
 	"github.com/abraham/lorehouse/internal/settings"
 )
 
-// install downloads, verifies and registers rel. A non-empty skip reason
+// prepare verifies an existing file or downloads and moves it into place. A non-empty skip reason
 // means there wasn't enough space and nothing was changed.
-func (u *Updater) install(ctx context.Context, s settings.Settings, rel opds.Release, log *slog.Logger) (int64, string, error) {
-	final := filepath.Join(u.cfg.ZimDir, rel.File)
+func (p *packUpdate) prepare(ctx context.Context, s settings.Settings, rel opds.Release, final string, log *slog.Logger) (int64, string, error) {
+	u := p.u
 	if _, err := os.Stat(final); err == nil {
 		// An earlier run verified and moved the file but failed to register it.
-		return 0, "", u.registerExisting(ctx, rel, final, log)
+		return 0, "", p.verifyExisting(ctx, rel, final, log)
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return 0, "", err
 	}
@@ -33,59 +33,59 @@ func (u *Updater) install(ctx context.Context, s settings.Settings, rel opds.Rel
 	if fi, err := os.Stat(filepath.Join(u.cfg.IncomingDir, rel.File+".part")); err == nil {
 		partSize = fi.Size()
 	}
-	free, err := u.cfg.FreeBytes(u.cfg.IncomingDir)
+	m4, err := u.meta4(ctx, rel)
 	if err != nil {
-		return 0, "", fmt.Errorf("checking free space: %w", err)
+		return 0, "", err
 	}
-	if u.cfg.Metrics != nil {
-		u.cfg.Metrics.DiskFree(free)
+	if partSize > m4.Size {
+		partSize = 0 // the downloader will truncate an oversized partial
 	}
-	need := max(rel.Length-partSize, 0) + int64(s.MinFreeGB*1e9)
-	if int64(free) < need {
+	size := m4.Size - partSize
+	minFree := int64(s.MinFreeGB * 1e9)
+	free, reserved, err := p.reserveSpace(ctx, size, minFree)
+	if err != nil {
+		return 0, "", err
+	}
+	if !reserved {
+		need := size + minFree
 		msg := fmt.Sprintf("not enough space for %s: need %s, have %s", rel.File, humanBytes(need), humanBytes(int64(free)))
 		log.Warn(msg)
 		u.cfg.Notifier.Send(ctx, notify.Event{Kind: notify.LowDisk, Title: "Lorehouse is low on disk space", Message: msg})
 		return 0, msg, nil
 	}
 
-	m4, err := u.meta4(ctx, rel)
-	if err != nil {
-		return 0, "", err
-	}
-	u.setStatus(func(st *Status) { st.File, st.Phase, st.Total = rel.File, "download", m4.Size })
-	u.mu.Lock()
-	u.lastDone, u.lastAt = partSize, u.cfg.Now()
-	u.mu.Unlock()
 	d := &Downloader{
 		Client:          u.cfg.Client,
 		Dir:             u.cfg.IncomingDir,
 		CheckpointEvery: u.cfg.CheckpointEvery,
-		Limit:           func() float64 { return u.cfg.Settings.Get().BandwidthLimitMbps * 125_000 },
+		sharedLimiter:   u.downloadLimiter,
 		Quiet: func(now time.Time) (bool, time.Time) {
-			if u.paused.Load() {
+			u.mu.Lock()
+			paused := p.status.Paused
+			u.mu.Unlock()
+			if paused {
 				return true, now.Add(time.Second)
 			}
 			q, _ := settings.ParseQuietHours(u.cfg.Settings.Get().QuietHours)
 			return q.Active(now)
 		},
-		Progress: u.progress,
+		Progress: p.progress,
 		Log:      log,
 	}
 	log.Info("downloading", "file", rel.File, "size", m4.Size, "mirrors", len(m4.Mirrors))
 	dctx, cancel := context.WithCancel(ctx)
-	u.dlMu.Lock()
-	u.dlFile, u.dlCancel, u.cancelled = rel.File, cancel, false
-	u.paused.Store(false) // a pause belongs to one download, never the next
-	u.dlMu.Unlock()
-	u.setStatus(func(st *Status) { st.Paused = false })
+	u.mu.Lock()
+	p.status.Phase, p.status.Done, p.status.Total = "download", partSize, m4.Size
+	p.lastDone, p.lastAt, p.cancel = partSize, u.cfg.Now(), cancel
+	u.downloadMetrics(0)
+	u.mu.Unlock()
 	part, err := d.Fetch(dctx, Target{Name: m4.Name, Size: m4.Size, SHA256: m4.SHA256, Mirrors: m4.Mirrors, Meta4: rel.Meta4})
-	u.dlMu.Lock()
-	cancelled := u.cancelled && ctx.Err() == nil
-	u.dlFile, u.dlCancel, u.cancelled = "", nil, false
-	u.paused.Store(false)
-	u.dlMu.Unlock()
+	u.mu.Lock()
+	cancelled := p.cancelled && ctx.Err() == nil
+	p.cancel, p.status.Paused, p.status.Phase = nil, false, "install"
+	u.downloadMetrics(0)
+	u.mu.Unlock()
 	cancel()
-	u.setStatus(func(st *Status) { st.Paused = false })
 	if cancelled {
 		for _, f := range []string{rel.File + ".part", rel.File + ".part.state"} {
 			_ = os.Remove(filepath.Join(u.cfg.IncomingDir, f))
@@ -96,14 +96,55 @@ func (u *Updater) install(ctx context.Context, s settings.Settings, rel opds.Rel
 	if err != nil {
 		return 0, "", err
 	}
-	if err := moveFile(part, final); err != nil {
+	u.libraryMu.Lock()
+	err = moveFile(part, final)
+	u.libraryMu.Unlock()
+	if err != nil {
 		return 0, "", err
 	}
 	log.Info("download verified", "file", final)
-	if err := u.register(ctx, rel, final, log); err != nil {
-		return 0, "", err
-	}
 	return m4.Size, "", nil
+}
+
+// Hold reservations until the pack finishes: registration may prune files and free
+// enough space for a waiting pack. Count the full reservation while writes are in flight
+// so a free-space sample cannot race a write and overcommit the disk.
+func (p *packUpdate) reserveSpace(ctx context.Context, size, minFree int64) (int64, bool, error) {
+	u := p.u
+	for {
+		u.mu.Lock()
+		free, err := u.cfg.FreeBytes(u.cfg.IncomingDir)
+		if err != nil {
+			u.mu.Unlock()
+			return 0, false, fmt.Errorf("checking free space: %w", err)
+		}
+		if u.cfg.Metrics != nil {
+			u.cfg.Metrics.DiskFree(free)
+		}
+		var reserved int64
+		var wait <-chan struct{}
+		for _, other := range u.active {
+			if other != nil && other != p && other.reserved > 0 {
+				reserved += other.reserved
+				wait = other.finished
+			}
+		}
+		if int64(free)-reserved-minFree >= size {
+			p.reserved = size
+			u.mu.Unlock()
+			return int64(free), true, nil
+		}
+		p.status.Phase = "waiting_space"
+		u.mu.Unlock()
+		if wait == nil {
+			return int64(free), false, nil
+		}
+		select {
+		case <-wait:
+		case <-ctx.Done():
+			return 0, false, ctx.Err()
+		}
+	}
 }
 
 func (u *Updater) meta4(ctx context.Context, rel opds.Release) (opds.Meta4, error) {
@@ -117,25 +158,24 @@ func (u *Updater) meta4(ctx context.Context, rel opds.Release) (opds.Meta4, erro
 	return m4, nil
 }
 
-// registerExisting checks a file already in the ZIM directory against the
-// catalog's size and SHA-256 and registers it, instead of downloading it again.
-func (u *Updater) registerExisting(ctx context.Context, rel opds.Release, final string, log *slog.Logger) error {
-	m4, err := u.meta4(ctx, rel)
+func (p *packUpdate) verifyExisting(ctx context.Context, rel opds.Release, final string, log *slog.Logger) error {
+	m4, err := p.u.meta4(ctx, rel)
 	if err != nil {
 		return err
 	}
-	u.setStatus(func(st *Status) { st.File, st.Phase = rel.File, "verify" })
+	p.setPhase("verify")
 	log.Info("new version is already on disk but not registered; verifying it", "file", final)
 	if err := verifyFile(ctx, final, m4.Size, m4.SHA256); err != nil {
 		return fmt.Errorf("%s is already on disk but %w; delete it to download it again", final, err)
 	}
-	return u.register(ctx, rel, final, log)
+	return nil
 }
 
 // register indexes and adds a verified file, then reloads kiwix-serve.
-func (u *Updater) register(ctx context.Context, rel opds.Release, final string, log *slog.Logger) error {
+func (p *packUpdate) register(ctx context.Context, rel opds.Release, final string, log *slog.Logger) error {
+	u := p.u
 	if u.cfg.Indexes != nil {
-		u.setStatus(func(st *Status) { st.Phase = "index" })
+		p.setPhase("index")
 		if err := u.cfg.Indexes.Build(ctx, final); err != nil {
 			// Suggestions fall back to kiwix-serve until the index exists.
 			log.Error("title index failed; registering anyway", "err", err)
@@ -144,7 +184,7 @@ func (u *Updater) register(ctx context.Context, rel opds.Release, final string, 
 		}
 	}
 
-	u.setStatus(func(st *Status) { st.Phase = "register" })
+	p.setPhase("register")
 	if err := u.cfg.Library.Add(ctx, final); err != nil {
 		return err
 	}
@@ -158,7 +198,8 @@ func (u *Updater) register(ctx context.Context, rel opds.Release, final string, 
 	return rerr
 }
 
-func (u *Updater) prune(ctx context.Context, s settings.Settings, rel opds.Release, pins map[string]bool, log *slog.Logger) ([]string, error) {
+func (p *packUpdate) prune(ctx context.Context, s settings.Settings, rel opds.Release, pins map[string]bool, log *slog.Logger) ([]string, error) {
+	u := p.u
 	lib, err := u.cfg.Library.Read()
 	if err != nil {
 		return nil, err
@@ -167,7 +208,7 @@ func (u *Updater) prune(ctx context.Context, s settings.Settings, rel opds.Relea
 	if len(doomed) == 0 {
 		return nil, nil
 	}
-	u.setStatus(func(st *Status) { st.Phase = "prune" })
+	p.setPhase("prune")
 	var pruned []string
 	for _, b := range doomed {
 		if err := u.removeCollection(ctx, b); err != nil {

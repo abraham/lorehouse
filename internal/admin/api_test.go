@@ -101,7 +101,7 @@ func TestRunEventsPublishesChanges(t *testing.T) {
 		t.Fatalf("first event %q, want progress", ev.Type)
 	}
 	none("nothing changed")
-	upd.set(updater.Status{Running: true, Phase: "download"})
+	upd.set(updater.Status{Running: true, PackStatus: updater.PackStatus{Phase: "download"}})
 	if ev := next(); ev.Type != "progress" || !strings.Contains(string(ev.Data), `"phase":"download"`) {
 		t.Errorf("after a status change: %s %s", ev.Type, ev.Data)
 	}

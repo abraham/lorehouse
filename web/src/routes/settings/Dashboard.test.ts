@@ -102,6 +102,31 @@ test('a download in progress', async () => {
   await expect.element(screen.getByRole('button', { name: 'Pause' })).toBeVisible();
 });
 
+test('concurrent downloads show separate progress and controls', async () => {
+  const otherFile = 'other.zim';
+  const { f, screen } = setup(
+    statusFixture({
+      updater: {
+        running: true,
+        active: [
+          downloading({ paused: true }),
+          { pack: 'other', file: otherFile, phase: 'download', done: 10, total: 20 },
+        ],
+      },
+    }),
+    { [`POST /api/admin/downloads/${otherFile}/pause`]: json(null, 204) },
+  );
+  const s = await screen;
+  const first = s.getByRole('group', { name: 'wikipedia_en_all' });
+  const second = s.getByRole('group', { name: 'other' });
+  await expect.element(first.getByRole('progressbar')).toHaveAttribute('value', '2000000000');
+  await expect.element(first.getByRole('button', { name: 'Resume' })).toBeVisible();
+  await expect.element(second.getByRole('progressbar')).toHaveAttribute('value', '10');
+  await second.getByRole('button', { name: 'Pause' }).click();
+  expect(f.to('POST', `/api/admin/downloads/${otherFile}/pause`)).toHaveLength(1);
+  expect(f.to('POST', `/api/admin/downloads/${encoded}/pause`)).toHaveLength(0);
+});
+
 test('pausing and resuming the download', async () => {
   const { f, screen } = setup(statusFixture({ updater: downloading() }), {
     [`POST /api/admin/downloads/${encoded}/pause`]: json(null, 204),

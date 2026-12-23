@@ -123,11 +123,13 @@ type uenv struct {
 	block           chan struct{} // when set, catalog requests wait for it to close
 	// stallFile's first request sends half the file, then waits for stall to
 	// close before sending the rest in small pieces.
-	stallFile string
-	stall     chan struct{}
-	stalled   atomic.Bool
-	dbPath    string
-	mu        sync.Mutex
+	stallFile     string
+	stall         chan struct{}
+	stalled       atomic.Bool
+	mirrorGate    <-chan struct{}
+	mirrorStarted chan string
+	dbPath        string
+	mu            sync.Mutex
 }
 
 // fakeIndexes records the updater's title index calls on its uenv.
@@ -223,7 +225,16 @@ func (e *uenv) serve(w http.ResponseWriter, r *http.Request) {
 		e.mu.Lock()
 		e.downloads++
 		e.mu.Unlock()
-		if name := strings.TrimPrefix(r.URL.Path, "/files/"); name == e.stallFile && r.Header.Get("Range") == "" {
+		name := strings.TrimPrefix(r.URL.Path, "/files/")
+		if e.mirrorGate != nil {
+			e.mirrorStarted <- name
+			select {
+			case <-e.mirrorGate:
+			case <-r.Context().Done():
+				return
+			}
+		}
+		if name == e.stallFile && r.Header.Get("Range") == "" {
 			data := e.files[name]
 			w.Header().Set("Content-Length", fmt.Sprint(len(data)))
 			_, _ = w.Write(data[:len(data)/2])
@@ -243,7 +254,7 @@ func (e *uenv) serve(w http.ResponseWriter, r *http.Request) {
 			}
 			return
 		}
-		http.ServeContent(w, r, "", time.Time{}, strings.NewReader(string(e.files[strings.TrimPrefix(r.URL.Path, "/files/")])))
+		http.ServeContent(w, r, "", time.Time{}, strings.NewReader(string(e.files[name])))
 	default:
 		http.NotFound(w, r)
 	}
@@ -604,6 +615,12 @@ func waitUntil(t *testing.T, what string, cond func() bool) {
 	}
 }
 
+func (u *Updater) downloading(file string) bool {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.activeDownload(file) != nil
+}
+
 // startStalled starts a run in the background and waits until the download
 // of file has half arrived.
 func (e *uenv) startStalled(file string) chan []PackResult {
@@ -628,8 +645,8 @@ func TestCancelDownload(t *testing.T) {
 	e.publish("q_maxi_2026-03.zim")
 	done := e.startStalled("p_maxi_2026-03.zim")
 	defer close(e.stall)
-	if err := e.u.Cancel("q_maxi_2026-03.zim"); !errors.Is(err, ErrNoDownload) {
-		t.Errorf("cancel another file = %v", err)
+	if err := e.u.Cancel("unknown.zim"); !errors.Is(err, ErrNoDownload) {
+		t.Errorf("cancel unknown file = %v", err)
 	}
 	if err := e.u.Cancel("p_maxi_2026-03.zim"); err != nil {
 		t.Fatal(err)
@@ -728,20 +745,99 @@ func TestOnRunFinished(t *testing.T) {
 	}
 }
 
-// A pause left over from an earlier download never holds up the next one.
-func TestStalePauseDoesNotHoldTheNextDownload(t *testing.T) {
-	e := newUEnv(t, withPacks(1, pack("p", "maxi")))
-	e.publish("p_maxi_2026-03.zim")
-	e.u.paused.Store(true) // as if Pause landed just after the previous download ended
-	done := make(chan []PackResult, 1)
-	go func() { done <- e.run() }()
+func (e *uenv) nextMirrorRequest() string {
+	e.t.Helper()
 	select {
-	case res := <-done:
-		if res[0].Outcome != "installed" || e.u.Status().Paused {
-			t.Errorf("results %+v, status %+v", res, e.u.Status())
-		}
+	case file := <-e.mirrorStarted:
+		return file
 	case <-time.After(5 * time.Second):
-		t.Fatal("the download started paused")
+		e.t.Fatal("timed out waiting for a mirror request")
+		return ""
+	}
+}
+
+func TestTwoConcurrentDownloads(t *testing.T) {
+	const first, second, third = "p_maxi_2026-03.zim", "q_maxi_2026-03.zim", "r_maxi_2026-03.zim"
+	e := newUEnv(t, withPacks(1, pack("p", "maxi"), pack("q", "maxi"), pack("r", "maxi")))
+	for _, file := range []string{first, second, third} {
+		e.publish(file)
+	}
+	gate := make(chan struct{})
+	e.mirrorGate, e.mirrorStarted = gate, make(chan string, 3)
+	e.start()
+	requests := []string{e.nextMirrorRequest(), e.nextMirrorRequest()}
+	slices.Sort(requests)
+	if !slices.Equal(requests, []string{first, second}) {
+		t.Fatalf("first two requests = %v", requests)
+	}
+	if err := e.u.Pause(first); err != nil {
+		t.Fatal(err)
+	}
+	if active := e.u.Status().Active; len(active) != 2 ||
+		active[0].File != first || active[0].Phase != "download" || !active[0].Paused ||
+		active[1].File != second || active[1].Phase != "download" || active[1].Paused {
+		t.Fatalf("active packs = %+v", active)
+	}
+	if err := e.u.Cancel(second); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.nextMirrorRequest(); got != third || !e.u.downloading(first) {
+		t.Fatalf("after cancelling %s, got %s; status = %+v", second, got, e.u.Status())
+	}
+	if err := e.u.Resume(first); err != nil {
+		t.Fatal(err)
+	}
+	close(gate)
+	e.u.Wait()
+	if got := e.lib.files(); !slices.Equal(got, []string{first, third}) {
+		t.Errorf("installed files = %v", got)
+	}
+}
+
+func TestConcurrentDownloadsDoNotOvercommitDisk(t *testing.T) {
+	e := newUEnv(t, withPacks(1, pack("p", "maxi"), pack("q", "maxi")))
+	for _, file := range []string{"p_maxi_2026-03.zim", "q_maxi_2026-03.zim"} {
+		e.publish(file)
+	}
+	gate := make(chan struct{})
+	e.mirrorGate, e.mirrorStarted = gate, make(chan string, 2)
+	e.u.cfg.FreeBytes = func(string) (uint64, error) {
+		return 150_000 - 100_000*uint64(len(e.lib.files())), nil
+	}
+	e.start()
+	file := e.nextMirrorRequest()
+	waitUntil(t, "a pack waiting for space", func() bool {
+		return slices.ContainsFunc(e.u.Status().Active, func(p PackStatus) bool {
+			return p.File != file && p.Phase == "waiting_space"
+		})
+	})
+	close(gate)
+	e.u.Wait()
+	if files := e.lib.files(); !slices.Equal(files, []string{file}) || e.downloads != 1 {
+		t.Errorf("installed files = %v, mirror requests = %d", files, e.downloads)
+	}
+	if runs := e.runs(); len(runs) != 1 || runs[0].Status != "failed" || !strings.Contains(runs[0].Error, "not enough space") {
+		t.Errorf("runs = %+v", runs)
+	}
+}
+
+func TestBandwidthLimitIsShared(t *testing.T) {
+	e := newUEnv(t, withPacks(1))
+	s := e.st.Get()
+	s.BandwidthLimitMbps = 8
+	if err := e.st.Update(t.Context(), s); err != nil {
+		t.Fatal(err)
+	}
+	first, second := e.u.downloadLimiter(), e.u.downloadLimiter()
+	if first == nil || first != second || first.Limit() != 1_000_000 {
+		t.Fatalf("downloads did not share the configured bandwidth cap")
+	}
+	s.BandwidthLimitMbps = 4
+	if err := e.st.Update(t.Context(), s); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.u.downloadLimiter(); got != first || got.Limit() != 500_000 {
+		t.Fatal("changing the limit did not update the shared limiter")
 	}
 }
 

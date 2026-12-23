@@ -38,6 +38,8 @@ var ErrChecksum = errors.New("download doesn't match the expected size and SHA-2
 
 var errQuiet = errors.New("quiet hours")
 
+const downloadChunk = 256 << 10
+
 // Downloader fetches one file into <Dir>/<name>.part with Range resume, mirror
 // failover, a bandwidth cap, quiet hours, and periodic hash checkpoints so a
 // restart doesn't rehash hundreds of gigabytes.
@@ -53,6 +55,7 @@ type Downloader struct {
 	Progress        func(done, total int64)           // called as bytes arrive
 	Log             *slog.Logger
 	Now             func() time.Time
+	sharedLimiter   func() *rate.Limiter
 }
 
 // state is the checkpoint written next to the .part file.
@@ -364,7 +367,7 @@ func (x *dl) accept(resp *http.Response, mirror string) (done bool, err error) {
 // file is complete, throttled to the bandwidth cap, checkpointing as it goes
 // and stopping for quiet hours. progressed is called whenever bytes arrive.
 func (x *dl) copyFrom(ctx context.Context, body io.Reader, mirror string, progressed func()) error {
-	buf := make([]byte, 256<<10)
+	buf := make([]byte, downloadChunk)
 	for x.off < x.t.Size {
 		if x.Quiet != nil {
 			if quiet, _ := x.Quiet(x.now()); quiet {
@@ -415,6 +418,12 @@ func (x *dl) write(ctx context.Context, b []byte, mirror string) error {
 }
 
 func (x *dl) throttle(ctx context.Context, n int) error {
+	if x.sharedLimiter != nil {
+		if limiter := x.sharedLimiter(); limiter != nil {
+			return limiter.WaitN(ctx, n)
+		}
+		return nil
+	}
 	if x.Limit == nil {
 		return nil
 	}
@@ -424,7 +433,7 @@ func (x *dl) throttle(ctx context.Context, n int) error {
 		return nil
 	}
 	if x.limiter == nil || x.limiter.Limit() != rate.Limit(bps) {
-		x.limiter = rate.NewLimiter(rate.Limit(bps), 256<<10)
+		x.limiter = rate.NewLimiter(rate.Limit(bps), downloadChunk)
 	}
 	return x.limiter.WaitN(ctx, n)
 }

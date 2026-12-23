@@ -73,9 +73,9 @@ func New() *Metrics {
 	m.downloadBytes = prometheus.NewCounter(prometheus.CounterOpts{
 		Name: "lorehouse_download_bytes_total", Help: "Bytes downloaded by the updater.",
 	})
-	m.downloadSpeed = gauge("lorehouse_download_bytes_per_second", "Current download speed; 0 when idle.")
-	m.downloadETA = gauge("lorehouse_download_eta_seconds", "Estimated time left for the current download.")
-	m.downloadRatio = gauge("lorehouse_download_progress_ratio", "Fraction of the current download done.")
+	m.downloadSpeed = gauge("lorehouse_download_bytes_per_second", "Combined download speed; 0 when idle.")
+	m.downloadETA = gauge("lorehouse_download_eta_seconds", "Longest estimated time left among active, unpaused downloads.")
+	m.downloadRatio = gauge("lorehouse_download_progress_ratio", "Fraction of bytes complete across active downloads.")
 	m.diskFree = gauge("lorehouse_disk_free_bytes", "Free space in the data directory.")
 	m.lastRun = gauge("lorehouse_update_last_run_timestamp_seconds", "When the last update run finished.")
 	m.lastRunOK = gauge("lorehouse_update_last_run_success", "1 if the last update run succeeded, else 0.")

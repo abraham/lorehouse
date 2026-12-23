@@ -4,10 +4,7 @@ import { ApiError, request } from '../../lib/api';
 import { page } from '../../lib/location';
 import { send } from '../../lib/session.svelte';
 
-export type UpdaterStatus = {
-  running: boolean;
-  trigger?: string;
-  started_at?: string;
+export type PackStatus = {
   pack?: string;
   file?: string;
   phase?: string;
@@ -16,6 +13,13 @@ export type UpdaterStatus = {
   bytes_per_sec?: number;
   eta_seconds?: number;
   paused?: boolean;
+};
+
+export type UpdaterStatus = PackStatus & {
+  running: boolean;
+  trigger?: string;
+  started_at?: string;
+  active?: PackStatus[];
   next_run?: string;
 };
 

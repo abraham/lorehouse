@@ -49,20 +49,8 @@ func (u *Updater) run(ctx context.Context, trigger string) ([]PackResult, error)
 	// Every return after StartRun goes through FinishRun below, so no run stays "running".
 	pins, runErr := u.cfg.Store.Pins(ctx)
 	if runErr == nil {
-		seen := map[settings.Pack]bool{}
-		for ctx.Err() == nil {
-			// Reread the list for each pack, so one added during the run
-			// is downloaded by it. Clear added first, to not miss a later one.
-			u.added.Store(false)
-			packs := u.cfg.Settings.Get().Packs
-			i := slices.IndexFunc(packs, func(p settings.Pack) bool { return !seen[p] })
-			if i < 0 {
-				break
-			}
-			p := packs[i]
-			seen[p] = true
-			r := u.updatePack(ctx, s, p, pins)
-			results = append(results, r)
+		results = u.updatePacks(ctx, s, pins)
+		for _, r := range results {
 			total += r.Bytes
 			switch r.Outcome {
 			case "failed":
@@ -106,6 +94,59 @@ func (u *Updater) run(ctx context.Context, trigger string) ([]PackResult, error)
 	return results, runErr
 }
 
+func (u *Updater) updatePacks(ctx context.Context, s settings.Settings, pins map[string]bool) []PackResult {
+	type completed struct {
+		slot, index int
+		result      PackResult
+	}
+	done := make(chan completed, parallelPacks)
+	seen := map[settings.Pack]bool{}
+	var results []PackResult
+	inFlight := 0
+	stop := ctx.Done()
+	for {
+		if ctx.Err() == nil && inFlight < parallelPacks {
+			// Clear before reading settings so an addition we miss wakes this run or starts the next.
+			u.added.Store(false)
+			for _, pack := range u.cfg.Settings.Get().Packs {
+				if seen[pack] {
+					continue
+				}
+				seen[pack] = true
+				p := &packUpdate{u: u, status: PackStatus{Pack: pack.String(), Phase: "catalog"}, finished: make(chan struct{})}
+				u.mu.Lock()
+				slot := slices.Index(u.active[:], nil)
+				u.active[slot] = p
+				u.mu.Unlock()
+				index := len(results)
+				results = append(results, PackResult{})
+				inFlight++
+				go func() {
+					done <- completed{slot, index, p.updatePack(ctx, s, pack, pins)}
+				}()
+				if inFlight == parallelPacks {
+					break
+				}
+			}
+		}
+		if inFlight == 0 {
+			return results
+		}
+		select {
+		case r := <-done:
+			u.mu.Lock()
+			close(u.active[r.slot].finished)
+			u.active[r.slot] = nil
+			u.mu.Unlock()
+			results[r.index] = r.result
+			inFlight--
+		case <-u.wake:
+		case <-stop:
+			stop = nil // drain every worker before finishing the run
+		}
+	}
+}
+
 // staleAfter is how long a partial download that isn't a current target is kept.
 const staleAfter = 7 * 24 * time.Hour
 
@@ -138,9 +179,10 @@ func errorSummary(rs []PackResult) string {
 	return strings.Join(errs, "; ")
 }
 
-func (u *Updater) updatePack(ctx context.Context, s settings.Settings, p settings.Pack, pins map[string]bool) (res PackResult) {
-	res = PackResult{Pack: p.String()}
-	log := u.cfg.Log.With("pack", p.String())
+func (p *packUpdate) updatePack(ctx context.Context, s settings.Settings, pack settings.Pack, pins map[string]bool) (res PackResult) {
+	u := p.u
+	res = PackResult{Pack: pack.String()}
+	log := u.cfg.Log.With("pack", pack.String())
 	fail := func(err error) PackResult {
 		res.Outcome, res.Error = "failed", err.Error()
 		if ctx.Err() != nil {
@@ -148,26 +190,29 @@ func (u *Updater) updatePack(ctx context.Context, s settings.Settings, p setting
 		} else {
 			log.Error("pack update failed", "err", err)
 			u.cfg.Notifier.Send(ctx, notify.Event{Kind: notify.Failure, Title: "Lorehouse update failed",
-				Message: fmt.Sprintf("%s: %v", p, err)})
+				Message: fmt.Sprintf("%s: %v", pack, err)})
 		}
 		return res
 	}
-	u.setStatus(func(st *Status) { st.Pack, st.File, st.Phase, st.Done, st.Total = p.String(), "", "catalog", 0, 0 })
-
-	rel, err := opds.FetchRelease(ctx, u.cfg.Client, s.Catalog, p.Name, p.Flavour)
+	rel, err := opds.FetchRelease(ctx, u.cfg.Client, s.Catalog, pack.Name, pack.Flavour)
 	if err != nil {
 		return fail(err)
 	}
 	res.File = rel.File
+	if err := p.claimFile(ctx, rel.File); err != nil {
+		return fail(err)
+	}
 	lib, err := u.cfg.Library.Read()
 	if err != nil {
 		return fail(err)
 	}
 
-	if libraryHas(lib, rel.File) {
-		res.Outcome = "current"
-	} else {
-		installed, skip, err := u.install(ctx, s, rel, log)
+	current := libraryHas(lib, rel.File)
+	final := filepath.Join(u.cfg.ZimDir, rel.File)
+	var downloaded int64
+	if !current {
+		var skip string
+		downloaded, skip, err = p.prepare(ctx, s, rel, final, log)
 		if errors.Is(err, errCancelled) {
 			res.Outcome = "cancelled" // an admin's choice, not a failure; nothing is pruned
 			return res
@@ -179,16 +224,54 @@ func (u *Updater) updatePack(ctx context.Context, s settings.Settings, p setting
 			res.Outcome, res.Error = "skipped_space", skip
 			return res // never prune when the new version isn't in place
 		}
-		res.Outcome, res.Bytes = "installed", installed
+	}
+
+	u.libraryMu.Lock()
+	defer u.libraryMu.Unlock()
+	if ctx.Err() != nil {
+		return fail(ctx.Err())
+	}
+	res.Outcome = "current"
+	if !current {
+		if err := p.register(ctx, rel, final, log); err != nil {
+			return fail(err)
+		}
+		res.Outcome, res.Bytes = "installed", downloaded
 		u.cfg.Notifier.Send(ctx, notify.Event{Kind: notify.NewVersion, Title: "New version installed",
-			Message: fmt.Sprintf("%s: %s is ready", p, rel.File)})
+			Message: fmt.Sprintf("%s: %s is ready", pack, rel.File)})
 	}
 
 	// The newest catalog version is registered, so older ones can go.
-	pruned, err := u.prune(ctx, s, rel, pins, log)
+	pruned, err := p.prune(ctx, s, rel, pins, log)
 	res.Pruned = pruned
 	if err != nil {
 		return fail(fmt.Errorf("pruning: %w", err))
 	}
 	return res
+}
+
+// claimFile prevents two catalog entries for the same file from sharing a partial download.
+func (p *packUpdate) claimFile(ctx context.Context, file string) error {
+	u := p.u
+	for {
+		u.mu.Lock()
+		var wait <-chan struct{}
+		for _, other := range u.active {
+			if other != nil && other != p && other.status.File == file {
+				wait = other.finished
+				break
+			}
+		}
+		if wait == nil {
+			p.status.File = file
+			u.mu.Unlock()
+			return nil
+		}
+		u.mu.Unlock()
+		select {
+		case <-wait:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 }
