@@ -52,6 +52,10 @@ fail() {
 }
 pass() { echo "ok   $*"; }
 
+# Search captured output (grep ... <<<"$out"), never `curl | grep -q`: grep -q
+# exits at the first match, curl then fails to write the rest, and pipefail
+# turns the match into a failure.
+
 # expect STATUS PATH [HEADER_REGEX] [BODY_REGEX]
 expect() {
   local want=$1 path=$2 header=${3:-} body=${4:-} out headers code
@@ -59,7 +63,7 @@ expect() {
   headers=$(curl -s -D - -o "$out" "$base$path")
   code=$(printf '%s' "$headers" | awk 'NR==1 { print $2 }')
   [ "$code" = "$want" ] || fail "$path: status $code, want $want"
-  if [ -n "$header" ] && ! printf '%s' "$headers" | grep -qiE "$header"; then
+  if [ -n "$header" ] && ! grep -qiE "$header" <<<"$headers"; then
     fail "$path: no header matching /$header/ in:"$'\n'"$headers"
   fi
   if [ -n "$body" ] && ! grep -qE "$body" "$out"; then
@@ -79,7 +83,8 @@ pass "ready"
 expect 200 /healthz '' '"ok"'
 expect 200 / "content-security-policy: default-src 'self'" '<div id="app">'
 expect 200 /wiki/wikipedia_en_knots_maxi/Bowline 'cache-control: no-cache'
-asset=$(curl -fs "$base/" | grep -oE '/assets/[^"]+\.js' | head -1)
+index=$(curl -fs "$base/") || fail "/: no answer"
+asset=$(grep -oE '/assets/[^"]+\.js' <<<"$index" | head -1) || true
 [ -n "$asset" ] || fail "no JS asset referenced by index.html"
 expect 200 "$asset" 'cache-control: public, max-age=31536000, immutable'
 [ "$(curl -s -H 'Accept-Encoding: br' -o /dev/null -w '%header{content-encoding}' "$base$asset")" = br ] ||
@@ -88,7 +93,7 @@ pass "brotli $asset"
 expect 404 /random
 # Content API. The title index builds in the background after startup.
 for i in $(seq 1 30); do
-  curl -fs "$base/api/v1/collections" | grep -q '"title_index":true' && break
+  grep -q '"title_index":true' <<<"$(curl -fs "$base/api/v1/collections")" && break
   [ "$i" = 30 ] && fail "title index not built after 30s"
   sleep 1
 done
@@ -107,11 +112,11 @@ rpc() {
 }
 init='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"smoke","version":"1"}}}'
 out=$(rpc "$init")
-printf '%s' "$out" | grep -q '"serverInfo":{"name":"lorehouse"' || fail "/mcp initialize: $out"
-printf '%s' "$out" | grep -qi '^mcp-session-id' && fail "/mcp issued a session id"
+grep -q '"serverInfo":{"name":"lorehouse"' <<<"$out" || fail "/mcp initialize: $out"
+grep -qi '^mcp-session-id' <<<"$out" && fail "/mcp issued a session id"
 pass "200 /mcp initialize"
 out=$(rpc '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_summary","arguments":{"collection":"wikipedia_en_knots_maxi","path":"Bowline"}}}')
-printf '%s' "$out" | grep -q 'The bowline' || fail "/mcp get_summary: $out"
+grep -q 'The bowline' <<<"$out" || fail "/mcp get_summary: $out"
 pass "200 /mcp get_summary"
 code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$base/mcp" -H 'Content-Type: application/json' \
   -H 'Accept: application/json, text/event-stream' -H 'Origin: https://evil.example' --data "$init")
@@ -131,12 +136,14 @@ expect 404 /kiwix/viewer
 # Sign-in isn't configured in this run: the public site works, accounts answer 503.
 expect 503 /api/me '' 'sign_in_not_configured'
 expect 405 /auth/logout
-if curl -s -D - -o /dev/null "$base/kiwix/content/$zim/Bowline" | grep -qi 'allow-same-origin'; then
+headers=$(curl -s -D - -o /dev/null "$base/kiwix/content/$zim/Bowline")
+if grep -qi 'allow-same-origin' <<<"$headers"; then
   fail "proxied content allows same-origin"
 fi
 pass "no allow-same-origin"
 
-curl -fs "http://127.0.0.1:$metrics_port/metrics" | grep -q '^lorehouse_kiwix_up 1' || fail "metrics: lorehouse_kiwix_up is not 1"
+metrics=$(curl -fs "http://127.0.0.1:$metrics_port/metrics") || fail "metrics: no answer"
+grep -q '^lorehouse_kiwix_up 1' <<<"$metrics" || fail "metrics: lorehouse_kiwix_up is not 1"
 pass "metrics"
 
 for i in $(seq 1 30); do
