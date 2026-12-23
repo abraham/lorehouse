@@ -48,7 +48,7 @@ func (p *packUpdate) prepare(ctx context.Context, s settings.Settings, rel opds.
 	}
 	if !reserved {
 		need := size + minFree
-		msg := fmt.Sprintf("not enough space for %s: need %s, have %s", rel.File, humanBytes(need), humanBytes(int64(free)))
+		msg := fmt.Sprintf("not enough space for %s: need %s, have %s", rel.File, humanBytes(need), humanBytes(free))
 		log.Warn(msg)
 		u.cfg.Notifier.Send(ctx, notify.Event{Kind: notify.LowDisk, Title: "Lorehouse is low on disk space", Message: msg})
 		return 0, msg, nil
