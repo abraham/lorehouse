@@ -3,6 +3,7 @@
   import { admin, bytes, loadStatus, saveSettings, type AdminCollection } from './state.svelte';
 
   let notice = $state('');
+  let failed = $state(false);
   // The saved value until edited; a save brings back the server's.
   let keep = $derived(admin.settings?.keep ?? 0);
 
@@ -18,13 +19,29 @@
 
   async function act(fn: () => Promise<unknown>, done: string) {
     notice = '';
+    failed = false;
     try {
       await fn();
       notice = done;
       await loadStatus();
     } catch (err) {
-      notice = err instanceof Error ? err.message : String(err);
+      fail(err instanceof Error ? err.message : String(err));
     }
+  }
+
+  function fail(why: string) {
+    notice = why;
+    failed = true;
+  }
+
+  // The server refuses to delete during an update, so don't ask to confirm it.
+  async function remove(b: AdminCollection) {
+    if (admin.status?.updater?.running) {
+      fail(`Can’t delete ${b.file} while an update is running. Try again when it’s done.`);
+      return;
+    }
+    if (!confirm(`Delete ${b.file}? Bookmarks to it open the newest version instead.`)) return;
+    await act(() => send('DELETE', `/api/admin/versions/${path(b)}`), `Deleted ${b.file}.`);
   }
 
   const path = (b: AdminCollection) => encodeURIComponent(b.file);
@@ -56,8 +73,6 @@
     more version.
   </p>
 </section>
-
-{#if notice}<p role="status">{notice}</p>{/if}
 
 {#each groups as versions (versions[0].name + versions[0].flavour)}
   <section class="card">
@@ -108,14 +123,7 @@
                 Rebuild index
               </button>
               {#if !(b.latest && b.configured)}
-                <button
-                  class="link danger"
-                  onclick={() =>
-                    confirm(`Delete ${b.file}? Bookmarks to it open the newest version instead.`) &&
-                    act(() => send('DELETE', `/api/admin/versions/${path(b)}`), `Deleted ${b.file}.`)}
-                >
-                  Delete
-                </button>
+                <button class="link danger" onclick={() => remove(b)}>Delete</button>
               {/if}
             </td>
           </tr>
@@ -127,7 +135,27 @@
   <p class="muted">No collections are installed. <a href="/settings/packs">Add a pack</a>, then update.</p>
 {/each}
 
+{#if notice}<p class={['notice', { error: failed }]} role={failed ? 'alert' : 'status'}>{notice}</p>{/if}
+
 <style>
+  /* Stays in view however far down the list the button is. */
+  .notice {
+    position: sticky;
+    bottom: 1rem;
+    z-index: 5;
+    margin: 0;
+    padding: 0.7rem 1rem;
+    border: 1px solid var(--border);
+    border-radius: 0.5rem;
+    background: var(--card);
+    box-shadow: 0 2px 10px var(--shadow);
+    overflow-wrap: anywhere;
+  }
+
+  .notice.error {
+    border-color: currentColor;
+  }
+
   .keep {
     width: 5rem;
   }
