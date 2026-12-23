@@ -130,13 +130,43 @@ test('deleting a version asks first', async () => {
   expect(f.to('DELETE', path)).toHaveLength(1);
 });
 
+test('deleting during an update says why it can’t, without asking', async () => {
+  const confirm = vi.fn(() => true);
+  vi.stubGlobal('confirm', confirm);
+  const { f, screen } = setup([latest, old]);
+  admin.status!.updater = { running: true };
+  const s = await screen;
+  await s.getByRole('button', { name: 'Delete' }).click();
+  await expect
+    .element(s.getByRole('alert'))
+    .toHaveTextContent(`Can’t delete ${old.file} while an update is running. Try again when it’s done.`);
+  expect(confirm).not.toHaveBeenCalled();
+  expect(f.calls).toHaveLength(0);
+});
+
+test('a refused delete far down the list shows why in view', async () => {
+  vi.stubGlobal('confirm', () => true);
+  const many = Array.from({ length: 40 }, (_, i) =>
+    adminCollectionFixture({ collection: `p${i}`, file: `p${i}.zim`, name: `p${i}`, configured: false }),
+  );
+  const error = "an update is running; try again when it's done";
+  const { screen } = setup(many, { 'DELETE /api/admin/versions/p20.zim': json({ error }, 409) });
+  const s = await screen;
+  await s.getByRole('button', { name: 'Delete' }).nth(20).click();
+  const alert = s.getByRole('alert');
+  await expect.element(alert).toHaveTextContent(error);
+  const { top, bottom } = alert.element().getBoundingClientRect();
+  expect(top).toBeGreaterThanOrEqual(0);
+  expect(bottom).toBeLessThanOrEqual(innerHeight);
+});
+
 test('a failed action shows why', async () => {
   const { f, screen } = setup([latest], {
     [`POST /api/admin/versions/${latest.file}/pin`]: json({ error: 'not found' }, 404),
   });
   const s = await screen;
   await s.getByRole('button', { name: 'Pin' }).click();
-  await expect.element(s.getByRole('status')).toHaveTextContent('not found');
+  await expect.element(s.getByRole('alert')).toHaveTextContent('not found');
   expect(f.to('GET', '/api/admin/status')).toHaveLength(0);
 });
 
@@ -148,10 +178,10 @@ test('a failure that isn’t an Error, cleared by the next action', async () => 
   });
   const s = await screen;
   await s.getByRole('button', { name: 'Pin' }).click();
-  await expect.element(s.getByRole('status')).toHaveTextContent('offline');
+  await expect.element(s.getByRole('alert')).toHaveTextContent('offline');
   mockFetch({ [`POST /api/admin/index/${latest.file}/rebuild`]: pending });
   await s.getByRole('button', { name: 'Rebuild index' }).click();
-  await expect.element(s.getByRole('status')).not.toBeInTheDocument();
+  await expect.element(s.getByRole('alert')).not.toBeInTheDocument();
 });
 
 test('no collections yet', async () => {
@@ -191,6 +221,6 @@ test('a refused retention shows why and keeps the edit', async () => {
   const keep = s.getByRole('spinbutton', { name: 'Versions to keep per pack' });
   await keep.fill('7');
   await s.getByRole('button', { name: 'Save' }).click();
-  await expect.element(s.getByRole('status')).toHaveTextContent('keep must be at least 1');
+  await expect.element(s.getByRole('alert')).toHaveTextContent('keep must be at least 1');
   await expect.element(keep).toHaveValue(7);
 });
