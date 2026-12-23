@@ -30,11 +30,12 @@ Old versions are pruned only when the newest version is installed, so a failed d
 Lowering `keep` takes effect on the next run. Files you add to `zim/` by hand are pruned only if they belong to a
 configured pack (same name, flavour and language in the ZIM's metadata); pin a version to keep it.
 
-Admins watch and steer updates in **Settings**: **Update now**, and **Pause**, **Resume** or **Cancel** the download in
-progress (cancelling deletes what was downloaded; the next run starts that file afresh). Only one run happens at a time;
-a pack added during a run is downloaded by that run, after the others. A pause doesn't outlast a restart.
+Only one update run happens at a time, but it can download up to two packs at once if there's enough free disk space.
+A pack added during a run can start as soon as a slot is free. In **Settings**, admins can start an update with
+**Update now** and **Pause**, **Resume** or **Cancel** each download independently. Cancelling deletes the partial file;
+the next run starts that file afresh. A pause doesn't outlast a restart.
 
-`bandwidth_limit_mbps` caps the download speed, and downloads pause during `quiet_hours`. After a run, partial
+`bandwidth_limit_mbps` caps the combined download speed, and all downloads pause during `quiet_hours`. After a run, partial
 downloads untouched for seven days are deleted, except the one for a pack's newest version, which resumes whenever
 there's space.
 
@@ -115,9 +116,9 @@ binding them to a monitoring network. Besides the HTTP, rate-limit, kiwix-serve 
 | `lorehouse_update_last_run_success`           | 1 if the last run succeeded, 0 if it failed or a pack was skipped for space. Absent until the first run. |
 | `lorehouse_update_last_run_timestamp_seconds` | When the last run finished. Absent until the first run.                                                  |
 | `lorehouse_download_bytes_total`              | Bytes downloaded.                                                                                        |
-| `lorehouse_download_bytes_per_second`         | Current speed; 0 when idle.                                                                              |
-| `lorehouse_download_progress_ratio`           | Fraction of the current download done.                                                                   |
-| `lorehouse_download_eta_seconds`              | Time left for the current download.                                                                      |
+| `lorehouse_download_bytes_per_second`         | Combined download speed; 0 when idle.                                                                    |
+| `lorehouse_download_progress_ratio`           | Fraction of bytes complete across active downloads.                                                      |
+| `lorehouse_download_eta_seconds`              | Longest estimated time left among active, unpaused downloads.                                            |
 | `lorehouse_disk_free_bytes`                   | Free space in `/data`.                                                                                   |
 | `lorehouse_collections_installed`             | ZIM files in the library.                                                                                |
 | `lorehouse_kiwix_up`                          | 1 while kiwix-serve is healthy.                                                                          |

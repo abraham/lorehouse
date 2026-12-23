@@ -41,7 +41,7 @@
     <label>
       Bandwidth limit (Mbit/s)
       <input type="number" min="0" step="1" bind:value={bandwidthMbps} />
-      <span class="hint">0 for no limit. Applies at once, also to a download in progress.</span>
+      <span class="hint">0 for no limit. Applies at once and is shared by all active downloads.</span>
     </label>
     <label>
       Quiet hours

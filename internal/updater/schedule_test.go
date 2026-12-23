@@ -198,6 +198,9 @@ func TestAddingAPackDuringARun(t *testing.T) {
 	waitUntil(t, "the download to stall", func() bool { return e.stalled.Load() && e.u.downloading("p_maxi_2026-03.zim") })
 
 	e.setPacks(pack("p", "maxi"), pack("q", "maxi"))
+	waitUntil(t, "the new pack to install while the first is stalled", func() bool {
+		return slices.Contains(e.lib.files(), "q_maxi_2026-03.zim")
+	})
 	if err := e.u.Cancel("p_maxi_2026-03.zim"); err != nil {
 		t.Fatal(err)
 	}

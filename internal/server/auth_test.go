@@ -103,7 +103,7 @@ func (f *fakeUpdater) Trigger(trigger string) error {
 func (f *fakeUpdater) Status() updater.Status {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return updater.Status{Running: f.busy, Pack: "p (maxi)"}
+	return updater.Status{Running: f.busy, PackStatus: updater.PackStatus{Pack: "p (maxi)"}}
 }
 
 type env struct {

@@ -41,8 +41,8 @@ Open your `PUBLIC_URL`, sign in as an admin, and choose packs under **Settings**
 **Without sign-in:** skip step 3, delete the `OIDC_*` lines from `.env`, and remove the `secrets:` entries from
 `compose.yaml`. Everyone can still read and search, but there are no accounts, so there's no Settings page either.
 
-**Storage:** English Wikipedia with images is about 120 GB per version. Two versions plus one download in progress
-peak at roughly 400 GB, so plan for 1 TB on an SSD.
+**Storage:** English Wikipedia with images is about 120 GB per version. Two retained versions plus its next download
+take roughly 400 GB. Up to two packs can download at once, so budget space for both and plan for 1 TB on an SSD.
 
 ## Documentation
 

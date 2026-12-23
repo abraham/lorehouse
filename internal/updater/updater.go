@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/robfig/cron/v3"
+	"golang.org/x/time/rate"
 
 	"github.com/abraham/lorehouse/internal/disk"
 	"github.com/abraham/lorehouse/internal/kiwix"
@@ -103,18 +104,24 @@ var ErrBusy = errors.New("an update is already running")
 
 // Status is the live state shown in Settings.
 type Status struct {
-	Running     bool      `json:"running"`
-	Trigger     string    `json:"trigger,omitempty"`
-	StartedAt   time.Time `json:"started_at,omitzero"`
-	Pack        string    `json:"pack,omitempty"`
-	File        string    `json:"file,omitempty"`
-	Phase       string    `json:"phase,omitempty"` // catalog, download, index, register, prune
-	Done        int64     `json:"done,omitempty"`
-	Total       int64     `json:"total,omitempty"`
-	BytesPerSec float64   `json:"bytes_per_sec,omitempty"`
-	ETASeconds  float64   `json:"eta_seconds,omitempty"`
-	Paused      bool      `json:"paused,omitempty"` // an admin paused the download
-	NextRun     time.Time `json:"next_run,omitzero"`
+	Running    bool         `json:"running"`
+	Trigger    string       `json:"trigger,omitempty"`
+	StartedAt  time.Time    `json:"started_at,omitzero"`
+	PackStatus              // summary of one active pack for older clients
+	Active     []PackStatus `json:"active,omitempty"`
+	NextRun    time.Time    `json:"next_run,omitzero"`
+}
+
+// PackStatus tracks one pack being processed within a run.
+type PackStatus struct {
+	Pack        string  `json:"pack,omitempty"`
+	File        string  `json:"file,omitempty"`
+	Phase       string  `json:"phase,omitempty"`
+	Done        int64   `json:"done,omitempty"`
+	Total       int64   `json:"total,omitempty"`
+	BytesPerSec float64 `json:"bytes_per_sec,omitempty"`
+	ETASeconds  float64 `json:"eta_seconds,omitempty"`
+	Paused      bool    `json:"paused,omitempty"` // an admin paused the download
 }
 
 // PackResult is one pack's outcome, stored with the run.
@@ -127,26 +134,36 @@ type PackResult struct {
 	Error   string   `json:"error,omitempty"`
 }
 
+const parallelPacks = 2
+
+type packUpdate struct {
+	u         *Updater
+	status    PackStatus
+	finished  chan struct{}
+	reserved  int64
+	cancel    context.CancelFunc
+	cancelled bool
+	lastDone  int64
+	lastAt    time.Time
+}
+
 type Updater struct {
 	cfg     Config
 	running atomic.Bool
 	wg      sync.WaitGroup
-	paused  atomic.Bool // the current download waits, as in quiet hours
 	added   atomic.Bool // a pack was added that no run has seen yet
+	wake    chan struct{}
 
-	dlMu      sync.Mutex
-	dlFile    string             // the file being downloaded, or ""
-	dlCancel  context.CancelFunc // stops it
-	cancelled bool               // an admin cancelled it
+	libraryMu sync.Mutex // serialize installation and pruning
 
-	mu       sync.Mutex
-	status   Status
-	base     context.Context
-	cron     *cron.Cron
-	cronID   cron.EntryID
-	packs    []settings.Pack // as of the last settings change, to notice added ones
-	lastDone int64
-	lastAt   time.Time
+	mu      sync.Mutex // also guards active pack state and the shared limiter
+	status  Status
+	active  [parallelPacks]*packUpdate
+	limiter *rate.Limiter
+	base    context.Context
+	cron    *cron.Cron
+	cronID  cron.EntryID
+	packs   []settings.Pack // as of the last settings change, to notice added ones
 }
 
 func New(cfg Config) *Updater {
@@ -167,13 +184,21 @@ func New(cfg Config) *Updater {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	return &Updater{cfg: cfg, base: context.Background()}
+	return &Updater{cfg: cfg, base: context.Background(), wake: make(chan struct{}, 1)}
 }
 
 func (u *Updater) Status() Status {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	s := u.status
+	for _, p := range u.active {
+		if p != nil {
+			s.Active = append(s.Active, p.status)
+			if s.Pack == "" || (s.Phase != "download" && p.status.Phase == "download") {
+				s.PackStatus = p.status
+			}
+		}
+	}
 	if u.cron != nil {
 		s.NextRun = u.cron.Entry(u.cronID).Next
 	}
@@ -186,27 +211,66 @@ func (u *Updater) setStatus(f func(*Status)) {
 	u.mu.Unlock()
 }
 
-func (u *Updater) progress(done, total int64) {
+func (p *packUpdate) setPhase(phase string) {
+	p.u.mu.Lock()
+	p.status.Phase = phase
+	p.u.mu.Unlock()
+}
+
+func (p *packUpdate) progress(done, total int64) {
+	u := p.u
 	now := u.cfg.Now()
 	u.mu.Lock()
-	elapsed := now.Sub(u.lastAt)
+	defer u.mu.Unlock()
+	elapsed := now.Sub(p.lastAt)
 	if elapsed < time.Second && done < total {
-		u.mu.Unlock()
 		return
 	}
-	delta := max(done-u.lastDone, 0)
+	delta := max(done-p.lastDone, 0)
 	speed := float64(delta) / max(elapsed.Seconds(), 0.001)
-	if u.status.BytesPerSec > 0 {
-		speed = 0.3*speed + 0.7*u.status.BytesPerSec
+	if p.status.BytesPerSec > 0 {
+		speed = 0.3*speed + 0.7*p.status.BytesPerSec
 	}
 	eta := 0.0
 	if speed > 0 {
 		eta = float64(total-done) / speed
 	}
-	u.status.Done, u.status.Total, u.status.BytesPerSec, u.status.ETASeconds = done, total, speed, eta
-	u.lastDone, u.lastAt = done, now
-	u.mu.Unlock()
-	if u.cfg.Metrics != nil {
-		u.cfg.Metrics.DownloadProgress(delta, done, total, speed, eta)
+	p.status.Done, p.status.Total, p.status.BytesPerSec, p.status.ETASeconds = done, total, speed, eta
+	p.lastDone, p.lastAt = done, now
+	u.downloadMetrics(delta)
+}
+
+// downloadMetrics is called with u.mu held so concurrent progress can't publish stale totals.
+func (u *Updater) downloadMetrics(delta int64) {
+	if u.cfg.Metrics == nil {
+		return
 	}
+	var done, total int64
+	var speed, eta float64
+	for _, p := range u.active {
+		if p == nil || p.cancel == nil {
+			continue
+		}
+		done += p.status.Done
+		total += p.status.Total
+		if !p.status.Paused && p.status.Done < p.status.Total {
+			speed += p.status.BytesPerSec
+			eta = max(eta, p.status.ETASeconds)
+		}
+	}
+	u.cfg.Metrics.DownloadProgress(delta, done, total, speed, eta)
+}
+
+func (u *Updater) downloadLimiter() *rate.Limiter {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	limit := rate.Limit(u.cfg.Settings.Get().BandwidthLimitMbps * 125_000)
+	if limit <= 0 {
+		u.limiter = nil
+	} else if u.limiter == nil {
+		u.limiter = rate.NewLimiter(limit, downloadChunk)
+	} else if u.limiter.Limit() != limit {
+		u.limiter.SetLimit(limit)
+	}
+	return u.limiter
 }
