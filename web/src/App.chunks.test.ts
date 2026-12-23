@@ -9,7 +9,7 @@ import { mockFetch } from './test/fetch';
 import { meFixture } from './test/fixtures';
 
 test('My library loads on demand', async () => {
-  Object.assign(session, { status: 'signed-in', me: meFixture() });
+  session.set(meFixture());
   mockFetch({ 'GET /api/me/bookmarks': { bookmarks: [], total: 0 } });
   navigate('/me');
   const screen = await render(App);

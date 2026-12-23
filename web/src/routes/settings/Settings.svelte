@@ -22,6 +22,13 @@
     { path: '/settings/mcp', label: 'MCP', page: MCP },
     { path: '/settings/logs', label: 'Logs & audit', page: Logs },
   ];
+  const live = {
+    initial: ['Offline', 'Live updates not connected'],
+    pending: ['Connecting…', 'Live updates connecting'],
+    success: ['Live', 'Live updates connected'],
+    failure: ['Offline', 'Live updates reconnecting'],
+  };
+  const [liveLabel, liveTitle] = $derived(live[admin.stream.status]);
   const tab = $derived(route.path.replace(/\/$/, '') || '/settings');
   const current = $derived(tabs.find((t) => t.path === tab));
 
@@ -37,19 +44,13 @@
 <div class="page">
   <div class="title">
     <h1>Settings</h1>
-    <span
-      class={['live', { on: admin.live }]}
-      title={admin.live ? 'Live updates connected' : 'Live updates reconnecting'}
-    >
-      {admin.live ? 'Live' : 'Offline'}
-    </span>
+    <span class={['live', { on: admin.stream.status === 'success' }]} title={liveTitle}>{liveLabel}</span>
   </div>
   <nav class="tabs" aria-label="Settings">
     {#each tabs as t (t.path)}
       <a href={t.path} aria-current={tab === t.path ? 'page' : undefined}>{t.label}</a>
     {/each}
   </nav>
-  {#if admin.error}<p class="error" role="alert">{admin.error}</p>{/if}
   {#if current}
     <current.page />
   {:else}

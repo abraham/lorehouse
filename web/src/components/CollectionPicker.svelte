@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { collectionName, collectionsByLanguage } from '../lib/collections.svelte';
+  import { collectionName, collectionsByLanguage, library } from '../lib/collections.svelte';
 
   let {
     value = $bindable(''),
@@ -13,6 +13,9 @@
   <span class={{ 'visually-hidden': !showLabel }}>{label}</span>
   <select bind:value>
     {#if all}<option value="">{all}</option>{/if}
+    {#if !library.data}
+      <option disabled>{library.error ? 'Couldn’t load the collections' : 'Loading…'}</option>
+    {/if}
     {#each collectionsByLanguage() as [language, collections] (language)}
       <optgroup label={language}>
         {#each collections as b (b.collection)}

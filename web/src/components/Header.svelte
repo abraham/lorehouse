@@ -1,19 +1,16 @@
 <script lang="ts">
   import { dismissible } from '../lib/dismiss';
+  import { Action } from '../lib/remote.svelte';
   import { loginURL, route } from '../lib/router.svelte';
   import { session, signOut } from '../lib/session.svelte';
   import SearchBox from './SearchBox.svelte';
 
   let { query = '' }: { query?: string } = $props();
-  let notice = $state('');
+  const signingOut = new Action();
   let menu: HTMLDetailsElement | undefined = $state();
-  const who = $derived(session.me ? session.me.name || session.me.email : '');
+  const who = $derived(session.data ? session.data.name || session.data.email : '');
   // The first character, not the first UTF-16 unit, which can be half an emoji.
   const initial = $derived(([...who][0] ?? '?').toUpperCase());
-
-  async function onSignOut() {
-    if (!(await signOut())) notice = 'Couldn’t sign out. Reload the page and try again.';
-  }
 
   $effect(() => {
     void route.path;
@@ -30,7 +27,7 @@
     <div class="search"><SearchBox value={query} /></div>
   {/if}
   <nav aria-label="Account">
-    {#if session.status === 'signed-in' && session.me}
+    {#if session.data}
       <details class="menu" bind:this={menu} {@attach dismissible}>
         <!-- The label starts with the visible name, for voice control. -->
         <summary aria-label="{who}, Account menu">
@@ -42,16 +39,20 @@
           <li><a href="/me/reading">Reading list</a></li>
           <li><a href="/me/history">History</a></li>
           <li><a href="/me/account">Account</a></li>
-          {#if session.me.is_admin}<li><a href="/settings">Settings</a></li>{/if}
-          <li><button class="link" onclick={onSignOut}>Sign out</button></li>
+          {#if session.data.is_admin}<li><a href="/settings">Settings</a></li>{/if}
+          <li>
+            <button class="link" onclick={() => signingOut.perform(signOut)} disabled={signingOut.pending}>
+              {signingOut.pending ? 'Signing out…' : 'Sign out'}
+            </button>
+          </li>
         </ul>
       </details>
-    {:else if session.status === 'signed-out'}
+    {:else if session.data === null}
       <a class="signin" href={loginURL()}>Sign in</a>
     {/if}
   </nav>
 </header>
-{#if notice}<p class="notice" role="alert">{notice}</p>{/if}
+{#if signingOut.error}<p class="notice" role="alert">{signingOut.error.message}</p>{/if}
 
 <style>
   header {

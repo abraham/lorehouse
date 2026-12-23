@@ -1,21 +1,21 @@
 <script lang="ts">
   import { formatTime, request } from '../../lib/api';
+  import { Action, Remote } from '../../lib/remote.svelte';
   import { send, session } from '../../lib/session.svelte';
   import type { HistoryEntry } from '../../lib/types';
+  import ActionStatus from '../../components/ActionStatus.svelte';
+  import RemoteContent from '../../components/RemoteContent.svelte';
 
   const pageSize = 100;
-  let entries = $state<HistoryEntry[]>([]);
-  let paused = $state(false);
-  let more = $state(false);
-  let loaded = $state(false);
-  let error = $state('');
-  let loading = $state(false);
+  const history = new Remote<{ entries: HistoryEntry[]; paused: boolean; more: boolean }>();
+  const action = new Action();
+  const entries = $derived(history.data?.entries ?? []);
+  const paused = $derived(history.data?.paused ?? false);
   let filter = $state('');
 
-  // The next page starts after the last entry shown; several views can share a second.
-  async function load(after?: HistoryEntry) {
-    loading = true;
-    try {
+  // The next page starts after the last entry; several views can share a second.
+  function load(after?: HistoryEntry) {
+    return history.run(async (signal) => {
       const q = new URLSearchParams({ limit: String(pageSize) });
       if (after) {
         q.set('before', String(after.viewed_at));
@@ -23,19 +23,19 @@
       }
       const r = await request<{ history: HistoryEntry[]; paused: boolean }>(`/api/me/history?${q}`, {
         cache: 'no-store',
+        signal,
       });
-      entries = after ? [...entries, ...r.history] : r.history;
-      paused = r.paused;
-      more = r.history.length === pageSize;
-    } catch (err) {
-      error = err instanceof Error ? err.message : String(err);
-    }
-    loading = false;
-    loaded = true;
+      return {
+        entries: after ? [...entries, ...r.history] : r.history,
+        paused: r.paused,
+        more: r.history.length === pageSize,
+      };
+    });
   }
 
   $effect(() => {
     load();
+    return () => history.cancel();
   });
 
   function dayStart(unix: number): number {
@@ -68,83 +68,90 @@
     });
   }
 
-  async function act(fn: () => Promise<void>) {
-    error = '';
-    try {
-      await fn();
-    } catch (err) {
-      error = err instanceof Error ? err.message : String(err);
-    }
-  }
+  const keepOnly = (keep: (e: HistoryEntry) => boolean) =>
+    history.update((h) => ({ ...h, entries: h.entries.filter(keep) }));
 
   const removeEntry = (e: HistoryEntry) =>
-    act(async () => {
+    action.perform(async () => {
       await send('DELETE', `/api/me/history/${e.id}`);
-      entries = entries.filter((x) => x.id !== e.id);
+      keepOnly((x) => x.id !== e.id);
     });
 
   const removeDay = (start: number) =>
-    act(async () => {
+    action.perform(async () => {
       // Day boundaries are computed in local time, so a DST day still works.
       const next = new Date(start * 1000);
       next.setDate(next.getDate() + 1);
       const end = next.getTime() / 1000;
       await send('DELETE', `/api/me/history?from=${start}&to=${end}`);
-      entries = entries.filter((x) => x.viewed_at < start || x.viewed_at >= end);
+      keepOnly((x) => x.viewed_at < start || x.viewed_at >= end);
     });
 
-  const clearAll = () =>
-    act(async () => {
-      if (!confirm('Delete your whole history?')) return;
+  function clearAll() {
+    if (!confirm('Delete your whole history?')) return;
+    action.perform(async () => {
       await send('DELETE', '/api/me/history');
-      entries = [];
-      more = false;
-    });
+      history.update((h) => ({ ...h, entries: [], more: false }));
+    }, 'History cleared.');
+  }
 
   const togglePause = () =>
-    act(async () => {
+    action.perform(async () => {
       const r = await send<{ paused: boolean }>('PUT', '/api/me/history/paused', { paused: !paused });
-      paused = r.paused;
-      if (session.me) session.me.history_paused = r.paused;
+      history.update((h) => ({ ...h, paused: r.paused }));
+      if (session.data) session.data.history_paused = r.paused;
     });
 </script>
 
 <div class="controls">
   <input type="search" placeholder="Filter" aria-label="Filter history" bind:value={filter} />
-  <button class="secondary" onclick={togglePause} aria-pressed={paused}>
+  <button class="secondary" onclick={togglePause} aria-pressed={paused} disabled={!history.data || action.pending}>
     {paused ? 'Resume history' : 'Pause history'}
   </button>
-  {#if entries.length}<button class="secondary danger" onclick={clearAll}>Clear all</button>{/if}
+  {#if entries.length}<button class="secondary danger" onclick={clearAll} disabled={action.pending}>
+      Clear all
+    </button>{/if}
 </div>
 {#if paused}<p class="banner">History is paused: articles you read aren’t recorded.</p>{/if}
-{#if error}<p class="error" role="alert">{error}</p>{/if}
-{#if loaded && entries.length === 0}<p class="muted">No history.</p>{/if}
 
-{#each days as [start, list] (start)}
-  <section>
-    <h2>
-      {dayLabel(start)}
-      <button class="link danger small" onclick={() => removeDay(start)}>Delete day</button>
-    </h2>
-    <ul class="items">
-      {#each list as e (e.id)}
-        <li>
-          <span class="time">{formatTime(e.viewed_at)}</span>
-          <a href={e.url}>{e.title}</a>
-          <button class="link danger small" aria-label="Delete {e.title} from history" onclick={() => removeEntry(e)}>
-            ×
+<RemoteContent remote={history} what="your history" retry={() => load(entries.at(-1))} paged>
+  {#snippet children({ more })}
+    {#each days as [start, list] (start)}
+      <section>
+        <h2>
+          {dayLabel(start)}
+          <button class="link danger small" onclick={() => removeDay(start)} disabled={action.pending}>
+            Delete day
           </button>
-        </li>
-      {/each}
-    </ul>
-  </section>
-{/each}
-{#if more}
-  <!-- A second click while a page loads would add that page twice. -->
-  <button class="secondary" onclick={() => loading || load(entries[entries.length - 1])} disabled={loading}>
-    Older
-  </button>
-{/if}
+        </h2>
+        <ul class="items">
+          {#each list as e (e.id)}
+            <li>
+              <span class="time">{formatTime(e.viewed_at)}</span>
+              <a href={e.url}>{e.title}</a>
+              <button
+                class="link danger small"
+                aria-label="Delete {e.title} from history"
+                onclick={() => removeEntry(e)}
+                disabled={action.pending}
+              >
+                ×
+              </button>
+            </li>
+          {/each}
+        </ul>
+      </section>
+    {:else}
+      <p class="muted">{entries.length ? 'Nothing matches.' : 'No history.'}</p>
+    {/each}
+    {#if more}
+      <button class="secondary" onclick={() => history.pending || load(entries.at(-1))} disabled={history.pending}>
+        Older
+      </button>
+    {/if}
+  {/snippet}
+</RemoteContent>
+<ActionStatus {action} />
 
 <style>
   .controls {

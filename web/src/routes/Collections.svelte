@@ -2,10 +2,17 @@
   // Every installed collection, newest version only, grouped by language. A title
   // opens the collection's main page.
   import { formatBytes, wikiURL } from '../lib/api';
-  import { collectionName, collectionsByLanguage, library, versionDate } from '../lib/collections.svelte';
+  import {
+    collectionName,
+    collectionsByLanguage,
+    library,
+    loadCollections,
+    versionDate,
+  } from '../lib/collections.svelte';
   import type { Collection } from '../lib/types';
+  import RemoteContent from '../components/RemoteContent.svelte';
 
-  const groups = $derived(library.loaded ? collectionsByLanguage() : []);
+  const groups = $derived(collectionsByLanguage());
 
   function meta(b: Collection): string {
     const articles = `${b.article_count.toLocaleString()} ${b.article_count === 1 ? 'article' : 'articles'}`;
@@ -17,13 +24,7 @@
 
 <div class="page">
   <h1>Collections</h1>
-  {#if !library.loaded}
-    <p class="muted" aria-live="polite">Loading…</p>
-  {:else if library.error}
-    <p class="error" role="alert">The library couldn’t be loaded: {library.error}</p>
-  {:else if groups.length === 0}
-    <p class="muted">No collections are installed yet. Admins add packs in Settings.</p>
-  {:else}
+  <RemoteContent remote={library} what="the library" retry={loadCollections}>
     {#each groups as [language, collections] (language)}
       <section>
         <h2>{language}</h2>
@@ -38,8 +39,10 @@
           {/each}
         </ul>
       </section>
+    {:else}
+      <p class="muted">No collections are installed yet. Admins add packs in Settings.</p>
     {/each}
-  {/if}
+  </RemoteContent>
 </div>
 
 <style>

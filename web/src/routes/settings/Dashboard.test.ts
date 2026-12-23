@@ -2,9 +2,10 @@ import { beforeEach, expect, test, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
 import { session } from '../../lib/session.svelte';
 import { json, mockFetch, pending } from '../../test/fetch';
+import { resetAdmin } from '../../test/admin';
 import { adminCollectionFixture, meFixture, statusFixture } from '../../test/fixtures';
 import Dashboard from './Dashboard.svelte';
-import { admin, when, type Run, type Status, type UpdaterStatus } from './state.svelte';
+import { admin, loadStatus, when, type Run, type Status, type UpdaterStatus } from './state.svelte';
 
 const file = 'wiki en/all.zim';
 const encoded = encodeURIComponent(file);
@@ -34,30 +35,33 @@ const downloading = (over: Partial<UpdaterStatus> = {}): UpdaterStatus => ({
 });
 
 beforeEach(() => {
-  Object.assign(admin, {
-    status: null,
-    settings: null,
-    index: { collection: '', progress: 0 },
-    logs: [],
-    auditVersion: 0,
-    live: false,
-    error: '',
-  });
-  session.me = meFixture({ is_admin: true });
+  resetAdmin();
+  session.set(meFixture({ is_admin: true }));
 });
 
 function setup(status: Status | null, routes: Record<string, unknown> = {}) {
-  admin.status = status;
+  if (status) admin.status.set(status);
   const f = mockFetch({ 'GET /api/admin/status': status, ...routes });
   return { f, screen: render(Dashboard) };
 }
 
-test('loading, and nothing more after a loading failure', async () => {
-  const screen = await setup(null).screen;
-  await expect.element(screen.getByText('Loading…')).toBeVisible();
-  admin.error = 'down';
-  await expect.element(screen.getByText('Loading…')).not.toBeInTheDocument();
-  expect(screen.container.textContent?.trim()).toBe('');
+test('loading, then a failure with a way to try again', async () => {
+  const { screen } = setup(null);
+  const s = await screen;
+  await expect.element(s.getByText('Loading…')).toBeVisible();
+  admin.status.fail(new Error('down'));
+  await expect.element(s.getByRole('alert')).toHaveTextContent('Couldn’t load the status: down Try again');
+  await expect.element(s.getByText('Loading…')).not.toBeInTheDocument();
+  mockFetch({ 'GET /api/admin/status': statusFixture() });
+  await s.getByRole('button', { name: 'Try again' }).click();
+  await expect.element(s.getByRole('heading', { name: 'Recent runs' })).toBeVisible();
+});
+
+test('a failed refresh keeps showing the last status', async () => {
+  const s = await setup(statusFixture(), { 'GET /api/admin/status': json({ error: 'down' }, 503) }).screen;
+  await loadStatus();
+  await expect.element(s.getByRole('alert')).toHaveTextContent('Couldn’t load the status: down Try again');
+  await expect.element(s.getByRole('heading', { name: 'Recent runs' })).toBeVisible();
 });
 
 test('starting an update', async () => {
@@ -72,7 +76,7 @@ test('starting an update', async () => {
 test('a failed action shows why', async () => {
   const { f, screen } = setup(statusFixture(), { 'POST /api/admin/update': json({ error: 'already running' }, 409) });
   await (await screen).getByRole('button', { name: 'Update now' }).click();
-  await expect.element((await screen).getByRole('status')).toHaveTextContent('already running');
+  await expect.element((await screen).getByRole('alert')).toHaveTextContent('already running');
   expect(f.to('GET', '/api/admin/status')).toHaveLength(0);
 });
 
@@ -84,10 +88,12 @@ test('a failure that isn’t an Error, and the notice clears on the next action'
   });
   const s = await screen;
   await s.getByRole('button', { name: 'Update now' }).click();
-  await expect.element(s.getByRole('status')).toHaveTextContent('offline');
+  await expect.element(s.getByRole('alert')).toHaveTextContent('offline');
   mockFetch({ 'POST /api/admin/update': pending });
   await s.getByRole('button', { name: 'Update now' }).click();
-  await expect.element(s.getByRole('status')).not.toBeInTheDocument();
+  await expect.element(s.getByRole('alert')).not.toBeInTheDocument();
+  await expect.element(s.getByRole('status')).toHaveTextContent('Working…');
+  await expect.element(s.getByRole('button', { name: 'Update now' })).toBeDisabled();
 });
 
 test('a download in progress', async () => {
@@ -137,7 +143,7 @@ test('pausing and resuming the download', async () => {
   await expect.element(s.getByRole('status')).toHaveTextContent('Paused.');
   expect(f.to('POST', `/api/admin/downloads/${encoded}/pause`)).toHaveLength(1);
 
-  admin.status!.updater = downloading({ paused: true });
+  admin.status.data!.updater = downloading({ paused: true });
   await expect.element(s.getByText(/wikipedia_en_all/)).toHaveTextContent(`wikipedia_en_all · paused · ${file}`);
   await expect.element(s.getByText(/of 8.0 GB/)).toHaveTextContent('2.0 GB of 8.0 GB');
   await s.getByRole('button', { name: 'Resume' }).click();

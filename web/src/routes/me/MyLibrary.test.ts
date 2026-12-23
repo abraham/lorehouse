@@ -6,8 +6,10 @@ import { mockFetch, pending } from '../../test/fetch';
 import { meFixture } from '../../test/fixtures';
 import MyLibrary from './MyLibrary.svelte';
 
-async function open(path: string, status: typeof session.status = 'signed-in') {
-  Object.assign(session, { status, me: status === 'signed-in' ? meFixture() : null });
+async function open(path: string, state: 'checking' | 'signed-in' | 'signed-out' | 'unavailable' = 'signed-in') {
+  if (state === 'signed-in') session.set(meFixture());
+  else if (state === 'signed-out') session.set(null);
+  else if (state === 'unavailable') session.fail(new Error('sign_in_unavailable'));
   const f = mockFetch({ 'GET /api/me/bookmarks': pending, 'GET /api/me/history': pending });
   navigate(path);
   const screen = await render(MyLibrary);
@@ -22,16 +24,26 @@ test('shows Loading… while the session is checked', async () => {
   expect(f.calls).toHaveLength(0);
 });
 
-for (const status of ['signed-out', 'unavailable'] as const) {
-  test(`asks to sign in when ${status}, returning to this tab`, async () => {
-    const { screen, f } = await open('/me/reading', status);
-    await expect
-      .element(screen.getByRole('link', { name: 'Sign in' }))
-      .toHaveAttribute('href', '/auth/login?rd=%2Fme%2Freading');
-    await expect.element(screen.getByText(/to see your bookmarks, reading list and history/)).toBeVisible();
-    expect(f.calls).toHaveLength(0);
-  });
-}
+test('asks to sign in when signed out, returning to this tab', async () => {
+  const { screen, f } = await open('/me/reading', 'signed-out');
+  await expect
+    .element(screen.getByRole('link', { name: 'Sign in' }))
+    .toHaveAttribute('href', '/auth/login?rd=%2Fme%2Freading');
+  await expect.element(screen.getByText(/to see your bookmarks, reading list and history/)).toBeVisible();
+  expect(f.calls).toHaveLength(0);
+});
+
+test('says when sign-in is unavailable, and tries again', async () => {
+  const { screen } = await open('/me/account', 'unavailable');
+  await expect
+    .element(screen.getByRole('alert'))
+    .toHaveTextContent('Couldn’t load your account: sign_in_unavailable Try again');
+  await expect.element(screen.getByRole('link', { name: 'Sign in' })).not.toBeInTheDocument();
+  const f = mockFetch({ 'GET /api/me': meFixture(), 'GET /api/me/preferences': {} });
+  await screen.getByRole('button', { name: 'Try again' }).click();
+  await expect.element(screen.getByRole('navigation', { name: 'My library' })).toBeVisible();
+  await expect.poll(() => f.to('GET', '/api/me/preferences')).toHaveLength(1);
+});
 
 const tabs = [
   { path: '/me', label: 'Bookmarks', request: '/api/me/bookmarks?list=bookmarks&sort=newest&limit=50&offset=0' },

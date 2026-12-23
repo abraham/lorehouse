@@ -2,59 +2,50 @@
   // Full-text results. A search always names one collection: kiwix-serve can't
   // search collections in different languages together (the API answers 400).
   import { content } from '../lib/api';
-  import { collectionName, defaultCollection, findCollection, library } from '../lib/collections.svelte';
+  import {
+    collectionName,
+    currentCollections,
+    defaultCollection,
+    findCollection,
+    library,
+    loadCollections,
+  } from '../lib/collections.svelte';
+  import { Remote } from '../lib/remote.svelte';
   import { navigate, param, route } from '../lib/router.svelte';
   import type { SearchHit } from '../lib/types';
+  import RemoteContent from '../components/RemoteContent.svelte';
+
+  // next is where the next page starts: past every hit received, kept or not.
+  type Results = { hits: SearchHit[]; total: number; next: number };
 
   const pageSize = 20;
   const q = $derived((void route.search, param('q')));
   const urlCollection = $derived((void route.search, param('collection')));
-  const collection = $derived(library.loaded ? urlCollection || defaultCollection() : '');
-  let hits = $state<SearchHit[]>([]);
-  let total = $state(0);
-  // Where the next page starts: past every hit received, kept or not.
-  let next = $state(0);
-  let loading = $state(false);
-  let error = $state('');
+  const collection = $derived(urlCollection || defaultCollection());
+  const results = new Remote<Results>();
 
   // Each query (or collection) cancels the previous one's requests, so a slow
   // answer to an earlier search can't replace the current results.
-  let current: AbortController | undefined;
-
   $effect(() => {
     if (!q || !collection) return;
-    const ctl = new AbortController();
-    current = ctl;
-    hits = [];
-    total = 0;
-    next = 0;
-    load(0);
+    load();
     // The next query, or leaving the page, cancels this one's requests.
-    return () => {
-      ctl.abort();
-      loading = false;
-    };
+    return () => results.reset();
   });
 
-  async function load(start: number) {
-    const ctl = current;
-    if (!ctl) return;
-    loading = true;
-    error = '';
-    try {
-      const res = await content.search(q, collection, start, pageSize, ctl.signal);
-      if (ctl.signal.aborted) return;
-      hits = unique(start === 0 ? res.results : [...hits, ...res.results]);
-      total = res.total;
-      // An empty page short of the total ends the paging: asking again would
-      // get the same empty page.
-      next = res.results.length ? start + res.results.length : total;
-    } catch (err) {
-      if (ctl.signal.aborted) return;
-      error = err instanceof Error ? err.message : String(err);
-    } finally {
-      if (!ctl.signal.aborted) loading = false;
-    }
+  /** The first page, or the one after the results so far. */
+  function load(before?: Results) {
+    const start = before?.next ?? 0;
+    return results.run(async (signal) => {
+      const { results: page, total } = await content.search(q, collection, start, pageSize, signal);
+      return {
+        hits: unique([...(before?.hits ?? []), ...page]),
+        total,
+        // An empty page short of the total ends the paging: asking again would
+        // get the same empty page.
+        next: page.length ? start + page.length : total,
+      };
+    });
   }
 
   const key = (h: SearchHit) => `${h.collection}/${h.path}`;
@@ -91,11 +82,11 @@
   {:else}
     <h1>Search</h1>
   {/if}
-  {#if library.loaded}
+  {#if library.data}
     <div class="scope">
       Searching in
       <select aria-label="Collection to search" value={collection} onchange={(e) => pick(e.currentTarget.value)}>
-        {#each library.collections.filter((b) => b.latest) as b (b.collection)}
+        {#each currentCollections() as b (b.collection)}
           <option value={collectionName(b)}>{b.title}{b.flavour ? ` (${b.flavour})` : ''}</option>
         {/each}
       </select>
@@ -105,35 +96,34 @@
   {#if !q}
     <p class="muted">Type in the search box above.</p>
   {:else if !collection}
-    {#if !library.loaded}
-      <p class="muted" aria-live="polite">Searching…</p>
-    {:else if library.error}
-      <p class="error" role="alert">Couldn’t load the collections: {library.error}</p>
-    {:else}
+    <RemoteContent remote={library} what="the collections" retry={loadCollections} loading="Searching…">
       <p class="muted">No collections are installed yet.</p>
-    {/if}
-  {:else if error}
-    <p class="error" role="alert">{error}</p>
-  {:else if !loading && hits.length === 0}
-    <p class="muted">No results in {findCollection(collection)?.title ?? collection}.</p>
+    </RemoteContent>
   {:else}
-    {#if total}<p class="muted">{total.toLocaleString()} results</p>{/if}
-    <ol class="results">
-      {#each hits as h (key(h))}
-        <li>
-          <a href={h.url} onkeydown={onKey}>{h.title}</a>
-          <!-- Snippets are sanitized server-side to <b> highlights only. -->
-          <!-- eslint-disable-next-line svelte/no-at-html-tags -->
-          <p class="snippet">{@html h.snippet}</p>
-          <span class="meta">{h.word_count.toLocaleString()} words</span>
-        </li>
-      {/each}
-    </ol>
-    {#if next < total}
-      <button class="secondary" onclick={() => load(next)} disabled={loading}>More results</button>
-    {/if}
+    <RemoteContent remote={results} what="the results" retry={() => load(results.data)} loading="Searching…" paged>
+      {#snippet children({ hits, total, next })}
+        {#if hits.length === 0}
+          <p class="muted">No results in {findCollection(collection)?.title ?? collection}.</p>
+        {:else}
+          <p class="muted">{total.toLocaleString()} results</p>
+        {/if}
+        <ol class="results">
+          {#each hits as h (key(h))}
+            <li>
+              <a href={h.url} onkeydown={onKey}>{h.title}</a>
+              <!-- Snippets are sanitized server-side to <b> highlights only. -->
+              <!-- eslint-disable-next-line svelte/no-at-html-tags -->
+              <p class="snippet">{@html h.snippet}</p>
+              <span class="meta">{h.word_count.toLocaleString()} words</span>
+            </li>
+          {/each}
+        </ol>
+        {#if next < total}
+          <button class="secondary" onclick={() => load(results.data)} disabled={results.pending}>More results</button>
+        {/if}
+      {/snippet}
+    </RemoteContent>
   {/if}
-  {#if loading}<p class="muted" aria-live="polite">Searching…</p>{/if}
 </div>
 
 <style>

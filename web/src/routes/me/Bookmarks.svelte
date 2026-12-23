@@ -1,22 +1,19 @@
 <script lang="ts">
-  import { formatDate, request } from '../../lib/api';
-  import { send } from '../../lib/session.svelte';
+  import { request } from '../../lib/api';
+  import { Remote } from '../../lib/remote.svelte';
   import type { Bookmark } from '../../lib/types';
+  import RemoteContent from '../../components/RemoteContent.svelte';
+  import BookmarkItem from './BookmarkItem.svelte';
 
   let { list }: { list: 'bookmarks' | 'reading' } = $props();
   // Filtering, sorting and paging happen on the server, which checks each
   // bookmark's availability only for the page it returns.
   const pageSize = 50;
-  let items = $state<Bookmark[]>([]);
-  let total = $state(0);
-  let loaded = $state(false);
-  let error = $state('');
-  let loading = $state(false);
+  const found = new Remote<{ items: Bookmark[]; total: number }>();
   let filter = $state('');
   let search = $state('');
   let sort = $state<'newest' | 'oldest' | 'title'>('newest');
   let show = $state<'unread' | 'read'>('unread');
-  let current: AbortController | undefined;
   let typing: ReturnType<typeof setTimeout> | undefined;
 
   function onFilter() {
@@ -27,66 +24,30 @@
 
   $effect(() => {
     void [list, show, sort, search];
-    current?.abort();
-    current = new AbortController();
-    items = [];
-    total = 0;
-    load(0);
+    load();
+    return () => found.reset();
   });
 
-  async function load(offset: number) {
-    const ctl = current;
-    if (!ctl) return;
-    loading = true;
+  /** The first page, or the one after the items so far. */
+  function load(offset = 0) {
     const q = new URLSearchParams({ list, sort, limit: String(pageSize), offset: String(offset) });
     if (list === 'reading') q.set('read', String(show === 'read'));
     if (search) q.set('q', search);
-    error = '';
-    try {
+    return found.run(async (signal) => {
       const r = await request<{ bookmarks: Bookmark[]; total: number }>(`/api/me/bookmarks?${q}`, {
         cache: 'no-store',
-        signal: ctl.signal,
+        signal,
       });
-      if (ctl.signal.aborted) return;
-      items = offset ? [...items, ...r.bookmarks] : r.bookmarks;
-      total = r.total;
-      loaded = true;
-    } catch (err) {
-      if (!ctl.signal.aborted) error = err instanceof Error ? err.message : String(err);
-    } finally {
-      if (ctl === current) loading = false;
-    }
+      // Read now: some may have been removed since the request.
+      return { items: offset ? [...(found.data?.items ?? []), ...r.bookmarks] : r.bookmarks, total: r.total };
+    });
   }
 
-  async function act(fn: () => Promise<void>) {
-    error = '';
-    try {
-      await fn();
-    } catch (err) {
-      error = err instanceof Error ? err.message : String(err);
-    }
-  }
+  const drop = (b: Bookmark) =>
+    found.update(({ items, total }) => ({ items: items.filter((x) => x.id !== b.id), total: total - 1 }));
 
-  const remove = (b: Bookmark) =>
-    act(async () => {
-      await send('DELETE', `/api/me/bookmarks/${b.id}`);
-      items = items.filter((x) => x.id !== b.id);
-      total--;
-    });
-
-  const setRead = (b: Bookmark, read: boolean) =>
-    act(async () => {
-      await send('PATCH', `/api/me/bookmarks/${b.id}`, { read });
-      items = items.filter((x) => x.id !== b.id); // it moves to the other tab
-      total--;
-    });
-
-  const saveNote = (b: Bookmark, note: string) =>
-    act(async () => {
-      if (note === b.note) return;
-      const updated = await send<Bookmark>('PATCH', `/api/me/bookmarks/${b.id}`, { note });
-      items = items.map((x) => (x.id === b.id ? updated : x));
-    });
+  const replace = (b: Bookmark) =>
+    found.update(({ items, total }) => ({ items: items.map((x) => (x.id === b.id ? b : x)), total }));
 </script>
 
 <div class="controls">
@@ -108,56 +69,35 @@
   </select>
 </div>
 
-{#if error}<p class="error" role="alert">{error}</p>{/if}
-{#if loaded && items.length === 0 && search}
-  <p class="muted">Nothing matches “{search}”.</p>
-{:else if loaded && items.length === 0}
-  <p class="muted">
-    {#if list === 'bookmarks'}No bookmarks yet. Use ☆ Bookmark on any article.
-    {:else if show === 'unread'}Nothing to read. Use + Read later on any article.
-    {:else}Nothing marked as read yet.{/if}
-  </p>
-{/if}
-
-<ul class="items">
-  {#each items as b (b.id)}
-    <li>
-      <div class="head">
-        {#if b.availability === 'missing'}
-          <span class="title gone">{b.title}</span>
-        {:else}
-          <a class="title" href={b.url}>{b.title}</a>
-        {/if}
-        <span class="meta">
-          {formatDate(b.created_at)}
-          {#if b.availability === 'version'}· from the {b.version} version; not in the newest{/if}
-          {#if b.availability === 'missing'}· no longer available{/if}
-        </span>
-      </div>
-      {#if list === 'bookmarks'}
-        <input
-          class="note"
-          placeholder="Add a note"
-          aria-label="Note for {b.title}"
-          value={b.note}
-          onchange={(e) => saveNote(b, e.currentTarget.value)}
-        />
-      {/if}
-      <div class="buttons">
-        {#if list === 'reading'}
-          <button class="link" onclick={() => setRead(b, !b.read_at)}>{b.read_at ? 'Mark unread' : 'Mark read'}</button>
-        {/if}
-        <button class="link danger" onclick={() => remove(b)}>Remove</button>
-      </div>
-    </li>
-  {/each}
-</ul>
-{#if items.length < total}
-  <!-- A second click while a page loads would add that page twice. -->
-  <button class="secondary" onclick={() => loading || load(items.length)} disabled={loading}>
-    More ({total - items.length})
-  </button>
-{/if}
+<RemoteContent
+  remote={found}
+  what={list === 'bookmarks' ? 'your bookmarks' : 'your reading list'}
+  retry={() => load(found.data?.items.length)}
+  paged
+>
+  {#snippet children({ items, total })}
+    {#if items.length === 0 && search}
+      <p class="muted">Nothing matches “{search}”.</p>
+    {:else if items.length === 0}
+      <p class="muted">
+        {#if list === 'bookmarks'}No bookmarks yet. Use ☆ Bookmark on any article.
+        {:else if show === 'unread'}Nothing to read. Use + Read later on any article.
+        {:else}Nothing marked as read yet.{/if}
+      </p>
+    {/if}
+    <ul class="items">
+      {#each items as b (b.id)}
+        <BookmarkItem bookmark={b} {list} ondrop={() => drop(b)} onchange={replace} />
+      {/each}
+    </ul>
+    {#if items.length < total}
+      <!-- A second click while a page loads would add that page twice. -->
+      <button class="secondary" onclick={() => found.pending || load(items.length)} disabled={found.pending}>
+        More ({total - items.length})
+      </button>
+    {/if}
+  {/snippet}
+</RemoteContent>
 
 <style>
   .controls {
@@ -175,38 +115,5 @@
   .items {
     list-style: none;
     padding: 0;
-  }
-
-  .items li {
-    padding: 0.8rem 0;
-    border-bottom: 1px solid var(--border);
-  }
-
-  .title {
-    font-weight: 600;
-  }
-
-  .gone {
-    color: var(--muted);
-    text-decoration: line-through;
-  }
-
-  .meta {
-    display: block;
-    color: var(--muted);
-    font-size: 0.85rem;
-  }
-
-  .note {
-    width: 100%;
-    margin-top: 0.4rem;
-    font-size: 0.9rem;
-  }
-
-  .buttons {
-    display: flex;
-    gap: 1rem;
-    margin-top: 0.3rem;
-    font-size: 0.9rem;
   }
 </style>

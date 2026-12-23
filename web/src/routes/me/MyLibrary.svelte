@@ -1,7 +1,9 @@
 <script lang="ts">
   // The signed-in user's own pages, loaded only when visited.
   import { loginURL, route } from '../../lib/router.svelte';
-  import { session } from '../../lib/session.svelte';
+  import { loadServerPrefs } from '../../lib/prefs.svelte';
+  import { loadSession, session } from '../../lib/session.svelte';
+  import RemoteContent from '../../components/RemoteContent.svelte';
   import Account from './Account.svelte';
   import Bookmarks from './Bookmarks.svelte';
   import History from './History.svelte';
@@ -25,22 +27,24 @@
 
 <div class="page">
   <h1>My library</h1>
-  {#if session.status === 'checking'}
-    <p class="muted">Loading…</p>
-  {:else if session.status !== 'signed-in'}
-    <p><a href={loginURL()}>Sign in</a> to see your bookmarks, reading list and history.</p>
-  {:else}
-    <nav class="tabs" aria-label="My library">
-      {#each tabs as t (t.path)}
-        <a href={t.path} aria-current={tab === t.path ? 'page' : undefined}>{t.label}</a>
-      {/each}
-    </nav>
-    {#if current}
-      {@render current.page()}
-    {:else}
-      <p>Page not found. <a href="/me">Back to your bookmarks</a></p>
-    {/if}
-  {/if}
+  <RemoteContent remote={session} what="your account" retry={() => loadSession().then(loadServerPrefs)}>
+    {#snippet children(me)}
+      {#if !me}
+        <p><a href={loginURL()}>Sign in</a> to see your bookmarks, reading list and history.</p>
+      {:else}
+        <nav class="tabs" aria-label="My library">
+          {#each tabs as t (t.path)}
+            <a href={t.path} aria-current={tab === t.path ? 'page' : undefined}>{t.label}</a>
+          {/each}
+        </nav>
+        {#if current}
+          {@render current.page()}
+        {:else}
+          <p>Page not found. <a href="/me">Back to your bookmarks</a></p>
+        {/if}
+      {/if}
+    {/snippet}
+  </RemoteContent>
 </div>
 
 <style>

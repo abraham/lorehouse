@@ -1,37 +1,32 @@
 <script lang="ts">
   import { content } from '../lib/api';
-  import { currentCollections, library } from '../lib/collections.svelte';
+  import { currentCollections, library, loadCollections } from '../lib/collections.svelte';
   import { prefs, savePrefs } from '../lib/prefs.svelte';
+  import { Remote } from '../lib/remote.svelte';
   import { navigate } from '../lib/router.svelte';
+  import type { ArticleRef } from '../lib/types';
   import CollectionPicker from '../components/CollectionPicker.svelte';
+  import RemoteContent from '../components/RemoteContent.svelte';
   import SearchBox from '../components/SearchBox.svelte';
 
-  let error = $state('');
-  let rolling = $state(false);
+  const rolled = new Remote<ArticleRef>();
 
   async function random() {
-    rolling = true;
-    error = '';
-    try {
-      navigate((await content.random(prefs.default_collection || undefined)).url);
-    } catch (err) {
-      error = err instanceof Error ? err.message : String(err);
-    } finally {
-      rolling = false;
-    }
+    if (await rolled.run(() => content.random(prefs.default_collection || undefined))) navigate(rolled.data!.url);
   }
+
+  // Leaving the page drops the answer, so it can't navigate away from the next one.
+  $effect(() => () => rolled.cancel());
 </script>
 
 <svelte:head><title>Lorehouse</title></svelte:head>
 
 <section class="hero">
   <h1>Lorehouse</h1>
-  {#if library.loaded && currentCollections().length === 0}
-    <p class="empty">
-      {library.error
-        ? `The library couldn’t be loaded: ${library.error}`
-        : 'No collections are installed yet. Admins add packs in Settings.'}
-    </p>
+  {#if library.error}
+    <RemoteContent remote={library} what="the library" retry={loadCollections} />
+  {:else if library.data && currentCollections().length === 0}
+    <p class="empty">No collections are installed yet. Admins add packs in Settings.</p>
   {:else}
     <SearchBox large autofocus collection={prefs.default_collection} />
     <div class="row">
@@ -42,9 +37,9 @@
         label="Search in"
         all="All collections"
       />
-      <button class="secondary" onclick={random} disabled={rolling}>Random article</button>
+      <button class="secondary" onclick={random} disabled={rolled.pending}>Random article</button>
     </div>
-    {#if error}<p class="error" role="alert">{error}</p>{/if}
+    {#if rolled.error}<p class="error" role="alert">Couldn’t open a random article: {rolled.error.message}</p>{/if}
     <p class="hint">Press <kbd>/</kbd> anywhere to search.</p>
   {/if}
 </section>

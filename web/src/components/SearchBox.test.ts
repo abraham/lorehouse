@@ -180,12 +180,17 @@ test('newer typing cancels an older request, even one already answered', async (
   expect(s.options.elements()).toHaveLength(1);
 });
 
-test('a failed request leaves the list closed', async () => {
+test('a failed request says so without opening the list, until the next one works', async () => {
   const s = await setup({}, { [suggest]: json({ error: 'busy' }, 503) });
   await s.input.fill('bo');
   await expect.poll(() => s.f.calls.length).toBe(1);
-  await new Promise((r) => setTimeout(r, 50));
+  await expect
+    .element(s.screen.getByRole('status'))
+    .toHaveTextContent('Couldn’t load suggestions. Press Enter to search.');
   await expect.element(s.input).toHaveAttribute('aria-expanded', 'false');
+  mockFetch({ [suggest]: { results: [bowline] } });
+  await typeAndWait(s, 'bow');
+  await expect.element(s.screen.getByRole('status')).not.toBeInTheDocument();
 });
 
 test('shows the given value until it changes', async () => {

@@ -9,7 +9,7 @@ const check = 'GET /api/me/bookmarks/check';
 const none = { bookmarks: null, reading: null };
 
 async function setup(routes: Record<string, unknown>, article = articleFixture()) {
-  Object.assign(session, { status: 'signed-in', me: meFixture() });
+  session.set(meFixture());
   const f = mockFetch(routes);
   let error = '';
   const screen = await render(BookmarkButtons, {
@@ -24,7 +24,7 @@ async function setup(routes: Record<string, unknown>, article = articleFixture()
   return {
     f,
     screen,
-    bookmark: screen.getByRole('button', { name: /Bookmark/ }),
+    bookmark: screen.getByRole('button', { name: /[☆★] Bookmark/ }),
     reading: screen.getByRole('button', { name: /Read later|reading list/ }),
     error: () => error,
   };
@@ -74,9 +74,16 @@ test('a failed save reports the server’s message', async () => {
   await expect.element(bookmark).toHaveTextContent('☆ Bookmark');
 });
 
-test('a failed check says so', async () => {
-  const { error } = await setup({ [check]: json({ error: 'down' }, 503) });
+test('a failed check says so, and can be tried again', async () => {
+  const { error, bookmark, screen } = await setup({ [check]: json({ error: 'down' }, 503) });
   await expect.poll(error).toBe('Couldn’t check this article’s bookmarks: down');
+  // Not knowing what's bookmarked, it can't add or remove.
+  await expect.element(bookmark).toBeDisabled();
+  mockFetch({ [check]: { bookmarks: bookmarkFixture(), reading: null } });
+  await screen.getByRole('button', { name: 'Check again' }).click();
+  await expect.element(bookmark).toHaveTextContent('★ Bookmarked');
+  await expect.element(bookmark).toBeEnabled();
+  expect(error()).toBe('');
 });
 
 test('disabled while the next article loads, and while saving', async () => {

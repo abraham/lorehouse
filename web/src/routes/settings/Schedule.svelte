@@ -1,32 +1,34 @@
 <script lang="ts">
-  import { admin, saveSettings } from './state.svelte';
+  import ActionStatus from '../../components/ActionStatus.svelte';
+  import RemoteContent from '../../components/RemoteContent.svelte';
+  import { Action } from '../../lib/remote.svelte';
+  import { admin, loadSettings, saveSettings } from './state.svelte';
 
   // Each field is the saved value until edited; saving brings back the server's.
-  let schedule = $derived(admin.settings?.schedule ?? '');
-  let catalog = $derived(admin.settings?.catalog ?? '');
-  let minFreeGB = $derived(admin.settings?.min_free_gb ?? 0);
-  let bandwidthMbps = $derived(admin.settings?.bandwidth_limit_mbps ?? 0);
-  let quietHours = $derived(admin.settings?.quiet_hours ?? '');
-  let notice = $state('');
+  let schedule = $derived(admin.settings.data?.schedule ?? '');
+  let catalog = $derived(admin.settings.data?.catalog ?? '');
+  let minFreeGB = $derived(admin.settings.data?.min_free_gb ?? 0);
+  let bandwidthMbps = $derived(admin.settings.data?.bandwidth_limit_mbps ?? 0);
+  let quietHours = $derived(admin.settings.data?.quiet_hours ?? '');
+  const saving = new Action();
 
-  async function save(event: SubmitEvent) {
+  function save(event: SubmitEvent) {
     event.preventDefault();
-    try {
-      await saveSettings({
-        schedule,
-        catalog,
-        min_free_gb: minFreeGB,
-        bandwidth_limit_mbps: bandwidthMbps,
-        quiet_hours: quietHours,
-      });
-      notice = 'Saved.';
-    } catch (err) {
-      notice = err instanceof Error ? err.message : String(err);
-    }
+    saving.perform(
+      () =>
+        saveSettings({
+          schedule,
+          catalog,
+          min_free_gb: minFreeGB,
+          bandwidth_limit_mbps: bandwidthMbps,
+          quiet_hours: quietHours,
+        }),
+      'Saved.',
+    );
   }
 </script>
 
-{#if admin.settings}
+<RemoteContent remote={admin.settings} what="the settings" retry={loadSettings}>
   <form class="form" onsubmit={save}>
     <label>
       Update schedule
@@ -53,7 +55,7 @@
       <input type="url" bind:value={catalog} required />
       <span class="hint">The Kiwix OPDS feed new versions come from.</span>
     </label>
-    <div class="row"><button type="submit">Save</button></div>
-    {#if notice}<p role="status">{notice}</p>{/if}
+    <div class="row"><button type="submit" disabled={saving.pending}>Save</button></div>
+    <ActionStatus action={saving} pending="Saving…" />
   </form>
-{/if}
+</RemoteContent>

@@ -2,21 +2,14 @@ import { beforeEach, expect, test, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
 import { session } from '../../lib/session.svelte';
 import { json, mockFetch, pending } from '../../test/fetch';
+import { resetAdmin } from '../../test/admin';
 import { adminCollectionFixture, meFixture, settingsFixture, statusFixture } from '../../test/fixtures';
 import Library from './Library.svelte';
 import { admin, type AdminCollection } from './state.svelte';
 
 beforeEach(() => {
-  Object.assign(admin, {
-    status: null,
-    settings: null,
-    index: { collection: '', progress: 0 },
-    logs: [],
-    auditVersion: 0,
-    live: false,
-    error: '',
-  });
-  session.me = meFixture({ is_admin: true });
+  resetAdmin();
+  session.set(meFixture({ is_admin: true }));
 });
 
 const latest = adminCollectionFixture();
@@ -42,8 +35,8 @@ const ropes = adminCollectionFixture({
 });
 
 function setup(collections: AdminCollection[], routes: Record<string, unknown> = {}) {
-  admin.status = statusFixture({ collections });
-  admin.settings = settingsFixture();
+  admin.status.set(statusFixture({ collections }));
+  admin.settings.set(settingsFixture());
   const f = mockFetch({ 'GET /api/admin/status': statusFixture({ collections }), ...routes });
   return { f, screen: render(Library) };
 }
@@ -134,7 +127,7 @@ test('deleting during an update says why it can’t, without asking', async () =
   const confirm = vi.fn(() => true);
   vi.stubGlobal('confirm', confirm);
   const { f, screen } = setup([latest, old]);
-  admin.status!.updater = { running: true };
+  admin.status.data!.updater = { running: true };
   const s = await screen;
   await s.getByRole('button', { name: 'Delete' }).click();
   await expect
@@ -190,11 +183,15 @@ test('no collections yet', async () => {
   await expect.element(screen.getByRole('link', { name: 'Add a pack' })).toHaveAttribute('href', '/settings/packs');
 });
 
-test('nothing but the help text before the status and settings load', async () => {
+test('loading isn’t an empty library, and a failure says so', async () => {
   mockFetch();
   const screen = await render(Library);
-  await expect.element(screen.getByText(/No collections are installed/)).toBeVisible();
+  await expect.element(screen.getByText('Loading…').first()).toBeVisible();
+  await expect.element(screen.getByText(/No collections are installed/)).not.toBeInTheDocument();
   expect(screen.getByRole('spinbutton').elements()).toHaveLength(0);
+  admin.status.fail(new Error('down'));
+  await expect.element(screen.getByRole('alert')).toHaveTextContent('Couldn’t load the library: down Try again');
+  await expect.element(screen.getByText(/No collections are installed/)).not.toBeInTheDocument();
 });
 
 test('saving how many versions to keep', async () => {
@@ -206,7 +203,7 @@ test('saving how many versions to keep', async () => {
   await s.getByRole('button', { name: 'Save' }).click();
   await expect.element(s.getByRole('status')).toHaveTextContent('Keeping 1 version per pack from the next update.');
   expect(f.to('PUT', '/api/admin/settings')[0].body).toEqual({ keep: 1 });
-  expect(admin.settings?.keep).toBe(1);
+  expect(admin.settings.data?.keep).toBe(1);
   await expect.poll(() => f.to('GET', '/api/admin/status')).toHaveLength(1);
 
   mockFetch({ 'PUT /api/admin/settings': settingsFixture({ keep: 5 }), 'GET /api/admin/status': admin.status });

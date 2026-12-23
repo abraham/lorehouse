@@ -5,12 +5,11 @@ import { collectionFixture } from '../test/fixtures';
 import CollectionPicker from './CollectionPicker.svelte';
 
 function setup(props: { label?: string; all?: string } = {}) {
-  library.collections = [
+  library.set([
     collectionFixture(),
     collectionFixture({ collection: 'knots_en_all_2025-10', latest: false, title: 'Old knots' }),
     collectionFixture({ collection: 'ropes_fr_2026-10', alias: '', title: 'Cordes', language: 'fra', flavour: 'maxi' }),
-  ];
-  library.loaded = true;
+  ]);
   let value = '';
   const screen = render(CollectionPicker, {
     ...props,

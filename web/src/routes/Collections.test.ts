@@ -13,7 +13,7 @@ test('waits for the library', async () => {
 });
 
 test('lists the newest version of each collection by language, each opening its main page', async () => {
-  library.collections = [
+  library.set([
     collectionFixture({ description: 'Tying things', size_bytes: 13_000_000 }),
     collectionFixture({ id: 'old', collection: 'knots_en_all_2026-08', alias: '', latest: false, title: 'Old knots' }),
     collectionFixture({
@@ -25,8 +25,7 @@ test('lists the newest version of each collection by language, each opening its 
       flavour: 'maxi',
       article_count: 1,
     }),
-  ];
-  library.loaded = true;
+  ]);
   const screen = await render(Collections);
   const headings = screen.getByRole('heading', { level: 2 });
   expect(headings.elements().map((h) => h.textContent)).toEqual([english('en'), english('fr')].sort());
@@ -41,19 +40,18 @@ test('lists the newest version of each collection by language, each opening its 
 });
 
 test('an undated collection shows its date', async () => {
-  library.collections = [collectionFixture({ collection: 'custom', alias: '', date: '2025-01-02' })];
-  library.loaded = true;
+  library.set([collectionFixture({ collection: 'custom', alias: '', date: '2025-01-02' })]);
   const screen = await render(Collections);
   await expect.element(screen.getByRole('link', { name: 'Knots' })).toHaveAttribute('href', '/wiki/custom');
   await expect.element(screen.getByText('100 articles · 2025-01-02 · 1.0 MB')).toBeVisible();
 });
 
 test('says when there are no collections, or why the list failed', async () => {
-  library.loaded = true;
+  library.set([]);
   const screen = await render(Collections);
   await expect
     .element(screen.getByText('No collections are installed yet. Admins add packs in Settings.'))
     .toBeVisible();
-  library.error = 'down';
-  await expect.element(screen.getByRole('alert')).toHaveTextContent('The library couldn’t be loaded: down');
+  library.fail(new Error('down'));
+  await expect.element(screen.getByRole('alert')).toHaveTextContent('Couldn’t load the library: down Try again');
 });

@@ -2,6 +2,7 @@ import { beforeEach, expect, test, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
 import { page } from '../../lib/location';
 import { json, mockFetch } from '../../test/fetch';
+import { resetAdmin } from '../../test/admin';
 import Logs from './Logs.svelte';
 import { admin, when, type LogRecord } from './state.svelte';
 
@@ -26,15 +27,7 @@ const routes = {
 };
 
 beforeEach(() => {
-  Object.assign(admin, {
-    status: null,
-    settings: null,
-    index: { collection: '', progress: 0 },
-    logs: [],
-    auditVersion: 0,
-    live: false,
-    error: '',
-  });
+  resetAdmin();
 });
 
 async function setup(over: Record<string, unknown> = {}) {
@@ -70,7 +63,7 @@ test('filtering by level', async () => {
 test('no log lines yet, then live ones', async () => {
   const { log } = await setup({ 'GET /api/admin/logs': { records: [] } });
   await expect.element(log).toHaveTextContent('No log lines yet.');
-  admin.logs = [...admin.logs, { time: t, level: 'INFO', msg: 'live line' }];
+  admin.logs.update((l) => [...l, { time: t, level: 'INFO', msg: 'live line' }]);
   await expect.poll(() => lines(log.element()).map((l) => l[2])).toEqual(['live line']);
 });
 
@@ -106,9 +99,11 @@ test('a failed audit load, cleared by the next', async () => {
       return { entries: audit };
     },
   });
-  await expect.element(s.getByRole('alert')).toHaveTextContent('Couldn’t load the audit trail: database locked');
+  await expect
+    .element(s.getByRole('alert'))
+    .toHaveTextContent('Couldn’t load the audit trail: database locked Try again');
   admin.auditVersion++;
-  await expect.element(s.getByRole('alert')).toHaveTextContent('Couldn’t load the audit trail: offline');
+  await expect.element(s.getByRole('alert')).toHaveTextContent('Couldn’t load the audit trail: offline Try again');
   admin.auditVersion++;
   await expect.element(s.getByText('settings.save')).toBeVisible();
   expect(s.getByRole('alert').elements()).toHaveLength(0);
@@ -117,8 +112,7 @@ test('a failed audit load, cleared by the next', async () => {
 test('what the server sees of this request', async () => {
   let answer!: (value: unknown) => void;
   const { s } = await setup({ 'GET /api/admin/whoami': () => new Promise((resolve) => (answer = resolve)) });
-  const pre = s.getByText('Loading…');
-  await expect.element(pre).toBeVisible();
+  await expect.element(s.getByText('Loading…')).toBeVisible();
   answer({ ip: '10.0.0.1', groups: ['admins'] });
   await expect
     .poll(() => s.container.querySelector('pre')?.textContent)
@@ -127,7 +121,7 @@ test('what the server sees of this request', async () => {
 
 test('a failed whoami says so', async () => {
   const { s } = await setup({ 'GET /api/admin/whoami': json({ error: 'forbidden' }, 403) });
-  await expect.element(s.getByText('Couldn’t load it: forbidden')).toBeVisible();
+  await expect.element(s.getByRole('alert')).toHaveTextContent('Couldn’t load it: forbidden Try again');
 });
 
 test('a failed whoami that isn’t an Error', async () => {
@@ -136,13 +130,14 @@ test('a failed whoami that isn’t an Error', async () => {
       throw 'offline';
     },
   });
-  await expect.element(s.getByText('Couldn’t load it: offline')).toBeVisible();
+  await expect.element(s.getByRole('alert')).toHaveTextContent('Couldn’t load it: offline Try again');
 });
 
 test('a failed log load says so', async () => {
   const { s, log } = await setup({ 'GET /api/admin/logs': json({ error: 'down' }, 503) });
-  await expect.element(s.getByRole('alert')).toHaveTextContent('Couldn’t load the logs: down');
-  await expect.element(log).not.toHaveTextContent('No log lines yet.');
+  await expect.element(s.getByRole('alert')).toHaveTextContent('Couldn’t load the logs: down Try again');
+  await expect.element(log).not.toBeInTheDocument();
+  await expect.element(s.getByText('No log lines yet.')).not.toBeInTheDocument();
 });
 
 test('an expired admin sign-in sends the admin to sign in again', async () => {

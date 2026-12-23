@@ -59,7 +59,8 @@ function query(params: Record<string, string | number | undefined>): string {
 }
 
 export const content = {
-  collections: () => request<{ collections: Collection[] }>('/api/v1/collections').then((r) => r.collections),
+  collections: (signal?: AbortSignal) =>
+    request<{ collections: Collection[] }>('/api/v1/collections', { signal }).then((r) => r.collections),
   suggest: (q: string, collection: string | undefined, limit: number, signal?: AbortSignal) =>
     request<{ results: Suggestion[] }>(`/api/v1/suggest?${query({ q, collection, limit })}`, { signal }).then(
       (r) => r.results,

@@ -1,4 +1,5 @@
 import { request } from './api';
+import { Remote } from './remote.svelte';
 import { send, session } from './session.svelte';
 import type { Preferences } from './types';
 
@@ -30,8 +31,10 @@ export function storedPrefs(): Preferences {
 
 // Kept in localStorage for everyone, and synced across devices when signed in.
 export const prefs = $state<Preferences>(storedPrefs());
-/** Why the last change didn't reach the server, if it didn't. */
-export const prefsSync = $state({ error: '' });
+/** Getting the synced preferences; without them this device's are used. */
+export const prefsLoad = new Remote<Partial<Preferences>>();
+/** Sending the last change to the server. This device has it either way. */
+export const prefsSync = new Remote<Preferences>();
 
 export function applyPrefs() {
   const root = document.documentElement;
@@ -42,23 +45,22 @@ export function applyPrefs() {
 }
 
 export async function loadServerPrefs() {
-  if (session.status !== 'signed-in') return;
-  try {
-    Object.assign(prefs, validPrefs(await request<unknown>('/api/me/preferences', { cache: 'no-store' })));
-    localStorage.setItem(key, JSON.stringify(prefs));
-  } catch {
-    // keep the local ones
-  }
+  if (!session.data) return;
+  const loaded = await prefsLoad.run(async (signal) =>
+    validPrefs(await request<unknown>('/api/me/preferences', { cache: 'no-store', signal })),
+  );
+  if (!loaded) return;
+  Object.assign(prefs, prefsLoad.data);
+  localStorage.setItem(key, JSON.stringify(prefs));
 }
 
 export async function savePrefs(patch: Partial<Preferences>) {
   Object.assign(prefs, patch);
   localStorage.setItem(key, JSON.stringify(prefs));
-  if (session.status !== 'signed-in') return;
-  try {
-    await send('PUT', '/api/me/preferences', { ...prefs });
-    prefsSync.error = '';
-  } catch (err) {
-    prefsSync.error = err instanceof Error ? err.message : String(err);
-  }
+  if (!session.data) return;
+  const sent = { ...prefs };
+  await prefsSync.run(async () => {
+    await send('PUT', '/api/me/preferences', sent);
+    return sent;
+  });
 }

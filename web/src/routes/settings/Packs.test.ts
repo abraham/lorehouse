@@ -4,6 +4,7 @@ import { render, type RenderResult } from 'vitest-browser-svelte';
 import { languageName } from '../../lib/collections.svelte';
 import { session } from '../../lib/session.svelte';
 import { json, mockFetch, pending, type Call } from '../../test/fetch';
+import { resetAdmin } from '../../test/admin';
 import { meFixture, settingsFixture } from '../../test/fixtures';
 import Packs from './Packs.svelte';
 import { admin, type Settings } from './state.svelte';
@@ -46,16 +47,8 @@ const catalog = 'GET /api/admin/catalog';
 const search = (call: Call) => Object.fromEntries(new URL(call.url, location.href).searchParams);
 
 beforeEach(() => {
-  Object.assign(admin, {
-    status: null,
-    settings: null,
-    index: { collection: '', progress: 0 },
-    logs: [],
-    auditVersion: 0,
-    live: false,
-    error: '',
-  });
-  session.me = meFixture({ is_admin: true });
+  resetAdmin();
+  session.set(meFixture({ is_admin: true }));
 });
 
 // The catalog waits for a pause in typing. Fake timers keep the timer of one
@@ -78,7 +71,7 @@ async function setup(
   { wait = true } = {},
 ) {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-  admin.settings = settings;
+  if (settings) admin.settings.set(settings);
   const f = mockFetch({ [facetsRoute]: facets, [catalog]: { total: 0, entries: [] }, ...routes });
   const s = await render(Packs);
   if (wait) await typed();
@@ -101,10 +94,26 @@ test('the packs kept up to date', async () => {
   expect(s.container.querySelector('thead th:last-child')?.textContent).toBe('Actions');
 });
 
-test('no packs yet, also before the settings load', async () => {
-  const { s } = await setup({}, null);
+test('no packs yet', async () => {
+  const { s } = await setup({}, settingsFixture({ packs: [] }));
   await expect.element(s.getByText(/^No packs yet/)).toBeVisible();
   expect(s.getByRole('table').elements()).toHaveLength(0);
+});
+
+// Adding saves the whole list, so without the current one it would drop every other pack.
+test('nothing can be added until the settings load', async () => {
+  const { s } = await setup(
+    { [catalog]: { total: 1, entries: [entry()] }, 'GET /api/admin/settings': settingsFixture() },
+    null,
+  );
+  const add = s.getByRole('button', { name: 'Add' });
+  await expect.element(add).toBeDisabled();
+  await expect.element(s.getByText(/^No packs yet/)).not.toBeInTheDocument();
+  admin.settings.fail(new Error('down'));
+  await expect.element(s.getByRole('alert')).toHaveTextContent('Couldn’t load the settings: down Try again');
+  await expect.element(add).toBeDisabled();
+  await s.getByRole('button', { name: 'Try again' }).click();
+  await expect.element(add).toBeEnabled();
 });
 
 test('removing a pack asks first', async () => {
@@ -186,16 +195,23 @@ test('a facets failure stays after the catalog loads', async () => {
     wait: false,
   });
   const alert = s.getByRole('alert');
-  await expect.element(alert).toHaveTextContent('Couldn’t load the languages and categories: catalog unreachable');
+  await expect
+    .element(alert)
+    .toHaveTextContent('Couldn’t load the languages and categories: catalog unreachable Try again');
   await typed();
   await expect.element(s.getByText('0 collections')).toBeVisible();
-  await expect.element(alert).toHaveTextContent('Couldn’t load the languages and categories: catalog unreachable');
+  await expect
+    .element(alert)
+    .toHaveTextContent('Couldn’t load the languages and categories: catalog unreachable Try again');
 });
 
 test('a catalog failure', async () => {
   const { s } = await setup({ [catalog]: json({ error: 'upstream timeout' }, 504) });
-  await expect.element(s.getByRole('alert')).toHaveTextContent('upstream timeout');
-  await expect.element(s.getByText('0 collections')).toBeVisible();
+  await expect.element(s.getByRole('alert')).toHaveTextContent('Couldn’t load the catalog: upstream timeout Try again');
+  await expect.element(s.getByText('0 collections')).not.toBeInTheDocument();
+  mockFetch({ [catalog]: { total: 1, entries: [entry()] } });
+  await s.getByRole('button', { name: 'Try again' }).click();
+  await expect.element(s.getByText('1 collection', { exact: true })).toBeVisible();
 });
 
 test('a catalog failure that isn’t an Error', async () => {
@@ -204,7 +220,7 @@ test('a catalog failure that isn’t an Error', async () => {
       throw 'offline';
     },
   });
-  await expect.element(s.getByRole('alert')).toHaveTextContent('offline');
+  await expect.element(s.getByRole('alert')).toHaveTextContent('Couldn’t load the catalog: offline Try again');
 });
 
 test('searching waits for a pause in typing', async () => {
@@ -348,17 +364,18 @@ test('a failed add shows why, cleared by the next one', async () => {
   });
   const add = s.getByRole('button', { name: 'Add' });
   await add.click();
-  await expect.element(s.getByRole('status')).toHaveTextContent('not in the catalog');
+  await expect.element(s.getByRole('alert')).toHaveTextContent('not in the catalog');
   mockFetch({
     'PUT /api/admin/settings': () => {
       throw 'offline';
     },
   });
   await add.click();
-  await expect.element(s.getByRole('status')).toHaveTextContent('offline');
+  await expect.element(s.getByRole('alert')).toHaveTextContent('offline');
   mockFetch({ 'PUT /api/admin/settings': pending });
   await add.click();
-  await expect.element(s.getByRole('status')).not.toBeInTheDocument();
+  await expect.element(s.getByRole('alert')).not.toBeInTheDocument();
+  await expect.element(s.getByRole('status')).toHaveTextContent('Saving…');
 });
 
 test('leaving before the search starts sends nothing', async () => {
@@ -370,7 +387,7 @@ test('leaving before the search starts sends nothing', async () => {
 
 test('leaving cancels the catalog request in flight', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-  admin.settings = settingsFixture();
+  admin.settings.set(settingsFixture());
   const signals: AbortSignal[] = [];
   vi.stubGlobal(
     'fetch',

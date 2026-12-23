@@ -14,7 +14,7 @@ afterEach(() => {
 });
 
 function signIn() {
-  Object.assign(session, { status: 'signed-in', me: meFixture() });
+  session.set(meFixture());
 }
 
 async function open(path: string, routes: Record<string, unknown> = {}) {
@@ -161,7 +161,7 @@ test('routes links to the app’s public pages', async () => {
 
 test('/me is routed only when signed in', async () => {
   await open('/');
-  session.status = 'signed-out';
+  session.set(null);
   expect(click(link('/me/history'))).toBe(false);
   expect(route.path).toBe('/');
   signIn();

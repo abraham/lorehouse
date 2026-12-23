@@ -2,20 +2,18 @@
 import { afterEach, beforeEach, vi } from 'vitest';
 import { cleanup } from 'vitest-browser-svelte';
 import { library } from '../lib/collections.svelte';
-import { prefs, prefsSync } from '../lib/prefs.svelte';
+import { prefs, prefsLoad, prefsSync } from '../lib/prefs.svelte';
 import { announcer, sync } from '../lib/router.svelte';
 import { session } from '../lib/session.svelte';
 
 const start = location.pathname + location.search;
 
 beforeEach(() => {
-  session.status = 'checking';
-  session.me = null;
-  library.collections = [];
-  library.loaded = false;
-  library.error = '';
+  session.reset();
+  library.reset();
   Object.assign(prefs, { theme: 'system', font_size: 18, width: 'normal', default_collection: '' });
-  prefsSync.error = '';
+  prefsLoad.reset();
+  prefsSync.reset();
   announcer.text = '';
 });
 

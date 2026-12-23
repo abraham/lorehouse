@@ -7,21 +7,21 @@ import { loadSession, send, session, signOut } from './session.svelte';
 test('loadSession signs in with the user', async () => {
   mockFetch({ 'GET /api/me': meFixture() });
   await loadSession();
-  expect(session.status).toBe('signed-in');
-  expect(session.me?.name).toBe('Ada');
+  expect(session.status).toBe('success');
+  expect(session.data?.name).toBe('Ada');
 });
 
 test('a 401 means signed out; other errors mean sign-in is unavailable', async () => {
   mockFetch({ 'GET /api/me': json({ error: 'no' }, 401) });
   await loadSession();
-  expect(session).toEqual({ status: 'signed-out', me: null });
+  expect(session.current).toEqual({ status: 'success', data: null });
   mockFetch({ 'GET /api/me': json({ error: 'down' }, 503) });
   await loadSession();
-  expect(session.status).toBe('unavailable');
+  expect(session.error?.message).toBe('down');
 });
 
 test('send adds the CSRF token and a JSON body', async () => {
-  session.me = meFixture();
+  session.set(meFixture());
   const f = mockFetch({ 'PUT /x': { ok: true }, 'DELETE /x': json(null, 204) });
   expect(await send('PUT', '/x', { a: 1 })).toEqual({ ok: true });
   await send('DELETE', '/x');
@@ -35,7 +35,7 @@ test('send adds the CSRF token and a JSON body', async () => {
 test('signOut goes where the server says, or home', async () => {
   const assign = vi.spyOn(page, 'assign').mockImplementation(() => {});
   mockFetch({ 'POST /auth/logout': { redirect: 'https://idp/logout' } });
-  expect(await signOut()).toBe(true);
+  await signOut();
   expect(assign).toHaveBeenCalledWith('https://idp/logout');
   mockFetch({ 'POST /auth/logout': json(null, 204) });
   await signOut();
@@ -45,6 +45,6 @@ test('signOut goes where the server says, or home', async () => {
 test('signOut reports a failure and stays', async () => {
   const assign = vi.spyOn(page, 'assign').mockImplementation(() => {});
   mockFetch({ 'POST /auth/logout': json({ error: 'csrf' }, 403) });
-  expect(await signOut()).toBe(false);
+  await expect(signOut()).rejects.toThrow('Couldn’t sign out. Reload the page and try again.');
   expect(assign).not.toHaveBeenCalled();
 });

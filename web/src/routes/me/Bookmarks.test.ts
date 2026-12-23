@@ -28,7 +28,7 @@ function slow() {
 }
 
 async function setup(routes: Record<string, unknown>, which: 'bookmarks' | 'reading' = 'bookmarks') {
-  Object.assign(session, { status: 'signed-in', me: meFixture() });
+  session.set(meFixture());
   const f = mockFetch(routes);
   const screen = await render(Bookmarks, { list: which });
   return { f, screen, urls: () => f.calls.filter((c) => c.method === 'GET').map((c) => c.url) };
@@ -215,33 +215,83 @@ test('Remove deletes the bookmark', async () => {
   expect(f.to('DELETE', '/api/me/bookmarks/1')).toHaveLength(1);
 });
 
-test('a failed action says why, and clears on the next one', async () => {
+test('a failed action says why in its own row, and clears on the next one', async () => {
   const { screen } = await setup({
     [list]: page([bm(1), bm(2)]),
     'DELETE /api/me/bookmarks/1': json({ error: 'locked' }, 409),
     'DELETE /api/me/bookmarks/2': () => Promise.reject('offline'),
-    'PATCH /api/me/bookmarks/1': bm(1, { note: 'x' }),
   });
-  await screen.getByRole('button', { name: 'Remove' }).first().click();
-  await expect.element(screen.getByRole('alert')).toHaveTextContent('locked');
+  const rows = screen.getByRole('listitem');
+  await rows.nth(0).getByRole('button', { name: 'Remove' }).click();
+  await expect.element(rows.nth(0).getByRole('alert')).toHaveTextContent('locked');
   await expect.element(screen.getByRole('link', { name: 'Knot 1' })).toBeVisible();
-  await screen.getByRole('button', { name: 'Remove' }).nth(1).click();
-  await expect.element(screen.getByRole('alert')).toHaveTextContent('offline');
-  const note = screen.getByRole('textbox', { name: 'Note for Knot 1' }).element() as HTMLInputElement;
-  note.value = 'x';
-  note.dispatchEvent(new Event('change', { bubbles: true }));
-  await expect.element(screen.getByRole('alert')).not.toBeInTheDocument();
+  await rows.nth(1).getByRole('button', { name: 'Remove' }).click();
+  await expect.element(rows.nth(1).getByRole('alert')).toHaveTextContent('offline');
+  await expect.element(rows.nth(0).getByRole('alert')).toHaveTextContent('locked');
+  mockFetch({ 'DELETE /api/me/bookmarks/1': pending });
+  await rows.nth(0).getByRole('button', { name: 'Remove' }).click();
+  await expect.element(rows.nth(0).getByRole('alert')).not.toBeInTheDocument();
+  await expect.element(rows.nth(0).getByRole('button', { name: 'Remove' })).toBeDisabled();
+  await expect.element(rows.nth(1).getByRole('button', { name: 'Remove' })).toBeEnabled();
+});
+
+test('a note that couldn’t be saved stays, and trying again saves it', async () => {
+  const patch = 'PATCH /api/me/bookmarks/1';
+  const { screen } = await setup({ [list]: page([bm(1)]), [patch]: json({ error: 'busy' }, 503) });
+  const note = screen.getByRole('textbox', { name: 'Note for Knot 1' });
+  await expect.element(note).toHaveValue('');
+  const input = note.element() as HTMLInputElement;
+  input.value = 'climbing';
+  input.dispatchEvent(new Event('change', { bubbles: true }));
+  await expect.element(screen.getByRole('alert')).toHaveTextContent('Couldn’t save the note: busy Try again');
+  await expect.element(note).toHaveValue('climbing');
+  let answer!: (v: unknown) => void;
+  const f = mockFetch({ [patch]: () => new Promise((r) => (answer = r)) });
+  await screen.getByRole('button', { name: 'Try again' }).click();
+  await expect.element(screen.getByRole('status')).toHaveTextContent('Saving…');
+  answer(bm(1, { note: 'climbing' }));
+  await expect.element(screen.getByRole('status')).toHaveTextContent('Note saved.');
+  expect(f.calls[0].body).toEqual({ note: 'climbing' });
+});
+
+test('a bookmark removed while the next page loads stays removed', async () => {
+  const next = slow();
+  const { screen } = await setup({
+    [list]: page([bm(1), bm(2)], 3),
+    'GET /api/me/bookmarks?list=bookmarks&sort=newest&limit=50&offset=2': next.response,
+    'DELETE /api/me/bookmarks/1': json(null, 204),
+  });
+  await screen.getByRole('button', { name: 'More (1)' }).click();
+  await screen.getByRole('button', { name: 'Remove' }).first().click();
+  await expect.element(screen.getByRole('link', { name: 'Knot 1' })).not.toBeInTheDocument();
+  next.finish(page([bm(3)], 2));
+  await expect.element(screen.getByRole('link', { name: 'Knot 3' })).toBeVisible();
+  await expect.element(screen.getByRole('link', { name: 'Knot 1' })).not.toBeInTheDocument();
 });
 
 test('a failed load says why', async () => {
   const { screen } = await setup({ [list]: json({ error: 'database busy' }, 503) });
-  await expect.element(screen.getByRole('alert')).toHaveTextContent('database busy');
+  await expect
+    .element(screen.getByRole('alert'))
+    .toHaveTextContent('Couldn’t load your bookmarks: database busy Try again');
   await expect.element(screen.getByText(/No bookmarks yet/)).not.toBeInTheDocument();
+});
+
+test('a failed next page keeps the bookmarks, and trying again gets that page', async () => {
+  const nextPage = 'GET /api/me/bookmarks?list=bookmarks&sort=newest&limit=50&offset=1';
+  const { screen } = await setup({ [list]: page([bm(1)], 2), [nextPage]: json({ error: 'busy' }, 503) });
+  await screen.getByRole('button', { name: 'More (1)' }).click();
+  await expect.element(screen.getByRole('alert')).toBeVisible();
+  await expect.element(screen.getByRole('link', { name: 'Knot 1' })).toBeVisible();
+  mockFetch({ [nextPage]: page([bm(2)], 2) });
+  await screen.getByRole('button', { name: 'Try again' }).click();
+  await expect.element(screen.getByRole('link', { name: 'Knot 2' })).toBeVisible();
+  await expect.element(screen.getByRole('link', { name: 'Knot 1' })).toBeVisible();
 });
 
 test('a network failure on load says why', async () => {
   const { screen } = await setup({ [list]: () => Promise.reject('offline') });
-  await expect.element(screen.getByRole('alert')).toHaveTextContent('offline');
+  await expect.element(screen.getByRole('alert')).toHaveTextContent('Couldn’t load your bookmarks: offline Try again');
 });
 
 test('switching lists drops the last list’s late answer', async () => {
@@ -264,7 +314,7 @@ test('switching lists drops the last list’s late answer', async () => {
 test('a later load clears an earlier failure', async () => {
   let fail = true;
   const { screen } = await setup({ [list]: () => (fail ? json({ error: 'down' }, 503) : page([bm(1)])) });
-  await expect.element(screen.getByRole('alert')).toHaveTextContent('down');
+  await expect.element(screen.getByRole('alert')).toHaveTextContent('Couldn’t load your bookmarks: down Try again');
   fail = false;
   await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Sort' }), 'title');
   await expect.element(screen.getByRole('link', { name: 'Knot 1' })).toBeVisible();

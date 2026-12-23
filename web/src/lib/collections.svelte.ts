@@ -1,22 +1,14 @@
 import { content } from './api';
 import { prefs } from './prefs.svelte';
+import { Remote } from './remote.svelte';
 import type { Collection } from './types';
 
-export const library = $state<{ collections: Collection[]; loaded: boolean; error: string }>({
-  collections: [],
-  loaded: false,
-  error: '',
-});
+/** Every installed collection, old versions too. */
+export const library = new Remote<Collection[]>();
 
-export async function loadCollections() {
-  try {
-    library.collections = await content.collections();
-    library.error = '';
-  } catch (err) {
-    library.error = err instanceof Error ? err.message : String(err);
-  }
-  library.loaded = true;
-}
+export const loadCollections = () => library.run((signal) => content.collections(signal));
+
+const installed = () => library.data ?? [];
 
 const dated = /^(.+)_(\d{4}-\d{2})$/;
 
@@ -36,17 +28,17 @@ export function collectionName(b: Collection): string {
 
 /** The newest version of every pack. */
 export function currentCollections(): Collection[] {
-  return library.collections.filter((b) => b.latest);
+  return installed().filter((b) => b.latest);
 }
 
 export function findCollection(name: string): Collection | undefined {
-  return library.collections.find((b) => b.collection === name || b.alias === name);
+  return installed().find((b) => b.collection === name || b.alias === name);
 }
 
 /** Every installed version of a collection's pack, newest first. */
 export function versionsOf(name: string): Collection[] {
   const pack = packName(findCollection(name)?.collection ?? name);
-  return library.collections
+  return installed()
     .filter((b) => packName(b.collection) === pack)
     .sort((a, b) => b.collection.localeCompare(a.collection));
 }

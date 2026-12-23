@@ -48,7 +48,7 @@
       case 'reader':
         return true;
       case 'me':
-        return session.status === 'signed-in';
+        return !!session.data;
       case 'settings':
         return sectionOf(location.pathname) === 'settings';
       default:
@@ -104,6 +104,8 @@
   }
 </script>
 
+{#snippet loadingPage()}<p class="muted loading" aria-live="polite">Loading…</p>{/snippet}
+
 <svelte:document onclick={onClick} onmouseover={onHover} />
 <svelte:window onhashchange={sync} onpopstate={popped} />
 
@@ -123,13 +125,17 @@
     {:else if section === 'reader'}
       <Reader />
     {:else if section === 'me'}
-      {#await loadMe() then m}
+      {#await loadMe()}
+        {@render loadingPage()}
+      {:then m}
         <m.default />
       {:catch error}
         <LoadFailed {error} />
       {/await}
     {:else if section === 'settings'}
-      {#await loadSettings() then m}
+      {#await loadSettings()}
+        {@render loadingPage()}
+      {:then m}
         <m.default />
       {:catch error}
         <LoadFailed {error} />
@@ -167,6 +173,11 @@
 <div class="visually-hidden" aria-live="polite" aria-atomic="true">{announcer.text}</div>
 
 <style>
+  .loading {
+    text-align: center;
+    margin: 4rem 1.25rem;
+  }
+
   .skip {
     position: absolute;
     top: -10rem;

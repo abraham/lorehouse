@@ -39,8 +39,7 @@ test('describes the MCP server and the REST API at this server’s address', asy
 test('examples use an installed collection, or a sample name before the library loads', async () => {
   const screen = await render(Developers);
   expect(codes(screen).at(-1)).toContain('collection=wikipedia_en_all_maxi');
-  library.collections = [collectionFixture()];
-  library.loaded = true;
+  library.set([collectionFixture()]);
   await expect
     .poll(() => codes(screen).at(-1))
     .toBe(

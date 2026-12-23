@@ -2,7 +2,7 @@ import { expect, test, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
 import { formatTime } from '../../lib/api';
 import { session } from '../../lib/session.svelte';
-import type { HistoryEntry } from '../../lib/types';
+import type { HistoryEntry, Me } from '../../lib/types';
 import { json, mockFetch, pending } from '../../test/fetch';
 import { historyFixture, meFixture } from '../../test/fixtures';
 import History from './History.svelte';
@@ -28,8 +28,8 @@ const olderLabel = new Date(2026, 9, 5).toLocaleDateString(undefined, {
   day: 'numeric',
 });
 
-async function setup(routes: Record<string, unknown>, me: unknown = meFixture()) {
-  Object.assign(session, { status: 'signed-in', me });
+async function setup(routes: Record<string, unknown>, me: Me | null = meFixture()) {
+  session.set(me);
   const f = mockFetch(routes);
   const screen = await render(History);
   return { f, screen };
@@ -115,15 +115,22 @@ test('a second click on Older while a page loads asks for it once', async () => 
   expect(f.calls).toHaveLength(2);
 });
 
-test('a failed load says why', async () => {
+test('a failed load says why, not that there’s no history, and tries again', async () => {
   const { screen } = await setup({ [first]: json({ error: 'database busy' }, 503) });
-  await expect.element(screen.getByRole('alert')).toHaveTextContent('database busy');
-  await expect.element(screen.getByText('No history.')).toBeVisible();
+  await expect
+    .element(screen.getByRole('alert'))
+    .toHaveTextContent('Couldn’t load your history: database busy Try again');
+  await expect.element(screen.getByText('No history.')).not.toBeInTheDocument();
+  await expect.element(screen.getByRole('button', { name: 'Pause history' })).toBeDisabled();
+  mockFetch({ [first]: { history: [entry(1, noon(0))], paused: false } });
+  await screen.getByRole('button', { name: 'Try again' }).click();
+  await expect.element(screen.getByRole('link', { name: 'Knot 1' })).toBeVisible();
+  await expect.element(screen.getByRole('alert')).not.toBeInTheDocument();
 });
 
 test('a network failure on load says why', async () => {
   const { screen } = await setup({ [first]: () => Promise.reject('offline') });
-  await expect.element(screen.getByRole('alert')).toHaveTextContent('offline');
+  await expect.element(screen.getByRole('alert')).toHaveTextContent('Couldn’t load your history: offline Try again');
 });
 
 test('shows when history is paused, and resumes it', async () => {
@@ -139,7 +146,7 @@ test('shows when history is paused, and resumes it', async () => {
   await expect.element(screen.getByRole('button', { name: 'Pause history' })).toBeVisible();
   await expect.element(screen.getByText(/History is paused/)).not.toBeInTheDocument();
   expect(f.to('PUT', '/api/me/history/paused')[0].body).toEqual({ paused: false });
-  expect(session.me?.history_paused).toBe(false);
+  expect(session.data?.history_paused).toBe(false);
 });
 
 test('pausing works without a session to update', async () => {
@@ -150,7 +157,7 @@ test('pausing works without a session to update', async () => {
   await screen.getByRole('button', { name: 'Pause history' }).click();
   await expect.element(screen.getByText(/History is paused/)).toBeVisible();
   expect(f.to('PUT', '/api/me/history/paused')[0].body).toEqual({ paused: true });
-  expect(session.me).toBeNull();
+  expect(session.data).toBeNull();
 });
 
 test('deletes one entry', async () => {
@@ -220,9 +227,10 @@ test('a failed action says why, and clears on the next one', async () => {
   await expect.element(screen.getByRole('alert')).not.toBeInTheDocument();
 });
 
-test('shows nothing before the first answer', async () => {
+test('shows Loading… before the first answer', async () => {
   const { screen } = await setup({ [first]: pending });
   await expect.element(screen.getByRole('button', { name: 'Pause history' })).toBeVisible();
+  await expect.element(screen.getByText('Loading…')).toBeVisible();
   expect(screen.container.querySelectorAll('section')).toHaveLength(0);
   await expect.element(screen.getByText('No history.')).not.toBeInTheDocument();
 });
