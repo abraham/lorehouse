@@ -1,15 +1,8 @@
 <script lang="ts">
-  // Full-text results. A search always names one collection: kiwix-serve can't
-  // search collections in different languages together (the API answers 400).
+  // Full-text results. A search always names one pack: kiwix-serve can't
+  // search packs in different languages together (the API answers 400).
   import { content } from '../lib/api';
-  import {
-    collectionName,
-    currentCollections,
-    defaultCollection,
-    findCollection,
-    library,
-    loadCollections,
-  } from '../lib/collections.svelte';
+  import { defaultPack, findPack, library, loadLibrary, packs } from '../lib/packs.svelte';
   import { Remote } from '../lib/remote.svelte';
   import { navigate, param, route } from '../lib/router.svelte';
   import type { SearchHit } from '../lib/types';
@@ -20,14 +13,14 @@
 
   const pageSize = 20;
   const q = $derived((void route.search, param('q')));
-  const urlCollection = $derived((void route.search, param('collection')));
-  const collection = $derived(urlCollection || defaultCollection());
+  const urlPack = $derived((void route.search, param('pack')));
+  const pack = $derived(urlPack || defaultPack());
   const results = new Remote<Results>();
 
-  // Each query (or collection) cancels the previous one's requests, so a slow
+  // Each query (or pack) cancels the previous one's requests, so a slow
   // answer to an earlier search can't replace the current results.
   $effect(() => {
-    if (!q || !collection) return;
+    if (!q || !pack) return;
     load();
     // The next query, or leaving the page, cancels this one's requests.
     return () => results.reset();
@@ -37,7 +30,7 @@
   function load(before?: Results) {
     const start = before?.next ?? 0;
     return results.run(async (signal) => {
-      const { results: page, total } = await content.search(q, collection, start, pageSize, signal);
+      const { results: page, total } = await content.search(q, pack, start, pageSize, signal);
       return {
         hits: unique([...(before?.hits ?? []), ...page]),
         total,
@@ -48,7 +41,7 @@
     });
   }
 
-  const key = (h: SearchHit) => `${h.collection}/${h.path}`;
+  const key = (h: SearchHit) => `${h.pack}/${h.path}`;
 
   // The index shifts between page requests, so a hit can come back on the
   // next page too: it's listed once.
@@ -58,7 +51,7 @@
   }
 
   function pick(to: string) {
-    navigate(`/search?${new URLSearchParams({ q, collection: to })}`, { keepFocus: true });
+    navigate(`/search?${new URLSearchParams({ q, pack: to })}`, { keepFocus: true });
   }
 
   // On a result, ↑↓ move to the next or previous one; elsewhere the arrow
@@ -85,9 +78,9 @@
   {#if library.data}
     <div class="scope">
       Searching in
-      <select aria-label="Collection to search" value={collection} onchange={(e) => pick(e.currentTarget.value)}>
-        {#each currentCollections() as b (b.collection)}
-          <option value={collectionName(b)}>{b.title}{b.flavour ? ` (${b.flavour})` : ''}</option>
+      <select aria-label="Pack to search" value={pack} onchange={(e) => pick(e.currentTarget.value)}>
+        {#each packs() as p (p.pack)}
+          <option value={p.pack}>{p.title}{p.flavour ? ` (${p.flavour})` : ''}</option>
         {/each}
       </select>
     </div>
@@ -95,15 +88,15 @@
 
   {#if !q}
     <p class="muted">Type in the search box above.</p>
-  {:else if !collection}
-    <RemoteContent remote={library} what="the collections" retry={loadCollections} loading="Searching…">
-      <p class="muted">No collections are installed yet.</p>
+  {:else if !pack}
+    <RemoteContent remote={library} what="the packs" retry={loadLibrary} loading="Searching…">
+      <p class="muted">No packs are installed yet.</p>
     </RemoteContent>
   {:else}
     <RemoteContent remote={results} what="the results" retry={() => load(results.data)} loading="Searching…" paged>
       {#snippet children({ hits, total, next })}
         {#if hits.length === 0}
-          <p class="muted">No results in {findCollection(collection)?.title ?? collection}.</p>
+          <p class="muted">No results in {findPack(pack)?.title ?? pack}.</p>
         {:else}
           <p class="muted">{total.toLocaleString()} results</p>
         {/if}

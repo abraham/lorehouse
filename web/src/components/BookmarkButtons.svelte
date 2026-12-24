@@ -1,6 +1,5 @@
 <script lang="ts">
   import { request } from '../lib/api';
-  import { packName } from '../lib/collections.svelte';
   import { Action, Remote } from '../lib/remote.svelte';
   import { send } from '../lib/session.svelte';
   import type { Article, Bookmark } from '../lib/types';
@@ -32,7 +31,7 @@
 
   const check = (a: Article) =>
     marks.run((signal) =>
-      request<Marks>(`/api/me/bookmarks/check?${new URLSearchParams({ collection: a.collection, path: a.path })}`, {
+      request<Marks>(`/api/me/bookmarks/check?${new URLSearchParams({ pack: a.pack, path: a.path })}`, {
         cache: 'no-store',
         signal,
       }),
@@ -42,13 +41,12 @@
     return saving.perform(async () => {
       const existing = marks.data?.[list];
       // A bookmark is only ever deleted when it is this article's.
-      if (existing && (existing.path !== a.path || existing.collection !== packName(a.version)))
-        throw new Error('Reload and try again.');
+      if (existing && (existing.path !== a.path || existing.pack !== a.pack)) throw new Error('Reload and try again.');
       let next: Bookmark | null = null;
       if (existing) await send('DELETE', `/api/me/bookmarks/${existing.id}`);
       else
         next = await send<Bookmark>('POST', '/api/me/bookmarks', {
-          collection: a.version,
+          pack: a.pack,
           path: a.path,
           title: a.title,
           list,

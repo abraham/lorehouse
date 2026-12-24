@@ -1,11 +1,11 @@
 <script lang="ts">
-  // The packs Lorehouse keeps up to date, and the upstream catalog to add more from.
+  // The Kiwix catalog, to add packs from. Added ones are downloaded and kept up to date.
   import { request } from '../../lib/api';
   import ActionStatus from '../../components/ActionStatus.svelte';
   import RemoteContent from '../../components/RemoteContent.svelte';
-  import { languageName } from '../../lib/collections.svelte';
+  import { languageName } from '../../lib/packs.svelte';
   import { Action, Remote } from '../../lib/remote.svelte';
-  import { admin, bytes, loadSettings, saveSettings, type Pack } from './state.svelte';
+  import { admin, bytes, loadSettings, saveSettings } from './state.svelte';
 
   type Entry = {
     name: string;
@@ -64,46 +64,20 @@
   const has = (e: { name: string; flavour: string }) => packs.some((p) => p.name === e.name && p.flavour === e.flavour);
 
   // Only once the settings are loaded: this replaces the whole list.
-  const setPacks = (next: Pack[], done: string) => saving.perform(() => saveSettings({ packs: next }), done);
+  const add = (e: Entry) =>
+    saving.perform(
+      () => saveSettings({ packs: [...packs, { name: e.name, flavour: e.flavour }] }),
+      `${e.title} added and queued for download.`,
+    );
 </script>
 
 <section>
-  <h2>Kept up to date</h2>
-  <RemoteContent remote={admin.settings} what="the settings" retry={loadSettings}>
-    {#if packs.length === 0}
-      <p class="muted">No packs yet. Add some from the catalog below to download them.</p>
-    {:else}
-      <table>
-        <thead><tr><th>Name</th><th>Flavour</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
-        <tbody>
-          {#each packs as p (p.name + p.flavour)}
-            <tr>
-              <td>{p.name}</td>
-              <td>{p.flavour || '–'}</td>
-              <td>
-                <button
-                  class="link danger"
-                  disabled={saving.pending}
-                  onclick={() =>
-                    confirm(`Stop updating ${p.name}? Installed versions stay until you delete them.`) &&
-                    setPacks(
-                      packs.filter((x) => x !== p),
-                      `${p.name} removed.`,
-                    )}
-                >
-                  Remove
-                </button>
-              </td>
-            </tr>
-          {/each}
-        </tbody>
-      </table>
-    {/if}
-  </RemoteContent>
-</section>
-
-<section>
-  <h2>Kiwix catalog</h2>
+  <a href="/settings/library">← Library</a>
+  <h2>Add a pack</h2>
+  <p class="muted">Packs from the Kiwix catalog are downloaded, then kept up to date.</p>
+  {#if admin.settings.error}
+    <RemoteContent remote={admin.settings} what="the settings" retry={loadSettings} />
+  {/if}
   <div class="row filters">
     <input type="search" placeholder="Search the catalog" aria-label="Search the catalog" bind:value={q} />
     <select aria-label="Language" bind:value={lang}>
@@ -130,7 +104,7 @@
       {#if catalog.pending || !catalog.data}
         Loading…
       {:else}
-        {catalog.data.total.toLocaleString()} {catalog.data.total === 1 ? 'collection' : 'collections'}
+        {catalog.data.total.toLocaleString()} {catalog.data.total === 1 ? 'pack' : 'packs'}
       {/if}
     </p>
   {/if}
@@ -153,15 +127,7 @@
               {#if has(e)}
                 <span class="badge good">added</span>
               {:else}
-                <button
-                  class="secondary"
-                  disabled={!admin.settings.data || saving.pending}
-                  onclick={() =>
-                    setPacks(
-                      [...packs, { name: e.name, flavour: e.flavour }],
-                      `${e.title} added and queued for download.`,
-                    )}
-                >
+                <button class="secondary" disabled={!admin.settings.data || saving.pending} onclick={() => add(e)}>
                   Add
                 </button>
               {/if}
@@ -179,6 +145,10 @@
 <ActionStatus action={saving} pending="Saving…" />
 
 <style>
+  h2 {
+    margin-top: 0.6rem;
+  }
+
   .filters input {
     flex: 1;
     min-width: 12rem;

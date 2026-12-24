@@ -93,11 +93,11 @@ pass "brotli $asset"
 expect 404 /random
 # Content API. The title index builds in the background after startup.
 for i in $(seq 1 30); do
-  grep -q '"title_index":true' <<<"$(curl -fs "$base/api/v1/collections")" && break
+  grep -q '"title_index":true' <<<"$(curl -fs "$base/api/v1/packs")" && break
   [ "$i" = 30 ] && fail "title index not built after 30s"
   sleep 1
 done
-expect 200 /api/v1/collections 'access-control-allow-origin: \*' "\"collection\":\"$zim\""
+expect 200 /api/v1/packs 'access-control-allow-origin: \*' "\"version\":\"$zim\""
 expect 200 '/api/v1/suggest?q=bowlnie' '' '"title":"Bowline"'
 expect 200 "/api/v1/article/$zim/Bowline" 'cache-control: public, max-age=31536000, immutable' '"toc":\['
 expect 200 '/api/v1/article/wikipedia_en_knots_maxi/Bowline?format=markdown' 'content-type: text/markdown' '^# Bowline'
@@ -115,7 +115,7 @@ out=$(rpc "$init")
 grep -q '"serverInfo":{"name":"lorehouse"' <<<"$out" || fail "/mcp initialize: $out"
 grep -qi '^mcp-session-id' <<<"$out" && fail "/mcp issued a session id"
 pass "200 /mcp initialize"
-out=$(rpc '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_summary","arguments":{"collection":"wikipedia_en_knots_maxi","path":"Bowline"}}}')
+out=$(rpc '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_summary","arguments":{"pack":"wikipedia_en_knots_maxi","path":"Bowline"}}}')
 grep -q 'The bowline' <<<"$out" || fail "/mcp get_summary: $out"
 pass "200 /mcp get_summary"
 code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$base/mcp" -H 'Content-Type: application/json' \

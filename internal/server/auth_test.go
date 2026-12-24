@@ -79,7 +79,7 @@ func (f *fakeUpdater) Pin(ctx context.Context, file string) error {
 	if err := f.act("pin", file); err != nil {
 		return err
 	}
-	return f.db.Pin(ctx, file, time.Now())
+	return f.db.Pin(ctx, file, nil, time.Now())
 }
 
 func (f *fakeUpdater) Unpin(ctx context.Context, file string) error {
@@ -845,9 +845,9 @@ func TestRouteSplit(t *testing.T) {
 		{"GET", "/", [4]want{w(200), w(200), w(200), w(200)}},
 		{"POST", "/", [4]want{w(405), w(405), w(405), w(405)}},
 		{"GET", "/search?q=x", [4]want{w(200), w(200), w(200), w(200)}},
-		{"GET", "/wiki/collection/A", [4]want{w(200), w(200), w(200), w(200)}},
-		{"GET", "/wiki/collection", [4]want{w(200), w(200), w(200), w(200)}},
-		{"GET", "/collections", [4]want{w(200), w(200), w(200), w(200)}},
+		{"GET", "/wiki/pack/A", [4]want{w(200), w(200), w(200), w(200)}},
+		{"GET", "/wiki/pack", [4]want{w(200), w(200), w(200), w(200)}},
+		{"GET", "/packs", [4]want{w(200), w(200), w(200), w(200)}},
 		{"GET", "/developers", [4]want{w(200), w(200), w(200), w(200)}},
 		{"GET", "/random", [4]want{w(404), w(404), w(404), w(404)}},
 		{"GET", "/me", [4]want{redirect(login), w(200), w(200), w(200)}},
@@ -871,7 +871,7 @@ func TestRouteSplit(t *testing.T) {
 		{"GET", "/api/admin/update", [4]want{w(401), w(403), w(405), w(401)}},
 		{"GET", "/api/admin/settings", [4]want{w(401), w(403), w(200), w(401)}},
 		{"POST", "/api/admin/settings", [4]want{w(401), w(403), w(405), w(401)}},
-		{"GET", "/api/v1/collections", [4]want{w(404), w(404), w(404), w(404)}},
+		{"GET", "/api/v1/packs", [4]want{w(404), w(404), w(404), w(404)}},
 		{"GET", "/auth/login", [4]want{redirect(e.idp.Issuer()), redirect(e.idp.Issuer()), redirect(e.idp.Issuer()), redirect(e.idp.Issuer())}},
 		{"POST", "/auth/login", [4]want{w(405), w(405), w(405), w(405)}},
 		{"GET", "/auth/logout", [4]want{w(405), w(405), w(405), w(405)}},
@@ -899,7 +899,7 @@ func TestRouteSplit(t *testing.T) {
 	}
 
 	// Public responses don't vary by session.
-	for _, target := range []string{"/", "/wiki/collection/A", "/healthz", "/kiwix/catalog/v2/root.xml"} {
+	for _, target := range []string{"/", "/wiki/pack/A", "/healthz", "/kiwix/catalog/v2/root.xml"} {
 		a, b := anon.do("GET", target), adm.do("GET", target)
 		a.Header().Del("Date")
 		b.Header().Del("Date")

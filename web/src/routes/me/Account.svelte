@@ -5,7 +5,7 @@
   import { Action } from '../../lib/remote.svelte';
   import type { Preferences } from '../../lib/types';
   import ActionStatus from '../../components/ActionStatus.svelte';
-  import CollectionPicker from '../../components/CollectionPicker.svelte';
+  import PackPicker from '../../components/PackPicker.svelte';
 
   const action = new Action();
 
@@ -70,9 +70,9 @@
     </select>
   </label>
   <!-- The picker is its own label: labels can't be nested. -->
-  <CollectionPicker
-    bind:value={() => prefs.default_collection, (collection) => savePrefs({ default_collection: collection })}
-    label="Default collection"
+  <PackPicker
+    bind:value={() => prefs.default_pack, (pack) => savePrefs({ default_pack: pack })}
+    label="Default pack"
     all="The largest installed"
     showLabel
   />

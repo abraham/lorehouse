@@ -6,6 +6,6 @@ export function resetAdmin() {
   admin.settings.reset();
   admin.logs.reset();
   admin.stream = { status: 'initial' };
-  admin.index = { collection: '', progress: 0 };
+  admin.index = { version: '', progress: 0 };
   admin.auditVersion = 0;
 }

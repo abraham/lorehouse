@@ -25,6 +25,7 @@ const (
 // library is two versions of one pack, each with a title index, so the user
 // API can tell which version still has an article.
 type library struct {
+	zims    []kiwix.ZIM
 	catalog *kiwix.Catalog
 	indexes map[string]*titleindex.Index
 
@@ -40,11 +41,20 @@ func (l *library) Rebuild(zimPath string) {
 	l.rebuilds = append(l.rebuilds, filepath.Base(zimPath))
 }
 
+// pin replaces the pinned versions.
+func (l *library) pin(versions ...string) {
+	pins := map[string]bool{}
+	for _, v := range versions {
+		pins[v+".zim"] = true
+	}
+	l.catalog = kiwix.NewCatalog(&kiwix.Library{ZIMs: l.zims}, pins)
+}
+
 func testLibrary(t *testing.T) *library {
 	t.Helper()
 	dir := t.TempDir()
 	l := &library{indexes: map[string]*titleindex.Index{}}
-	var collections []kiwix.Collection
+	var zims []kiwix.ZIM
 	for i, v := range []struct {
 		name  string
 		paths []string
@@ -67,9 +77,10 @@ func testLibrary(t *testing.T) *library {
 		}
 		t.Cleanup(func() { _ = x.Close() })
 		l.indexes[v.name] = x
-		collections = append(collections, kiwix.Collection{ID: v.name, Path: zp, Name: "wiki_en_all", Flavour: "maxi", Language: "eng"})
+		zims = append(zims, kiwix.ZIM{ID: v.name, Path: zp, Name: "wiki_en_all", Flavour: "maxi", Language: "eng"})
 	}
-	l.catalog = kiwix.NewCatalog(&kiwix.Library{Collections: collections})
+	l.zims = zims
+	l.pin()
 	return l
 }
 
@@ -78,33 +89,30 @@ func TestBookmarksAndAvailability(t *testing.T) {
 	a := e.browser()
 	signedIn(t, a.login(e.user(t), ""), "/")
 
-	add := func(collection, path, list string, want int) map[string]any {
+	add := func(pack, path, list string, want int) map[string]any {
 		t.Helper()
-		r := a.send("POST", "/api/me/bookmarks", fmt.Sprintf(`{"collection":%q,"path":%q,"title":"T","list":%q}`, collection, path, list))
+		r := a.send("POST", "/api/me/bookmarks", fmt.Sprintf(`{"pack":%q,"path":%q,"title":"T","list":%q}`, pack, path, list))
 		if r.Code != want {
-			t.Fatalf("add %s/%s = %d %s", collection, path, r.Code, r.Body)
+			t.Fatalf("add %s/%s = %d %s", pack, path, r.Code, r.Body)
 		}
 		return r.json(t)
 	}
 	kept := add(pack, "Kept", "bookmarks", http.StatusCreated)
-	if kept["collection"] != pack || kept["version"] != "2026-10" || kept["availability"] != "current" || kept["url"] != "/wiki/"+pack+"/Kept" {
+	if kept["pack"] != pack || kept["version"] != "2026-10" || kept["availability"] != "current" || kept["url"] != "/wiki/"+pack+"/Kept" {
 		t.Errorf("current = %v", kept)
 	}
 	if again := add(newest, "Kept", "bookmarks", http.StatusOK); again["id"] != kept["id"] {
 		t.Errorf("saving again by the dated name made a new bookmark: %v", again)
 	}
-	// Saved from the older version; gone from the newest: open the saved version.
-	old := add(older, "Old_article", "bookmarks", http.StatusCreated)
-	if old["collection"] != pack || old["version"] != "2026-07" || old["availability"] != "version" || old["url"] != "/wiki/"+older+"/Old_article" {
-		t.Errorf("fallback = %v", old)
+	fresh := add(pack, "New_article", "bookmarks", http.StatusCreated)
+	gone := add(pack, "Vanished", "bookmarks", http.StatusCreated)
+	if fresh["availability"] != "current" || gone["availability"] != "missing" {
+		t.Errorf("new article = %v, missing = %v", fresh, gone)
 	}
-	gone := add(older, "Vanished", "bookmarks", http.StatusCreated)
-	if gone["availability"] != "missing" {
-		t.Errorf("missing = %v", gone)
-	}
+	add(older, "Old_article", "bookmarks", http.StatusNotFound) // not the primary edition
 	add("nope", "X", "bookmarks", http.StatusNotFound)
 	add(pack, "X", "favourites", http.StatusBadRequest)
-	if r := a.send("POST", "/api/me/bookmarks", `{"collection":"x","path":"y","extra":1}`); r.Code != http.StatusBadRequest {
+	if r := a.send("POST", "/api/me/bookmarks", `{"pack":"x","path":"y","extra":1}`); r.Code != http.StatusBadRequest {
 		t.Errorf("unknown field = %d", r.Code)
 	}
 
@@ -113,7 +121,7 @@ func TestBookmarksAndAvailability(t *testing.T) {
 		t.Errorf("list = %d items, %q", len(list), r.Header().Get("Cache-Control"))
 	}
 	page := a.do("GET", "/api/me/bookmarks?limit=1&offset=1&sort=oldest").json(t)
-	if l := page["bookmarks"].([]any); len(l) != 1 || page["total"] != 3.0 || l[0].(map[string]any)["path"] != "Old_article" {
+	if l := page["bookmarks"].([]any); len(l) != 1 || page["total"] != 3.0 || l[0].(map[string]any)["path"] != "New_article" {
 		t.Errorf("page = %v", page)
 	}
 	if res := a.do("GET", "/api/me/bookmarks?q=zzz").json(t); res["total"] != 0.0 {
@@ -122,10 +130,24 @@ func TestBookmarksAndAvailability(t *testing.T) {
 	if r := a.do("GET", "/api/me/bookmarks?sort=random"); r.Code != http.StatusBadRequest {
 		t.Errorf("bad sort = %d", r.Code)
 	}
-	chk := a.do("GET", "/api/me/bookmarks/check?collection="+newest+"&path=Kept").json(t)
+	chk := a.do("GET", "/api/me/bookmarks/check?pack="+newest+"&path=Kept").json(t)
 	if chk["bookmarks"] == nil || chk["reading"] != nil {
 		t.Errorf("check = %v", chk)
 	}
+
+	// Bookmarks follow the primary edition: pinning the older version hides
+	// what's only in the newer one.
+	e.lib.pin(older)
+	var avail []string
+	for _, b := range a.do("GET", "/api/me/bookmarks?sort=oldest").json(t)["bookmarks"].([]any) {
+		b := b.(map[string]any)
+		avail = append(avail, fmt.Sprint(b["path"], " ", b["availability"]))
+	}
+	if got := strings.Join(avail, ", "); got != "Kept current, New_article missing, Vanished missing" {
+		t.Errorf("with the older version pinned: %s", got)
+	}
+	add(newest, "Kept", "bookmarks", http.StatusNotFound)
+	e.lib.pin()
 
 	// Reading list: read_at set, cleared and filtered.
 	rd := add(pack, "Kept", "reading", http.StatusCreated)
@@ -155,9 +177,9 @@ func TestUserDataIsolation(t *testing.T) {
 	other.Sub, other.SID = "user-2", "sid-2"
 	signedIn(t, b.login(other, ""), "/")
 
-	bm := a.send("POST", "/api/me/bookmarks", `{"collection":"`+pack+`","path":"Kept","list":"reading"}`).json(t)
+	bm := a.send("POST", "/api/me/bookmarks", `{"pack":"`+pack+`","path":"Kept","list":"reading"}`).json(t)
 	id := fmt.Sprint(bm["id"])
-	if r := a.send("POST", "/api/me/history", `{"collection":"`+pack+`","path":"Kept","title":"Kept"}`); r.Code != http.StatusNoContent {
+	if r := a.send("POST", "/api/me/history", `{"pack":"`+pack+`","path":"Kept","title":"Kept"}`); r.Code != http.StatusNoContent {
 		t.Fatalf("record = %d", r.Code)
 	}
 	hid := fmt.Sprint(a.do("GET", "/api/me/history").json(t)["history"].([]any)[0].(map[string]any)["id"])
@@ -197,7 +219,7 @@ func TestUserWritesNeedCSRF(t *testing.T) {
 	e := newEnv(t)
 	a := e.browser()
 	signedIn(t, a.login(e.user(t), ""), "/")
-	body := `{"collection":"` + pack + `","path":"Kept"}`
+	body := `{"pack":"` + pack + `","path":"Kept"}`
 	for name, hdr := range map[string][]string{
 		"no token":      {"Origin", publicURL, "Body", body},
 		"wrong token":   {"Origin", publicURL, "X-CSRF-Token", "x", "Body", body},
@@ -224,7 +246,7 @@ func TestHistoryPauseIsEnforced(t *testing.T) {
 		t.Error("GET /api/me doesn't report the pause")
 	}
 	// A client that ignores its paused state still records nothing.
-	if r := a.send("POST", "/api/me/history", `{"collection":"`+pack+`","path":"Kept"}`); r.Code != http.StatusNoContent {
+	if r := a.send("POST", "/api/me/history", `{"pack":"`+pack+`","path":"Kept"}`); r.Code != http.StatusNoContent {
 		t.Errorf("record while paused = %d", r.Code)
 	}
 	h := a.do("GET", "/api/me/history").json(t)
@@ -232,9 +254,9 @@ func TestHistoryPauseIsEnforced(t *testing.T) {
 		t.Errorf("history while paused = %v", h)
 	}
 	_ = a.send("PUT", "/api/me/history/paused", `{"paused":false}`)
-	_ = a.send("POST", "/api/me/history", `{"collection":"`+older+`","path":"Old_article","title":"Old article"}`)
+	_ = a.send("POST", "/api/me/history", `{"pack":"`+pack+`","path":"New_article","title":"New article"}`)
 	entry := a.do("GET", "/api/me/history").json(t)["history"].([]any)[0].(map[string]any)
-	if entry["collection"] != pack || entry["version"] != "2026-07" || entry["url"] != "/wiki/"+older+"/Old_article" {
+	if entry["pack"] != pack || entry["version"] != "2026-10" || entry["url"] != "/wiki/"+pack+"/New_article" {
 		t.Errorf("entry = %v", entry)
 	}
 }
@@ -246,10 +268,10 @@ func TestPreferences(t *testing.T) {
 	if p := a.do("GET", "/api/me/preferences").json(t); p["theme"] != "system" || p["font_size"] != 18.0 {
 		t.Errorf("defaults = %v", p)
 	}
-	if r := a.send("PUT", "/api/me/preferences", `{"theme":"dark","font_size":20,"width":"wide","default_collection":"`+pack+`"}`); r.Code != 200 {
+	if r := a.send("PUT", "/api/me/preferences", `{"theme":"dark","font_size":20,"width":"wide","default_pack":"`+pack+`"}`); r.Code != 200 {
 		t.Fatalf("save = %d %s", r.Code, r.Body)
 	}
-	if p := a.do("GET", "/api/me/preferences").json(t); p["theme"] != "dark" || p["width"] != "wide" || p["default_collection"] != pack {
+	if p := a.do("GET", "/api/me/preferences").json(t); p["theme"] != "dark" || p["width"] != "wide" || p["default_pack"] != pack {
 		t.Errorf("saved = %v", p)
 	}
 	for _, bad := range []string{`{"theme":"neon"}`, `{"font_size":40}`, `{"width":"huge"}`, `{"colour":"red"}`, `[]`} {
@@ -264,8 +286,8 @@ func TestDeleteMyData(t *testing.T) {
 	a, phone := e.browser(), e.browser()
 	signedIn(t, a.login(e.user(t), ""), "/")
 	signedIn(t, phone.login(e.user(t), ""), "/")
-	_ = a.send("POST", "/api/me/bookmarks", `{"collection":"`+pack+`","path":"Kept"}`)
-	_ = a.send("POST", "/api/me/history", `{"collection":"`+pack+`","path":"Kept"}`)
+	_ = a.send("POST", "/api/me/bookmarks", `{"pack":"`+pack+`","path":"Kept"}`)
+	_ = a.send("POST", "/api/me/history", `{"pack":"`+pack+`","path":"Kept"}`)
 	_ = a.send("PUT", "/api/me/preferences", `{"theme":"dark","font_size":18,"width":"normal"}`)
 	if r := a.write("DELETE", "/api/me"); r.Code != http.StatusNoContent {
 		t.Fatalf("delete = %d %s", r.Code, r.Body)

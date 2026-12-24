@@ -32,22 +32,22 @@ func lastAudit(t *testing.T, e *env) string {
 	return log[0].Action + " " + log[0].Detail + " by " + log[0].User
 }
 
-func TestAdminStatusCollections(t *testing.T) {
+func TestAdminStatusVersions(t *testing.T) {
 	_, adm := adminEnv(t)
 	_ = adm.send("PUT", "/api/admin/settings", `{"packs":[{"name":"wiki_en_all","flavour":"maxi"}]}`)
 	_ = adm.write("POST", "/api/admin/versions/"+older+".zim/pin")
 	st := adm.do("GET", "/api/admin/status").json(t)
-	collections := st["collections"].([]any)
-	if len(collections) != 2 {
-		t.Fatalf("collections = %v", collections)
+	versions := st["versions"].([]any)
+	if len(versions) != 2 {
+		t.Fatalf("versions = %v", versions)
 	}
-	newestCollection, olderCollection := collections[0].(map[string]any), collections[1].(map[string]any)
-	if newestCollection["collection"] != newest || newestCollection["alias"] != pack || newestCollection["latest"] != true || newestCollection["index"] != "ready" ||
-		newestCollection["configured"] != true || newestCollection["pinned"] != false {
-		t.Errorf("newest = %v", newestCollection)
+	first, second := versions[0].(map[string]any), versions[1].(map[string]any)
+	if first["version"] != newest || first["pack"] != pack || first["latest"] != true || first["primary"] != true || first["index"] != "ready" ||
+		first["configured"] != true || first["pinned"] != false {
+		t.Errorf("newest = %v", first)
 	}
-	if olderCollection["file"] != older+".zim" || olderCollection["pinned"] != true || olderCollection["latest"] != false {
-		t.Errorf("older = %v", olderCollection)
+	if second["file"] != older+".zim" || second["pinned"] != true || second["latest"] != false {
+		t.Errorf("older = %v", second)
 	}
 	if d := st["disk"].(map[string]any); d["free_bytes"] == nil || d["total_bytes"] == nil {
 		t.Errorf("disk = %v", d)

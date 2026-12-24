@@ -51,7 +51,7 @@ func TestReconcile(t *testing.T) {
 		t.Fatal(err)
 	}
 	var names []string
-	for _, b := range lib.Collections {
+	for _, b := range lib.ZIMs {
 		names = append(names, b.URLName())
 	}
 	slices.Sort(names)

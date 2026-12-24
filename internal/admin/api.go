@@ -172,10 +172,11 @@ func (a *API) record(r *http.Request, action string, detail any) {
 	a.cfg.Hub.Publish("audit", map[string]string{"action": action})
 }
 
-type collectionJSON struct {
-	Collection    string  `json:"collection"`
+// versionJSON is one installed version of a pack.
+type versionJSON struct {
+	Pack          string  `json:"pack"`
+	Version       string  `json:"version"`
 	File          string  `json:"file"`
-	Alias         string  `json:"alias"`
 	Name          string  `json:"name"`
 	Title         string  `json:"title"`
 	Language      string  `json:"language"`
@@ -184,13 +185,14 @@ type collectionJSON struct {
 	SizeBytes     int64   `json:"size_bytes"`
 	ArticleCount  int64   `json:"article_count"`
 	Latest        bool    `json:"latest"`
+	Primary       bool    `json:"primary"` // the one users see
 	Pinned        bool    `json:"pinned"`
-	Configured    bool    `json:"configured"` // a pack in the settings
+	Configured    bool    `json:"configured"` // its pack is in the settings
 	Index         string  `json:"index"`      // ready, building or missing
 	IndexProgress float64 `json:"index_progress,omitempty"`
 }
 
-// status is the dashboard: updater, recent runs, disk, collections, users.
+// status is the dashboard: updater, recent runs, disk, installed versions, users.
 func (a *API) status(w http.ResponseWriter, r *http.Request) {
 	runs, err := a.cfg.Store.Runs(r.Context(), 10)
 	if err != nil {
@@ -210,7 +212,7 @@ func (a *API) status(w http.ResponseWriter, r *http.Request) {
 	if runs == nil {
 		runs = []store.Run{} // an empty list, not null, before the first run
 	}
-	out := map[string]any{"runs": runs, "users": users, "collections": a.collections(pins)}
+	out := map[string]any{"runs": runs, "users": users, "versions": a.versions(pins)}
 	if a.cfg.Updater != nil {
 		out["updater"] = a.cfg.Updater.Status()
 	}
@@ -226,7 +228,7 @@ func (a *API) status(w http.ResponseWriter, r *http.Request) {
 	httpjson.Write(w, http.StatusOK, out)
 }
 
-func (a *API) collections(pins map[string]bool) []collectionJSON {
+func (a *API) versions(pins map[string]bool) []versionJSON {
 	configured := map[[2]string]bool{}
 	for _, p := range a.cfg.Settings.Get().Packs {
 		configured[[2]string{p.Name, p.Flavour}] = true
@@ -237,15 +239,13 @@ func (a *API) collections(pins map[string]bool) []collectionJSON {
 		building, progress = a.cfg.Indexes.Building()
 	}
 	cat := a.cfg.Catalog()
-	out := []collectionJSON{}
-	for _, b := range cat.Collections() {
-		n := b.URLName()
-		alias := cat.Alias(n)
-		_, _, dated := kiwix.SplitDated(n)
-		j := collectionJSON{Collection: n, File: filepath.Base(b.Path), Alias: alias, Name: b.Name, Title: b.Title, Language: b.Language,
-			Flavour: b.Flavour, Date: b.Date, SizeBytes: b.SizeKB * 1024, ArticleCount: b.ArticleCount,
-			Latest: alias != "" || !dated, Pinned: pins[filepath.Base(b.Path)], Configured: configured[[2]string{b.Name, b.Flavour}],
-			Index: "missing"}
+	out := []versionJSON{}
+	for _, z := range cat.ZIMs() {
+		n := z.URLName()
+		j := versionJSON{Pack: z.Pack(), Version: n, File: z.File(), Name: z.Name, Title: z.Title, Language: z.Language,
+			Flavour: z.Flavour, Date: z.Date, SizeBytes: z.SizeKB * 1024, ArticleCount: z.ArticleCount,
+			Latest: cat.IsLatest(z), Primary: cat.IsPrimary(z), Pinned: pins[z.File()],
+			Configured: configured[[2]string{z.Name, z.Flavour}], Index: "missing"}
 		switch {
 		case building == n:
 			j.Index, j.IndexProgress = "building", progress
@@ -254,17 +254,17 @@ func (a *API) collections(pins map[string]bool) []collectionJSON {
 		}
 		out = append(out, j)
 	}
-	slices.SortStableFunc(out, func(x, y collectionJSON) int {
-		if c := cmp.Compare(x.Name+x.Flavour, y.Name+y.Flavour); c != 0 {
+	slices.SortStableFunc(out, func(x, y versionJSON) int {
+		if c := cmp.Compare(x.Pack, y.Pack); c != 0 {
 			return c
 		}
-		return cmp.Compare(y.Collection, x.Collection) // newest first
+		return cmp.Compare(y.Version, x.Version) // newest first
 	})
 	return out
 }
 
 // RunEvents publishes "progress" (updater and index builds, when they
-// change) and "library" (collections changed) until ctx ends. "run"
+// change) and "library" (versions installed or removed) until ctx ends. "run"
 // is published by the updater's OnRunFinished callback instead, as a run can
 // start and end between two polls. Clients refetch the status on "run", "library" and
 // "reset".
@@ -272,7 +272,7 @@ func (a *API) RunEvents(ctx context.Context) {
 	t := time.NewTicker(a.eventsEvery)
 	defer t.Stop()
 	var lastProgress string
-	lastCollections := -1
+	lastVersions := -1
 	for {
 		select {
 		case <-ctx.Done():
@@ -285,17 +285,17 @@ func (a *API) RunEvents(ctx context.Context) {
 		}
 		if a.cfg.Indexes != nil {
 			b, f := a.cfg.Indexes.Building()
-			p["index"] = map[string]any{"collection": b, "progress": f}
+			p["index"] = map[string]any{"version": b, "progress": f}
 		}
 		if b, _ := json.Marshal(p); string(b) != lastProgress {
 			lastProgress = string(b)
 			a.cfg.Hub.Publish("progress", p)
 		}
-		if n := a.cfg.Catalog().Len(); n != lastCollections {
-			if lastCollections >= 0 {
-				a.cfg.Hub.Publish("library", map[string]int{"collections": n})
+		if n := len(a.cfg.Catalog().ZIMs()); n != lastVersions {
+			if lastVersions >= 0 {
+				a.cfg.Hub.Publish("library", map[string]int{"versions": n})
 			}
-			lastCollections = n
+			lastVersions = n
 		}
 	}
 }
@@ -419,13 +419,13 @@ func (a *API) download(w http.ResponseWriter, r *http.Request) {
 	httpjson.Write(w, http.StatusOK, a.cfg.Updater.Status())
 }
 
-func (a *API) installed(file string) (kiwix.Collection, bool) {
-	for _, b := range a.cfg.Catalog().Collections() {
-		if filepath.Base(b.Path) == file {
-			return b, true
+func (a *API) installed(file string) (kiwix.ZIM, bool) {
+	for _, z := range a.cfg.Catalog().ZIMs() {
+		if z.File() == file {
+			return z, true
 		}
 	}
-	return kiwix.Collection{}, false
+	return kiwix.ZIM{}, false
 }
 
 func (a *API) pin(w http.ResponseWriter, r *http.Request) {

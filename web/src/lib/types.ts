@@ -2,10 +2,11 @@
 // (internal/me). Hand-written: openapi-typescript doesn't support TypeScript 6
 // yet. Keep them in step with the spec.
 
-export type Collection = {
+/** A pack in its primary edition: the pinned version, or else the latest. */
+export type Pack = {
+  pack: string; // undated: wikipedia_en_all_maxi
+  version: string; // the primary edition: wikipedia_en_all_maxi_2026-08
   id: string;
-  collection: string; // dated name
-  alias: string; // undated name, empty unless newest
   name: string;
   title: string;
   description?: string;
@@ -18,12 +19,11 @@ export type Collection = {
   article_count: number;
   media_count: number;
   size_bytes: number;
-  latest: boolean;
   title_index: boolean;
 };
 
 export type Suggestion = {
-  collection: string;
+  pack: string;
   title: string;
   path: string;
   redirect_from?: string;
@@ -31,7 +31,7 @@ export type Suggestion = {
 };
 
 export type SearchHit = {
-  collection: string;
+  pack: string;
   title: string;
   path: string;
   snippet: string; // HTML with <b> only
@@ -50,7 +50,7 @@ export type SearchResults = {
 export type Heading = { id: string; title: string; level: number };
 
 export type Article = {
-  collection: string;
+  pack: string;
   version: string;
   path: string;
   redirected_from?: string;
@@ -64,7 +64,7 @@ export type Article = {
   attribution?: string;
 };
 
-export type ArticleRef = { collection: string; title: string; path: string; url: string };
+export type ArticleRef = { pack: string; title: string; path: string; url: string };
 
 export type Me = {
   id: number;
@@ -76,11 +76,11 @@ export type Me = {
   csrf_token: string;
 };
 
-export type Availability = 'current' | 'version' | 'missing';
+export type Availability = 'current' | 'missing';
 
 export type Bookmark = {
   id: number;
-  collection: string;
+  pack: string;
   path: string;
   title: string;
   version: string;
@@ -94,7 +94,7 @@ export type Bookmark = {
 
 export type HistoryEntry = {
   id: number;
-  collection: string;
+  pack: string;
   version: string;
   path: string;
   title: string;
@@ -106,5 +106,5 @@ export type Preferences = {
   theme: 'system' | 'light' | 'dark';
   font_size: number;
   width: 'narrow' | 'normal' | 'wide';
-  default_collection: string;
+  default_pack: string;
 };

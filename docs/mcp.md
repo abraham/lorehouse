@@ -9,21 +9,21 @@ link in the app's footer (`/developers`) shows the address and the client setups
 
 ## Tools
 
-| Tool               | Arguments                                                 | Returns                                                                          |
-| ------------------ | --------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| `list_collections` |                                                           | Installed collections and versions                                               |
-| `suggest_titles`   | `prefix`, `collection?`, `limit?` (≤ 20)                  | Articles whose title starts with `prefix`; tolerates typos                       |
-| `search`           | `query`, `collection?`, `limit?` (≤ 20)                   | Full-text matches with snippets (default collection: the largest)                |
-| `get_summary`      | `collection`, `path`                                      | The introduction as plain text                                                   |
-| `get_sections`     | `collection`, `path`                                      | The table of contents, with section ids                                          |
-| `get_article`      | `collection`, `path`, `section?`, `max_chars?`, `offset?` | Markdown, 8,000 characters at a time (up to 50,000); continue with `next_offset` |
-| `random_article`   | `collection?`                                             | A random article                                                                 |
+| Tool             | Arguments                                           | Returns                                                                          |
+| ---------------- | --------------------------------------------------- | -------------------------------------------------------------------------------- |
+| `list_packs`     |                                                     | The installed packs                                                              |
+| `suggest_titles` | `prefix`, `pack?`, `limit?` (≤ 20)                  | Articles whose title starts with `prefix`; tolerates typos                       |
+| `search`         | `query`, `pack?`, `limit?` (≤ 20)                   | Full-text matches with snippets (default pack: the largest)                      |
+| `get_summary`    | `pack`, `path`                                      | The introduction as plain text                                                   |
+| `get_sections`   | `pack`, `path`                                      | The table of contents, with section ids                                          |
+| `get_article`    | `pack`, `path`, `section?`, `max_chars?`, `offset?` | Markdown, 8,000 characters at a time (up to 50,000); continue with `next_offset` |
+| `random_article` | `pack?`                                             | A random article                                                                 |
 
-Collections are named as in `list_collections`: `wikipedia_en_all_maxi` is always the newest version, and a dated name
-(`wikipedia_en_all_maxi_2026-08`) is one version. Every article result carries its Lorehouse `url`, the original
+Packs are named as in `list_packs`, such as `wikipedia_en_all_maxi`, and served in their
+[primary edition](api.md#naming-packs). Every article result carries its Lorehouse `url`, the original
 `source_url`, the `license` and the attribution text; Wikipedia is CC BY-SA, so keep them when you quote.
 
-There's also a resource template, `lorehouse://{collection}/{+path}`, which returns a whole article as Markdown (e.g.
+There's also a resource template, `lorehouse://{pack}/{+path}`, which returns a whole article as Markdown (e.g.
 `lorehouse://wikipedia_en_all_maxi/Bowline`).
 
 ## Connect a client

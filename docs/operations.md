@@ -28,7 +28,7 @@ On its schedule (default 04:00 daily, in the container's `TZ`), at every start, 
 
 Old versions are pruned only when the newest version is installed, so a failed download never costs you a version.
 Lowering `keep` takes effect on the next run. Files you add to `zim/` by hand are pruned only if they belong to a
-configured pack (same name, flavour and language in the ZIM's metadata); pin a version to keep it.
+configured pack (same name, flavour and language in the ZIM's metadata); pin a version to keep it (see [Packs and versions](#packs-and-versions)).
 
 Only one update run happens at a time, but it can download up to two packs at once if there's enough free disk space.
 A pack added during a run can start as soon as a slot is free. In **Settings**, admins can start an update with
@@ -44,20 +44,19 @@ there's space.
 Members of the admin group find **Settings** in the account menu. An admin's sign-in must be under 12 hours old, or
 they're asked to sign in again.
 
-| Page              | What                                                                                                 |
-| ----------------- | ---------------------------------------------------------------------------------------------------- |
-| Dashboard         | The update in progress (live), last and next run, disk space, recent runs, totals of users and data. |
-| Library           | Every installed version: pin, delete, title index status and rebuild; how many versions to keep.     |
-| Packs             | The packs kept up to date, and the Kiwix catalog (search, language, category) to add more from.      |
-| Schedule & limits | Update schedule, minimum free space, bandwidth limit, quiet hours, catalog URL.                      |
-| Notifications     | ntfy, webhook and Healthchecks.io, with a test button that reports each channel.                     |
-| Users & privacy   | History retention, deleting inactive users, signing everyone out.                                    |
-| MCP               | The `/mcp` switch and its limits.                                                                    |
-| Logs & audit      | Recent log lines (live), the audit trail of admin actions, and what the server sees of your request. |
+| Page              | What                                                                                                                                                       |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Dashboard         | The update in progress (live), last and next run, disk space, recent runs, totals of users and data.                                                       |
+| Library           | Every pack and its versions: add a pack from the Kiwix catalog, stop updating one, pin, delete, title index status and rebuild; how many versions to keep. |
+| Schedule & limits | Update schedule, minimum free space, bandwidth limit, quiet hours, catalog URL.                                                                            |
+| Notifications     | ntfy, webhook and Healthchecks.io, with a test button that reports each channel.                                                                           |
+| Users & privacy   | History retention, deleting inactive users, signing everyone out.                                                                                          |
+| MCP               | The `/mcp` switch and its limits.                                                                                                                          |
+| Logs & audit      | Recent log lines (live), the audit trail of admin actions, and what the server sees of your request.                                                       |
 
 Changes apply at once and are recorded in the audit trail (for settings, which sections changed, not their values).
-The newest version of a pack you keep can't be deleted, since the next update would download it again; remove the pack
-first. Pinned versions are never pruned.
+The newest version of a pack you keep can't be deleted, since the next update would download it again; stop
+updating the pack first.
 
 Live updates use server-sent events from `/api/admin/events`. They pass through nginx and Nginx Proxy Manager (the
 response turns buffering off with `X-Accel-Buffering: no`) and through proxies that close idle connections (a ping
@@ -66,11 +65,24 @@ sign-in is over 12 hours old; the browser reconnects through the sign-in check a
 Proxies that buffer whole responses delay them; the pages still work, as each event only refreshes data the
 page can reload.
 
+## Packs and versions
+
+A pack is a line of ZIMs, such as `wikipedia_en_knots_maxi`, and each release of it is a version, such as
+`wikipedia_en_knots_maxi_2026-10`. Up to `keep` versions stay installed, but users only see the pack's **primary
+edition**. That's the latest version, unless you pin another under **Settings → Library**:
+
+- Pinning takes effect at once. Updates still download new versions, but users stay on the pinned one until you unpin it.
+- A pack has one pinned version; pinning another replaces it. The pinned version is never pruned.
+- Links to a version that isn't primary answer 404, in the reader, the API and `/kiwix/`. Only the raw OPDS feed at
+  `/kiwix/catalog/` still lists every version.
+- Bookmarks and history open the primary edition. Ones for articles it doesn't have are kept, and work again when they
+  come back.
+
 ## Title indexes
 
 Each ZIM gets a title index in `index/` for typo-tolerant search-as-you-type. The updater builds it after verifying a
 download and before the new version goes live; at startup, Lorehouse builds any that are missing or from an older
-Lorehouse in the background and deletes those of removed collections. Until a collection's index is ready, its suggestions come
+Lorehouse in the background and deletes those of removed versions. Until a version's index is ready, its suggestions come
 from kiwix-serve without typo tolerance. Building English Wikipedia's index takes about a minute and a few hundred MB
 of memory; the file is a few hundred MB. Indexes can always be rebuilt, so backups can skip them.
 
@@ -120,9 +132,9 @@ binding them to a monitoring network. Besides the HTTP, rate-limit, kiwix-serve 
 | `lorehouse_download_progress_ratio`           | Fraction of bytes complete across active downloads.                                                      |
 | `lorehouse_download_eta_seconds`              | Longest estimated time left among active, unpaused downloads.                                            |
 | `lorehouse_disk_free_bytes`                   | Free space in `/data`.                                                                                   |
-| `lorehouse_collections_installed`             | ZIM files in the library.                                                                                |
+| `lorehouse_versions_installed`                | Pack versions (ZIM files) in the library.                                                                |
 | `lorehouse_kiwix_up`                          | 1 while kiwix-serve is healthy.                                                                          |
-| `lorehouse_title_indexes_loaded`              | Collections with a title index open.                                                                     |
+| `lorehouse_title_indexes_loaded`              | Pack versions with a title index open.                                                                   |
 | `lorehouse_title_index_build_progress_ratio`  | Fraction of the current title index build done; 0 when idle.                                             |
 | `lorehouse_title_index_builds_total{result}`  | Title index builds, `ok` or `failed`.                                                                    |
 | `lorehouse_mcp_tool_calls_total{tool,result}` | MCP tool calls; see [MCP](mcp.md).                                                                       |

@@ -8,13 +8,13 @@ import SearchBox from './SearchBox.svelte';
 
 const suggest = 'GET /api/v1/suggest';
 const bowline: Suggestion = {
-  collection: 'knots_en_all',
+  pack: 'knots_en_all',
   title: 'Bowline',
   path: 'Bowline',
   url: '/wiki/knots_en_all/Bowline',
 };
 const bend: Suggestion = {
-  collection: 'knots_en_all',
+  pack: 'knots_en_all',
   title: 'Sheet bend',
   path: 'Sheet_bend',
   url: '/wiki/knots_en_all/Sheet_bend',
@@ -50,10 +50,10 @@ test('suggests titles as you type', async () => {
   expect(s.f.calls.map((c) => c.url)).toEqual(['/api/v1/suggest?q=bo&limit=8']);
 });
 
-test('suggests from one collection when given', async () => {
-  const s = await setup({ collection: 'knots_en_all' });
+test('suggests from one pack when given', async () => {
+  const s = await setup({ pack: 'knots_en_all' });
   await typeAndWait(s, 'bo');
-  expect(s.f.calls[0].url).toBe('/api/v1/suggest?q=bo&collection=knots_en_all&limit=8');
+  expect(s.f.calls[0].url).toBe('/api/v1/suggest?q=bo&pack=knots_en_all&limit=8');
 });
 
 test('↑↓ choose a suggestion and Enter opens it', async () => {
@@ -83,17 +83,17 @@ test('clicking a suggestion opens it', async () => {
   await expect.element(s.list).not.toBeInTheDocument();
 });
 
-test('Enter without a suggestion searches, in the collection when given', async () => {
-  const s = await setup({ collection: 'knots_en_all' }, { [suggest]: pending });
+test('Enter without a suggestion searches, in the pack when given', async () => {
+  const s = await setup({ pack: 'knots_en_all' }, { [suggest]: pending });
   await s.input.fill('reef knot');
   await userEvent.keyboard('{Enter}');
-  expect(route.path + route.search).toBe('/search?q=reef+knot&collection=knots_en_all');
+  expect(route.path + route.search).toBe('/search?q=reef+knot&pack=knots_en_all');
   // the pending suggestions were cancelled and never open the list
   await new Promise((r) => setTimeout(r, 100));
   expect(s.list.query()).toBeNull();
 });
 
-test('Enter searches all collections without one', async () => {
+test('Enter searches all packs without one', async () => {
   const s = await setup({}, { [suggest]: { results: [] } });
   await s.input.fill('reef');
   await userEvent.keyboard('{Enter}');

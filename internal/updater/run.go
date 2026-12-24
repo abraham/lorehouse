@@ -47,9 +47,10 @@ func (u *Updater) run(ctx context.Context, trigger string) ([]PackResult, error)
 	var total int64
 	failed, skipped := 0, 0
 	// Every return after StartRun goes through FinishRun below, so no run stays "running".
-	pins, runErr := u.cfg.Store.Pins(ctx)
+	// Pruning needs the pins: find out if they can't be read before downloading anything.
+	_, runErr := u.cfg.Store.Pins(ctx)
 	if runErr == nil {
-		results = u.updatePacks(ctx, s, pins)
+		results = u.updatePacks(ctx, s)
 		for _, r := range results {
 			total += r.Bytes
 			switch r.Outcome {
@@ -94,7 +95,7 @@ func (u *Updater) run(ctx context.Context, trigger string) ([]PackResult, error)
 	return results, runErr
 }
 
-func (u *Updater) updatePacks(ctx context.Context, s settings.Settings, pins map[string]bool) []PackResult {
+func (u *Updater) updatePacks(ctx context.Context, s settings.Settings) []PackResult {
 	type completed struct {
 		slot, index int
 		result      PackResult
@@ -122,7 +123,7 @@ func (u *Updater) updatePacks(ctx context.Context, s settings.Settings, pins map
 				results = append(results, PackResult{})
 				inFlight++
 				go func() {
-					done <- completed{slot, index, p.updatePack(ctx, s, pack, pins)}
+					done <- completed{slot, index, p.updatePack(ctx, s, pack)}
 				}()
 				if inFlight == parallelPacks {
 					break
@@ -179,7 +180,7 @@ func errorSummary(rs []PackResult) string {
 	return strings.Join(errs, "; ")
 }
 
-func (p *packUpdate) updatePack(ctx context.Context, s settings.Settings, pack settings.Pack, pins map[string]bool) (res PackResult) {
+func (p *packUpdate) updatePack(ctx context.Context, s settings.Settings, pack settings.Pack) (res PackResult) {
 	u := p.u
 	res = PackResult{Pack: pack.String()}
 	log := u.cfg.Log.With("pack", pack.String())
@@ -242,7 +243,7 @@ func (p *packUpdate) updatePack(ctx context.Context, s settings.Settings, pack s
 	}
 
 	// The newest catalog version is registered, so older ones can go.
-	pruned, err := p.prune(ctx, s, rel, pins, log)
+	pruned, err := p.prune(ctx, s, rel, log)
 	res.Pruned = pruned
 	if err != nil {
 		return fail(fmt.Errorf("pruning: %w", err))

@@ -70,13 +70,19 @@ select {
   color: inherit;
 }
 
-button {
+button,
+a.button {
   padding: 0.5rem 1rem;
   border-radius: 0.55rem;
   border: 0;
   background: var(--accent);
   color: var(--bg);
   cursor: pointer;
+}
+
+a.button {
+  display: inline-block;
+  text-decoration: none;
 }
 
 button:disabled {

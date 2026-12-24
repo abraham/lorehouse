@@ -3,7 +3,7 @@ import { render } from 'vitest-browser-svelte';
 import { session } from '../../lib/session.svelte';
 import { json, mockFetch, pending } from '../../test/fetch';
 import { resetAdmin } from '../../test/admin';
-import { adminCollectionFixture, meFixture, statusFixture } from '../../test/fixtures';
+import { versionFixture, meFixture, statusFixture } from '../../test/fixtures';
 import Dashboard from './Dashboard.svelte';
 import { admin, loadStatus, when, type Run, type Status, type UpdaterStatus } from './state.svelte';
 
@@ -210,19 +210,19 @@ test('a run without a finish time shows when it started', async () => {
 });
 
 test('disk, library and user totals', async () => {
-  const collections = [
-    adminCollectionFixture(),
-    adminCollectionFixture({ collection: 'knots_old', latest: false }),
-    adminCollectionFixture({ collection: 'knots_maxi', flavour: 'maxi' }),
+  const versions = [
+    versionFixture(),
+    versionFixture({ version: 'knots_en_all_2026-08', latest: false, primary: false }),
+    versionFixture({ pack: 'knots_maxi', flavour: 'maxi' }),
   ];
-  const screen = await setup(statusFixture({ collections, disk: { free_bytes: 25e9, total_bytes: 100e9 } })).screen;
+  const screen = await setup(statusFixture({ versions, disk: { free_bytes: 25e9, total_bytes: 100e9 } })).screen;
   await expect.element(screen.getByRole('progressbar', { name: 'Disk space used' })).toHaveAttribute('value', '0.75');
   await expect.element(screen.getByText('25.0 GB free of 100.0 GB')).toBeVisible();
   await expect.element(screen.getByText('2 packs, 3 versions')).toBeVisible();
+  await expect.element(screen.getByRole('link', { name: 'Manage packs' })).toHaveAttribute('href', '/settings/library');
   await expect
-    .element(screen.getByRole('link', { name: 'Manage versions' }))
-    .toHaveAttribute('href', '/settings/library');
-  await expect.element(screen.getByRole('link', { name: 'Add packs' })).toHaveAttribute('href', '/settings/packs');
+    .element(screen.getByRole('link', { name: 'Add a pack' }))
+    .toHaveAttribute('href', '/settings/library/add');
   await expect.element(screen.getByText('2 users, 3 bookmarks, 4 history entries')).toBeVisible();
 });
 

@@ -27,7 +27,7 @@ import (
 	"github.com/abraham/lorehouse/internal/titleindex"
 )
 
-// Indexes finds a collection's open title index, used to check that an article
+// Indexes finds a pack's open title index, used to check that an article
 // still exists in a version.
 type Indexes interface {
 	Get(urlName string) *titleindex.Index
@@ -121,10 +121,10 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func userID(r *http.Request) int64 { return auth.FromContext(r.Context()).User.ID }
 
-// article is a collection and path as the client names them, resolved to the
-// undated alias and the version it was read in.
+// article is a pack and path as the client names them, resolved to the
+// pack's name and the version it was read in.
 type article struct {
-	alias, version, path, title string
+	pack, version, path, title string
 }
 
 const (
@@ -133,54 +133,42 @@ const (
 	maxNote  = 2000
 )
 
-func (a *API) resolveArticle(collection, path, title string) (article, error) {
-	if collection == "" || path == "" || len(path) > maxPath {
-		return article{}, httpjson.Errorf(http.StatusBadRequest, "collection and path are required")
+func (a *API) resolveArticle(pack, path, title string) (article, error) {
+	if pack == "" || path == "" || len(path) > maxPath {
+		return article{}, httpjson.Errorf(http.StatusBadRequest, "pack and path are required")
 	}
-	dated, _, ok := a.cfg.Catalog().Resolve(collection)
+	p, ok := a.cfg.Catalog().Resolve(pack)
 	if !ok {
-		return article{}, httpjson.Errorf(http.StatusNotFound, "unknown collection")
+		return article{}, httpjson.Errorf(http.StatusNotFound, "unknown pack")
 	}
-	alias, version := dated, ""
-	if al, date, ok := kiwix.SplitDated(dated); ok {
-		alias, version = al, date
-	}
+	_, version, _ := kiwix.SplitDated(p.Primary.URLName())
 	title = strings.TrimSpace(title)
 	if title == "" {
 		title = strings.ReplaceAll(path, "_", " ")
 	}
-	return article{alias: alias, version: version, path: path, title: truncate(title, maxTitle)}, nil
+	return article{pack: p.Name, version: version, path: path, title: truncate(title, maxTitle)}, nil
 }
 
-// Availability of a saved article in the installed versions.
+// Availability of a saved article.
 const (
-	availCurrent = "current" // in the newest version: open it by alias
-	availVersion = "version" // gone from the newest version, but the saved version is still installed
-	availMissing = "missing" // in no installed version
+	availCurrent = "current" // in the pack's primary edition
+	availMissing = "missing" // not in it, or the pack isn't installed
 )
 
-// locate says where a saved article can be read and under which collection name.
-func (a *API) locate(alias, version, path string) (string, string) {
-	cat := a.cfg.Catalog()
-	if newest, _, ok := cat.Resolve(alias); ok && a.has(newest, path) {
-		return alias, availCurrent
+func (a *API) availability(pack, path string) string {
+	if p, ok := a.cfg.Catalog().Resolve(pack); ok && a.has(p.Primary.URLName(), path) {
+		return availCurrent
 	}
-	if version != "" {
-		saved := alias + "_" + version
-		if _, ok := cat.Collection(saved); ok && a.has(saved, path) {
-			return saved, availVersion
-		}
-	}
-	return alias, availMissing
+	return availMissing
 }
 
 // has reports whether a version has the path. Without a title index there's
 // no cheap way to tell, so it's assumed present.
-func (a *API) has(dated, path string) bool {
+func (a *API) has(version, path string) bool {
 	if a.cfg.Indexes == nil {
 		return true
 	}
-	x := a.cfg.Indexes.Get(dated)
+	x := a.cfg.Indexes.Get(version)
 	if x == nil {
 		return true
 	}
@@ -190,7 +178,7 @@ func (a *API) has(dated, path string) bool {
 
 type bookmarkJSON struct {
 	ID           int64  `json:"id"`
-	Collection   string `json:"collection"`
+	Pack         string `json:"pack"`
 	Path         string `json:"path"`
 	Title        string `json:"title"`
 	Version      string `json:"version"`
@@ -199,13 +187,12 @@ type bookmarkJSON struct {
 	ReadAt       *int64 `json:"read_at"`
 	CreatedAt    int64  `json:"created_at"`
 	Availability string `json:"availability"`
-	URL          string `json:"url"` // where to read it, given availability
+	URL          string `json:"url"`
 }
 
 func (a *API) bookmarkJSON(b store.Bookmark) bookmarkJSON {
-	open, avail := a.locate(b.Collection, b.VersionDate, b.Path)
-	out := bookmarkJSON{ID: b.ID, Collection: b.Collection, Path: b.Path, Title: b.Title, Version: b.VersionDate, List: b.List,
-		Note: b.Note, CreatedAt: b.CreatedAt.Unix(), Availability: avail, URL: content.WikiURL(open, b.Path)}
+	out := bookmarkJSON{ID: b.ID, Pack: b.Pack, Path: b.Path, Title: b.Title, Version: b.VersionDate, List: b.List,
+		Note: b.Note, CreatedAt: b.CreatedAt.Unix(), Availability: a.availability(b.Pack, b.Path), URL: content.WikiURL(b.Pack, b.Path)}
 	if !b.ReadAt.IsZero() {
 		t := b.ReadAt.Unix()
 		out.ReadAt = &t
@@ -263,7 +250,7 @@ func (a *API) listBookmarks(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) addBookmark(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Collection, Path, Title, List, Note string
+		Pack, Path, Title, List, Note string
 	}
 	if err := httpjson.Decode(r, &in); err != nil {
 		a.fail(w, r, err)
@@ -276,12 +263,12 @@ func (a *API) addBookmark(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, r, httpjson.Errorf(http.StatusBadRequest, "list must be bookmarks or reading"))
 		return
 	}
-	art, err := a.resolveArticle(in.Collection, in.Path, in.Title)
+	art, err := a.resolveArticle(in.Pack, in.Path, in.Title)
 	if err != nil {
 		a.fail(w, r, err)
 		return
 	}
-	b, err := a.cfg.Store.AddBookmark(r.Context(), userID(r), store.Bookmark{Collection: art.alias, Path: art.path, Title: art.title,
+	b, err := a.cfg.Store.AddBookmark(r.Context(), userID(r), store.Bookmark{Pack: art.pack, Path: art.path, Title: art.title,
 		VersionDate: art.version, List: in.List, Note: truncate(in.Note, maxNote)}, a.cfg.Now())
 	switch {
 	case errors.Is(err, store.ErrExists):
@@ -298,12 +285,12 @@ func (a *API) addBookmark(w http.ResponseWriter, r *http.Request) {
 // checkBookmark is the reader's button state for one article.
 func (a *API) checkBookmark(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	art, err := a.resolveArticle(q.Get("collection"), q.Get("path"), "")
+	art, err := a.resolveArticle(q.Get("pack"), q.Get("path"), "")
 	if err != nil {
 		a.fail(w, r, err)
 		return
 	}
-	bs, _, err := a.cfg.Store.Bookmarks(r.Context(), userID(r), store.BookmarkQuery{Collection: art.alias, Path: art.path})
+	bs, _, err := a.cfg.Store.Bookmarks(r.Context(), userID(r), store.BookmarkQuery{Pack: art.pack, Path: art.path})
 	if err != nil {
 		a.fail(w, r, err)
 		return
@@ -354,13 +341,13 @@ func (a *API) deleteBookmark(w http.ResponseWriter, r *http.Request) {
 }
 
 type historyJSON struct {
-	ID         int64  `json:"id"`
-	Collection string `json:"collection"`
-	Version    string `json:"version"`
-	Path       string `json:"path"`
-	Title      string `json:"title"`
-	ViewedAt   int64  `json:"viewed_at"`
-	URL        string `json:"url"`
+	ID       int64  `json:"id"`
+	Pack     string `json:"pack"`
+	Version  string `json:"version"`
+	Path     string `json:"path"`
+	Title    string `json:"title"`
+	ViewedAt int64  `json:"viewed_at"`
+	URL      string `json:"url"`
 }
 
 func (a *API) listHistory(w http.ResponseWriter, r *http.Request) {
@@ -399,9 +386,8 @@ func (a *API) listHistory(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]historyJSON, 0, len(hs))
 	for _, h := range hs {
-		open, _ := a.locate(h.Collection, h.VersionDate, h.Path)
-		out = append(out, historyJSON{ID: h.ID, Collection: h.Collection, Version: h.VersionDate, Path: h.Path, Title: h.Title,
-			ViewedAt: h.ViewedAt.Unix(), URL: content.WikiURL(open, h.Path)})
+		out = append(out, historyJSON{ID: h.ID, Pack: h.Pack, Version: h.VersionDate, Path: h.Path, Title: h.Title,
+			ViewedAt: h.ViewedAt.Unix(), URL: content.WikiURL(h.Pack, h.Path)})
 	}
 	httpjson.Write(w, http.StatusOK, map[string]any{"history": out, "paused": paused})
 }
@@ -409,7 +395,7 @@ func (a *API) listHistory(w http.ResponseWriter, r *http.Request) {
 // recordHistory is called by the reader after an article renders. The pause
 // is checked here, from the database, whatever the client thinks.
 func (a *API) recordHistory(w http.ResponseWriter, r *http.Request) {
-	var in struct{ Collection, Path, Title string }
+	var in struct{ Pack, Path, Title string }
 	if err := httpjson.Decode(r, &in); err != nil {
 		a.fail(w, r, err)
 		return
@@ -424,9 +410,9 @@ func (a *API) recordHistory(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	art, err := a.resolveArticle(in.Collection, in.Path, in.Title)
+	art, err := a.resolveArticle(in.Pack, in.Path, in.Title)
 	if err == nil {
-		err = a.cfg.Store.AddHistory(r.Context(), uid, store.HistoryEntry{Collection: art.alias, VersionDate: art.version,
+		err = a.cfg.Store.AddHistory(r.Context(), uid, store.HistoryEntry{Pack: art.pack, VersionDate: art.version,
 			Path: art.path, Title: art.title}, a.cfg.Now())
 	}
 	if err != nil {
@@ -488,12 +474,12 @@ func (a *API) setPaused(w http.ResponseWriter, r *http.Request) {
 	httpjson.Write(w, http.StatusOK, map[string]bool{"paused": *in.Paused})
 }
 
-// Preferences sync the reader's look and the default collection across devices.
+// Preferences sync the reader's look and the default pack across devices.
 type Preferences struct {
-	Theme             string `json:"theme"`              // system, light or dark
-	FontSize          int    `json:"font_size"`          // px, 14–24
-	Width             string `json:"width"`              // narrow, normal or wide
-	DefaultCollection string `json:"default_collection"` // a collection name, or "" for the first installed
+	Theme       string `json:"theme"`        // system, light or dark
+	FontSize    int    `json:"font_size"`    // px, 14–24
+	Width       string `json:"width"`        // narrow, normal or wide
+	DefaultPack string `json:"default_pack"` // a pack name, or "" for all of them
 }
 
 func defaultPreferences() Preferences {
@@ -508,8 +494,8 @@ func (p Preferences) validate() error {
 		return httpjson.Errorf(http.StatusBadRequest, "font_size must be between 14 and 24")
 	case p.Width != "narrow" && p.Width != "normal" && p.Width != "wide":
 		return httpjson.Errorf(http.StatusBadRequest, "width must be narrow, normal or wide")
-	case len(p.DefaultCollection) > 200:
-		return httpjson.Errorf(http.StatusBadRequest, "default_collection is too long")
+	case len(p.DefaultPack) > 200:
+		return httpjson.Errorf(http.StatusBadRequest, "default_pack is too long")
 	}
 	return nil
 }

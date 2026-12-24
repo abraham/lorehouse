@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-// Package content is Lorehouse's public, read-only content API: collections, title
+// Package content is Lorehouse's public, read-only content API: packs, title
 // suggestions, full-text search, cleaned articles and random pages. The HTTP
 // handlers, the UI and the MCP server all go through Service.
 package content
@@ -23,18 +23,18 @@ import (
 	"github.com/abraham/lorehouse/internal/titleindex"
 )
 
-// Indexes finds a collection's open title index.
+// Indexes finds a pack's open title index.
 type Indexes interface {
 	Get(urlName string) *titleindex.Index
 }
 
 // Kiwix is what the content API asks kiwix-serve. *kiwix.Client implements it.
 type Kiwix interface {
-	Raw(ctx context.Context, dated, entry string) ([]byte, string, error)
-	Search(ctx context.Context, q string, collections []string, start, count int) (kiwix.SearchResult, error)
-	Suggest(ctx context.Context, dated, term string, count int) ([]kiwix.Suggestion, error)
-	Random(ctx context.Context, dated string) (string, error)
-	MainPage(ctx context.Context, dated string) (string, error)
+	Raw(ctx context.Context, version, entry string) ([]byte, string, error)
+	Search(ctx context.Context, q string, versions []string, start, count int) (kiwix.SearchResult, error)
+	Suggest(ctx context.Context, version, term string, count int) ([]kiwix.Suggestion, error)
+	Random(ctx context.Context, version string) (string, error)
+	MainPage(ctx context.Context, version string) (string, error)
 }
 
 type Config struct {
@@ -43,7 +43,7 @@ type Config struct {
 	Ready       func() bool
 	Catalog     func() *kiwix.Catalog
 	Indexes     Indexes
-	SearchLimit int // the most collections one full-text search may cover (kiwix-serve -s)
+	SearchLimit int // the most packs one full-text search may cover (kiwix-serve -s)
 	CacheBytes  int // processed-article cache; default 64 MiB
 	// MaxProcessing caps articles fetched and cleaned at once; default
 	// GOMAXPROCS (at least 2). An article can be 32 MiB of HTML, parsed
@@ -83,48 +83,36 @@ type Error = httpjson.Error
 
 var errUnavailable = &Error{Status: http.StatusServiceUnavailable, Msg: "the content server is starting; try again in a few seconds"}
 
-// resolved is a collection as a client named it, and the version it resolved to.
-type resolved struct {
-	name       string // what the client asked for: an alias or a dated name
-	dated      string
-	collection kiwix.Collection
-}
-
-func (s *Service) resolve(name string) (resolved, error) {
-	cat := s.cfg.Catalog()
-	dated, _, ok := cat.Resolve(name)
+func (s *Service) resolve(name string) (kiwix.Pack, error) {
+	p, ok := s.cfg.Catalog().Resolve(name)
 	if !ok {
-		return resolved{}, httpjson.Errorf(http.StatusNotFound, "unknown collection %q", name)
+		return kiwix.Pack{}, httpjson.Errorf(http.StatusNotFound, "unknown pack %q", name)
 	}
-	b, _ := cat.Collection(dated)
-	return resolved{name: name, dated: dated, collection: b}, nil
+	return p, nil
 }
 
-// collections resolves the named collections, or every current collection when names is empty.
-func (s *Service) collections(names []string) ([]resolved, error) {
-	var out []resolved
+// packs resolves the named packs, or every pack when names is empty.
+func (s *Service) packs(names []string) ([]kiwix.Pack, error) {
 	if len(names) == 0 {
-		for _, nb := range s.cfg.Catalog().Current() {
-			out = append(out, resolved{name: nb.Name, dated: nb.Collection.URLName(), collection: nb.Collection})
-		}
-		return out, nil
+		return slices.Clone(s.cfg.Catalog().Packs()), nil
 	}
+	var out []kiwix.Pack
 	for _, n := range names {
-		r, err := s.resolve(n)
+		p, err := s.resolve(n)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, r)
+		out = append(out, p)
 	}
 	return out, nil
 }
 
-// CollectionInfo describes one installed ZIM.
-type CollectionInfo struct {
-	ID           string   `json:"id"`
-	Collection   string   `json:"collection"` // dated URL name, e.g. wikipedia_en_all_maxi_2026-08
-	Alias        string   `json:"alias"`      // undated name; empty if this isn't the newest version
-	Name         string   `json:"name"`       // ZIM Name metadata, shared by every version
+// PackInfo describes an installed pack by its primary edition.
+type PackInfo struct {
+	Pack         string   `json:"pack"`    // undated, e.g. wikipedia_en_all_maxi
+	Version      string   `json:"version"` // the primary edition, e.g. wikipedia_en_all_maxi_2026-08
+	ID           string   `json:"id"`      // the primary edition's UUID
+	Name         string   `json:"name"`    // ZIM Name metadata, without the flavour
 	Title        string   `json:"title"`
 	Description  string   `json:"description,omitempty"`
 	Language     string   `json:"language"`
@@ -136,51 +124,33 @@ type CollectionInfo struct {
 	ArticleCount int64    `json:"article_count"`
 	MediaCount   int64    `json:"media_count"`
 	SizeBytes    int64    `json:"size_bytes"`
-	Latest       bool     `json:"latest"`
 	TitleIndex   bool     `json:"title_index"` // typo-tolerant suggestions are ready
 }
 
-// Collections lists every installed version, newest first within each pack.
-func (s *Service) Collections() []CollectionInfo {
-	cat := s.cfg.Catalog()
-	var out []CollectionInfo
-	for _, b := range cat.Collections() {
-		n := b.URLName()
-		alias := cat.Alias(n)
-		_, _, dated := kiwix.SplitDated(n)
-		info := CollectionInfo{
-			ID: b.ID, Collection: n, Alias: alias, Name: b.Name, Title: b.Title, Description: b.Description,
-			Language: b.Language, Flavour: b.Flavour, Date: b.Date, Creator: b.Creator, Publisher: b.Publisher,
-			ArticleCount: b.ArticleCount, MediaCount: b.MediaCount, SizeBytes: b.SizeKB * 1024,
-			Latest: alias != "" || !dated, TitleIndex: s.cfg.Indexes != nil && s.cfg.Indexes.Get(n) != nil,
+// Packs lists the installed packs, sorted by name.
+func (s *Service) Packs() []PackInfo {
+	out := []PackInfo{}
+	for _, p := range s.cfg.Catalog().Packs() {
+		z := p.Primary
+		info := PackInfo{
+			Pack: p.Name, Version: z.URLName(), ID: z.ID, Name: z.Name, Title: z.Title, Description: z.Description,
+			Language: z.Language, Flavour: z.Flavour, Date: z.Date, Creator: z.Creator, Publisher: z.Publisher,
+			ArticleCount: z.ArticleCount, MediaCount: z.MediaCount, SizeBytes: z.SizeKB * 1024,
+			TitleIndex: s.index(z.URLName()) != nil,
 		}
-		for _, t := range strings.Split(b.Tags, ";") {
+		for _, t := range strings.Split(z.Tags, ";") {
 			if t != "" && !strings.HasPrefix(t, "_") {
 				info.Tags = append(info.Tags, t)
 			}
 		}
 		out = append(out, info)
 	}
-	slices.SortStableFunc(out, func(a, b CollectionInfo) int {
-		ka, kb := packKey(a.Collection), packKey(b.Collection)
-		if c := strings.Compare(ka, kb); c != 0 {
-			return c
-		}
-		return strings.Compare(b.Collection, a.Collection)
-	})
 	return out
 }
 
-func packKey(n string) string {
-	if alias, _, ok := kiwix.SplitDated(n); ok {
-		return alias
-	}
-	return n
-}
-
-// Suggestion is a title match in one collection.
+// Suggestion is a title match in one pack.
 type Suggestion struct {
-	Collection   string `json:"collection"`
+	Pack         string `json:"pack"`
 	Title        string `json:"title"`
 	Path         string `json:"path"`
 	RedirectFrom string `json:"redirect_from,omitempty"`
@@ -192,27 +162,28 @@ type Suggestion struct {
 const maxSuggest = 20
 
 // Suggest returns titles starting with q (allowing typos for longer queries)
-// across collections, or every current collection. Collections without a title index use
+// in the named packs, or in every pack. Packs without a title index use
 // kiwix-serve's own suggestions.
-func (s *Service) Suggest(ctx context.Context, q string, collections []string, limit int) ([]Suggestion, error) {
+func (s *Service) Suggest(ctx context.Context, q string, packs []string, limit int) ([]Suggestion, error) {
 	limit = min(max(limit, 1), maxSuggest)
 	if strings.TrimSpace(q) == "" {
 		return nil, httpjson.Errorf(http.StatusBadRequest, "q is required")
 	}
-	rs, err := s.collections(collections)
+	ps, err := s.packs(packs)
 	if err != nil {
 		return nil, err
 	}
 	var all []Suggestion
 	var failed error
 	answered := 0
-	for _, r := range rs {
-		if x := s.index(r.dated); x != nil {
+	for _, p := range ps {
+		version := p.Primary.URLName()
+		if x := s.index(version); x != nil {
 			got, err := x.Suggest(q, limit)
 			if err == nil {
 				for _, g := range got {
-					all = append(all, Suggestion{Collection: r.name, Title: g.Title, Path: g.Path, RedirectFrom: g.RedirectFrom,
-						URL: WikiURL(r.name, g.Path), rank: g.Rank, fuzzy: g.Fuzzy})
+					all = append(all, Suggestion{Pack: p.Name, Title: g.Title, Path: g.Path, RedirectFrom: g.RedirectFrom,
+						URL: WikiURL(p.Name, g.Path), rank: g.Rank, fuzzy: g.Fuzzy})
 				}
 				answered++
 				continue
@@ -221,30 +192,30 @@ func (s *Service) Suggest(ctx context.Context, q string, collections []string, l
 				return nil, err
 			}
 		}
-		// A collection without an index falls back to kiwix-serve. If that fails,
-		// skip the collection rather than lose the other collections' suggestions.
+		// A pack without an index falls back to kiwix-serve. If that fails,
+		// skip the pack rather than lose the other packs' suggestions.
 		if !s.cfg.Ready() {
 			failed = errUnavailable
 			continue
 		}
-		got, err := s.kiwix.Suggest(ctx, r.dated, q, limit)
+		got, err := s.kiwix.Suggest(ctx, version, q, limit)
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
-			s.cfg.Log.Warn("kiwix-serve suggestions failed; skipping the collection", "collection", r.dated, "err", err)
+			s.cfg.Log.Warn("kiwix-serve suggestions failed; skipping the pack", "version", version, "err", err)
 			failed = err
 			continue
 		}
 		answered++
 		for _, g := range got {
-			all = append(all, Suggestion{Collection: r.name, Title: g.Value, Path: g.Path, URL: WikiURL(r.name, g.Path)})
+			all = append(all, Suggestion{Pack: p.Name, Title: g.Value, Path: g.Path, URL: WikiURL(p.Name, g.Path)})
 		}
 	}
 	if answered == 0 && failed != nil {
 		return nil, failed
 	}
-	// Across collections: exact prefix matches before typo matches, then by rank.
+	// Across packs: exact prefix matches before typo matches, then by rank.
 	slices.SortStableFunc(all, func(a, b Suggestion) int {
 		if a.fuzzy != b.fuzzy {
 			if b.fuzzy {
@@ -257,11 +228,11 @@ func (s *Service) Suggest(ctx context.Context, q string, collections []string, l
 	return all[:min(len(all), limit)], nil
 }
 
-func (s *Service) index(dated string) *titleindex.Index {
+func (s *Service) index(version string) *titleindex.Index {
 	if s.cfg.Indexes == nil {
 		return nil
 	}
-	return s.cfg.Indexes.Get(dated)
+	return s.cfg.Indexes.Get(version)
 }
 
 // SearchResults is one page of full-text search results.
@@ -274,38 +245,38 @@ type SearchResults struct {
 }
 
 type SearchHit struct {
-	Collection string `json:"collection"`
-	Title      string `json:"title"`
-	Path       string `json:"path"`
-	Snippet    string `json:"snippet"`
-	WordCount  int64  `json:"word_count"`
-	URL        string `json:"url"`
+	Pack      string `json:"pack"`
+	Title     string `json:"title"`
+	Path      string `json:"path"`
+	Snippet   string `json:"snippet"`
+	WordCount int64  `json:"word_count"`
+	URL       string `json:"url"`
 }
 
 const maxSearchCount = 50
 
-// Search runs a full-text search. kiwix-serve searches several collections only
-// when they share a language, so without collections it picks the current collections
-// in lang, which is then required if they differ.
-func (s *Service) Search(ctx context.Context, q string, collections []string, lang string, start, count int) (SearchResults, error) {
+// Search runs a full-text search. kiwix-serve searches several packs only
+// when they share a language, so without packs it searches every pack in
+// lang, which is then required if they differ.
+func (s *Service) Search(ctx context.Context, q string, packs []string, lang string, start, count int) (SearchResults, error) {
 	if strings.TrimSpace(q) == "" {
 		return SearchResults{}, httpjson.Errorf(http.StatusBadRequest, "q is required")
 	}
 	count = min(max(count, 1), maxSearchCount)
 	start = max(start, 0)
-	rs, err := s.collections(collections)
+	ps, err := s.packs(packs)
 	if err != nil {
 		return SearchResults{}, err
 	}
 	if lang != "" {
-		rs = slices.DeleteFunc(rs, func(r resolved) bool { return r.collection.Language != lang })
+		ps = slices.DeleteFunc(ps, func(p kiwix.Pack) bool { return p.Primary.Language != lang })
 	}
-	if len(rs) == 0 {
-		return SearchResults{}, httpjson.Errorf(http.StatusNotFound, "no collections to search")
+	if len(ps) == 0 {
+		return SearchResults{}, httpjson.Errorf(http.StatusNotFound, "no packs to search")
 	}
 	langs := map[string]bool{}
-	for _, r := range rs {
-		langs[r.collection.Language] = true
+	for _, p := range ps {
+		langs[p.Primary.Language] = true
 	}
 	if len(langs) > 1 {
 		var ls []string
@@ -313,34 +284,29 @@ func (s *Service) Search(ctx context.Context, q string, collections []string, la
 			ls = append(ls, l)
 		}
 		slices.Sort(ls)
-		return SearchResults{}, httpjson.Errorf(http.StatusBadRequest, "these collections are in different languages (%s); pick one with lang or collection", strings.Join(ls, ", "))
+		return SearchResults{}, httpjson.Errorf(http.StatusBadRequest, "these packs are in different languages (%s); pick one with lang or pack", strings.Join(ls, ", "))
 	}
-	if len(rs) > s.cfg.SearchLimit {
-		return SearchResults{}, httpjson.Errorf(http.StatusBadRequest, "one search can cover at most %d collections; pick some with collection", s.cfg.SearchLimit)
+	if len(ps) > s.cfg.SearchLimit {
+		return SearchResults{}, httpjson.Errorf(http.StatusBadRequest, "one search can cover at most %d packs; pick some with pack", s.cfg.SearchLimit)
 	}
 	if !s.cfg.Ready() {
 		return SearchResults{}, errUnavailable
 	}
-	names := map[string]string{} // dated -> the name the client used
-	var dated []string
-	for _, r := range rs {
-		names[r.dated] = r.name
-		dated = append(dated, r.dated)
+	var versions []string
+	for _, p := range ps {
+		versions = append(versions, p.Primary.URLName())
 	}
-	res, err := s.kiwix.Search(ctx, q, dated, start, count)
+	res, err := s.kiwix.Search(ctx, q, versions, start, count)
 	if _, ok := errors.AsType[kiwix.UpstreamError](err); ok {
-		return SearchResults{}, httpjson.Errorf(http.StatusBadRequest, "search failed; the collection may have no full-text index")
+		return SearchResults{}, httpjson.Errorf(http.StatusBadRequest, "search failed; the pack may have no full-text index")
 	}
 	if err != nil {
 		return SearchResults{}, err
 	}
 	out := SearchResults{Query: q, Total: res.Total, Start: start, Count: len(res.Items), Results: []SearchHit{}}
 	for _, it := range res.Items {
-		name := names[it.Dated]
-		if name == "" {
-			name = it.Dated
-		}
-		out.Results = append(out.Results, SearchHit{Collection: name, Title: it.Title, Path: it.Path, Snippet: snippetPolicy.Sanitize(it.Snippet),
+		name := kiwix.PackName(it.Version)
+		out.Results = append(out.Results, SearchHit{Pack: name, Title: it.Title, Path: it.Path, Snippet: snippetPolicy.Sanitize(it.Snippet),
 			WordCount: it.WordCount, URL: WikiURL(name, it.Path)})
 	}
 	return out, nil
@@ -348,7 +314,7 @@ func (s *Service) Search(ctx context.Context, q string, collections []string, la
 
 // ArticleResult is a cleaned article and where it came from.
 type ArticleResult struct {
-	Collection     string `json:"collection"`
+	Pack           string `json:"pack"`
 	Version        string `json:"version"`
 	Path           string `json:"path"`
 	RedirectedFrom string `json:"redirected_from,omitempty"`
@@ -363,13 +329,14 @@ type cached struct {
 }
 
 // Article fetches, cleans and caches an article. Redirects are followed.
-// An empty path is the collection's main page.
-func (s *Service) Article(ctx context.Context, collection, path string) (ArticleResult, error) {
-	r, err := s.articleTarget(collection, path)
+// An empty path is the pack's main page.
+func (s *Service) Article(ctx context.Context, pack, path string) (ArticleResult, error) {
+	p, err := s.articleTarget(pack, path)
 	if err != nil {
 		return ArticleResult{}, err
 	}
-	key := r.name + "\x00" + r.dated + "\x00" + path
+	version := p.Primary.URLName()
+	key := version + "\x00" + path
 	c, ok := s.cache.get(key)
 	if !ok {
 		if !s.cfg.Ready() {
@@ -387,26 +354,26 @@ func (s *Service) Article(ctx context.Context, collection, path string) (Article
 	if !ok {
 		entry := path
 		if entry == "" {
-			entry, err = s.kiwix.MainPage(ctx, r.dated)
+			entry, err = s.kiwix.MainPage(ctx, version)
 			switch {
 			case errors.Is(err, kiwix.ErrNotFound):
-				return ArticleResult{}, httpjson.Errorf(http.StatusNotFound, "%s has no main page", r.name)
+				return ArticleResult{}, httpjson.Errorf(http.StatusNotFound, "%s has no main page", p.Name)
 			case err != nil:
 				return ArticleResult{}, err
 			}
 		}
-		raw, final, err := s.kiwix.Raw(ctx, r.dated, entry)
+		raw, final, err := s.kiwix.Raw(ctx, version, entry)
 		switch {
 		case errors.Is(err, kiwix.ErrNotFound):
-			return ArticleResult{}, httpjson.Errorf(http.StatusNotFound, "no article %q in %s", entry, r.name)
+			return ArticleResult{}, httpjson.Errorf(http.StatusNotFound, "no article %q in %s", entry, p.Name)
 		case errors.Is(err, kiwix.ErrNotHTML):
-			return ArticleResult{}, httpjson.Errorf(http.StatusNotFound, "%q in %s is not an article", entry, r.name)
+			return ArticleResult{}, httpjson.Errorf(http.StatusNotFound, "%q in %s is not an article", entry, p.Name)
 		case err != nil:
 			return ArticleResult{}, err
 		}
-		a, err := process(raw, links{collection: r.name, dated: r.dated, path: final})
+		a, err := process(raw, links{pack: p.Name, version: version, path: final})
 		if errors.Is(err, errNotHTML) {
-			return ArticleResult{}, httpjson.Errorf(http.StatusNotFound, "%q in %s is not an article", entry, r.name)
+			return ArticleResult{}, httpjson.Errorf(http.StatusNotFound, "%q in %s is not an article", entry, p.Name)
 		}
 		if err != nil {
 			return ArticleResult{}, err
@@ -417,27 +384,27 @@ func (s *Service) Article(ctx context.Context, collection, path string) (Article
 		}
 		s.cache.add(key, c, a.size()+len(key))
 	}
-	return ArticleResult{Collection: r.name, Version: r.dated, Path: c.path, RedirectedFrom: c.redirectedFrom,
-		URL: WikiURL(r.name, c.path), Article: c.article}, nil
+	return ArticleResult{Pack: p.Name, Version: version, Path: c.path, RedirectedFrom: c.redirectedFrom,
+		URL: WikiURL(p.Name, c.path), Article: c.article}, nil
 }
 
-// articleTarget resolves an article's collection and checks its path (empty for
+// articleTarget resolves an article's pack and checks its path (empty for
 // the main page). "." and ".." segments are rejected: they would step outside
-// the collection on kiwix-serve.
-func (s *Service) articleTarget(collection, path string) (resolved, error) {
-	r, err := s.resolve(collection)
+// the pack on kiwix-serve.
+func (s *Service) articleTarget(pack, path string) (kiwix.Pack, error) {
+	p, err := s.resolve(pack)
 	if err != nil {
-		return resolved{}, err
+		return kiwix.Pack{}, err
 	}
 	if path == "" {
-		return r, nil
+		return p, nil
 	}
 	for seg := range strings.SplitSeq(path, "/") {
 		if seg == "." || seg == ".." {
-			return resolved{}, httpjson.Errorf(http.StatusBadRequest, "invalid article path")
+			return kiwix.Pack{}, httpjson.Errorf(http.StatusBadRequest, "invalid article path")
 		}
 	}
-	return r, nil
+	return p, nil
 }
 
 // Section returns the HTML of one section of an article.
@@ -477,36 +444,36 @@ func (s *Service) Markdown(a ArticleResult, sectionID string) (string, error) {
 
 // RandomResult is a random article.
 type RandomResult struct {
-	Collection string `json:"collection"`
-	Title      string `json:"title"`
-	Path       string `json:"path"`
-	URL        string `json:"url"`
+	Pack  string `json:"pack"`
+	Title string `json:"title"`
+	Path  string `json:"path"`
+	URL   string `json:"url"`
 }
 
-// Random picks a random article from a collection, or from a current collection chosen
+// Random picks a random article from a pack, or from one chosen
 // in proportion to its article count.
-func (s *Service) Random(ctx context.Context, collection string) (RandomResult, error) {
+func (s *Service) Random(ctx context.Context, pack string) (RandomResult, error) {
 	var names []string
-	if collection != "" {
-		names = []string{collection}
+	if pack != "" {
+		names = []string{pack}
 	}
-	rs, err := s.collections(names)
+	ps, err := s.packs(names)
 	if err != nil {
 		return RandomResult{}, err
 	}
-	if len(rs) == 0 {
-		return RandomResult{}, httpjson.Errorf(http.StatusNotFound, "no collections installed")
+	if len(ps) == 0 {
+		return RandomResult{}, httpjson.Errorf(http.StatusNotFound, "no packs installed")
 	}
-	r := rs[0]
-	if len(rs) > 1 {
+	picked := ps[0]
+	if len(ps) > 1 {
 		var total int64
-		for _, x := range rs {
-			total += max(x.collection.ArticleCount, 1)
+		for _, p := range ps {
+			total += max(p.Primary.ArticleCount, 1)
 		}
 		n := rand.Int64N(total)
-		for _, x := range rs {
-			if n -= max(x.collection.ArticleCount, 1); n < 0 {
-				r = x
+		for _, p := range ps {
+			if n -= max(p.Primary.ArticleCount, 1); n < 0 {
+				picked = p
 				break
 			}
 		}
@@ -514,17 +481,17 @@ func (s *Service) Random(ctx context.Context, collection string) (RandomResult, 
 	if !s.cfg.Ready() {
 		return RandomResult{}, errUnavailable
 	}
-	p, err := s.kiwix.Random(ctx, r.dated)
+	path, err := s.kiwix.Random(ctx, picked.Primary.URLName())
 	if err != nil {
 		return RandomResult{}, err
 	}
-	title := strings.ReplaceAll(p, "_", " ")
-	if x := s.index(r.dated); x != nil {
-		if t, ok := x.Title(p); ok {
+	title := strings.ReplaceAll(path, "_", " ")
+	if x := s.index(picked.Primary.URLName()); x != nil {
+		if t, ok := x.Title(path); ok {
 			title = t
 		}
 	}
-	return RandomResult{Collection: r.name, Title: title, Path: p, URL: WikiURL(r.name, p)}, nil
+	return RandomResult{Pack: picked.Name, Title: title, Path: path, URL: WikiURL(picked.Name, path)}, nil
 }
 
 // etag identifies one rendering of a cached article.
@@ -536,4 +503,5 @@ func etag(parts ...string) string {
 // renderVersion changes whenever article processing changes its output.
 // 2: a mobile-format page's title heading is no longer repeated in the body.
 // 3: toc is [] rather than null for a page without headings.
-const renderVersion = "3"
+// 4: names the pack, not the collection.
+const renderVersion = "4"

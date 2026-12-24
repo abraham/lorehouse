@@ -5,6 +5,7 @@ package kiwix
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -14,55 +15,80 @@ func TestReadLibrary(t *testing.T) {
 		t.Fatal(err)
 	}
 	abs, _ := filepath.Abs("testdata/zim/wikipedia_en_knots_maxi_2026-07.zim")
-	if len(lib.Collections) != 3 || lib.Collections[0].Path != abs || lib.Collections[2].Path != "/srv/other/stackexchange_en_cooking.zim" {
-		t.Fatalf("paths not resolved against the library directory: %+v", lib.Collections)
+	if len(lib.ZIMs) != 3 || lib.ZIMs[0].Path != abs || lib.ZIMs[2].Path != "/srv/other/stackexchange_en_cooking.zim" {
+		t.Fatalf("paths not resolved against the library directory: %+v", lib.ZIMs)
 	}
-	if lib.Collections[0].Name != "wikipedia_en_knots" || lib.Collections[0].Date != "2026-07-20" || lib.Collections[0].Flavour != "maxi" {
-		t.Errorf("attributes: %+v", lib.Collections[0])
+	if lib.ZIMs[0].Name != "wikipedia_en_knots" || lib.ZIMs[0].Date != "2026-07-20" || lib.ZIMs[0].Flavour != "maxi" {
+		t.Errorf("attributes: %+v", lib.ZIMs[0])
 	}
 }
 
 func TestURLName(t *testing.T) {
 	for path, want := range map[string]string{
 		"/data/zim/wikipedia_en_all_maxi_2026-08.zim": "wikipedia_en_all_maxi_2026-08",
-		"zim/my collection+extra.zimaa":               "my_collectionplusextra",
+		"zim/my pack+extra.zimaa":                     "my_packplusextra",
 	} {
-		if got := (Collection{Path: path}).URLName(); got != want {
+		if got := (ZIM{Path: path}).URLName(); got != want {
 			t.Errorf("URLName(%q) = %q, want %q", path, got, want)
 		}
 	}
 }
 
-func TestCatalogResolve(t *testing.T) {
+// Users reach a pack by its name or its primary edition's: the latest version
+// unless another is pinned.
+func TestCatalogPrimaryEdition(t *testing.T) {
 	lib, err := ReadLibrary("testdata/library.xml")
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := NewCatalog(lib)
-	for _, tc := range []struct {
-		in, want      string
-		alias, wantOK bool
+	const knots, older, latest = "wikipedia_en_knots_maxi", "wikipedia_en_knots_maxi_2026-07", "wikipedia_en_knots_maxi_2026-10"
+	for name, tc := range map[string]struct {
+		pins   map[string]bool
+		want   string
+		hidden string
 	}{
-		{"wikipedia_en_knots_maxi", "wikipedia_en_knots_maxi_2026-10", true, true},
-		{"wikipedia_en_knots_maxi_2026-07", "wikipedia_en_knots_maxi_2026-07", false, true},
-		{"stackexchange_en_cooking", "stackexchange_en_cooking", false, true},
-		{"wikipedia_en_knots_maxi_2026-01", "", false, false},
-		{"nope", "", false, false},
+		"latest by default":              {nil, latest, older},
+		"an older version pinned":        {map[string]bool{older + ".zim": true}, older, latest},
+		"the latest pinned":              {map[string]bool{latest + ".zim": true}, latest, older},
+		"several pinned: the newest one": {map[string]bool{older + ".zim": true, latest + ".zim": true}, latest, older},
+		"a pin of an uninstalled file":   {map[string]bool{knots + "_2020-01.zim": true}, latest, older},
 	} {
-		got, alias, ok := c.Resolve(tc.in)
-		if got != tc.want || alias != tc.alias || ok != tc.wantOK {
-			t.Errorf("Resolve(%q) = %q, %v, %v; want %q, %v, %v", tc.in, got, alias, ok, tc.want, tc.alias, tc.wantOK)
-		}
+		t.Run(name, func(t *testing.T) {
+			c := NewCatalog(lib, tc.pins)
+			for _, n := range []string{knots, tc.want} {
+				if p, ok := c.Resolve(n); !ok || p.Name != knots || p.Primary.URLName() != tc.want {
+					t.Errorf("Resolve(%q) = %s at %s, %v; want %s at %s", n, p.Name, p.Primary.URLName(), ok, knots, tc.want)
+				}
+			}
+			for _, n := range []string{tc.hidden, knots + "_2026-01", "nope", ""} {
+				if p, ok := c.Resolve(n); ok {
+					t.Errorf("Resolve(%q) = %+v, want nothing", n, p)
+				}
+			}
+			var packs []string
+			for _, p := range c.Packs() {
+				packs = append(packs, p.Primary.URLName())
+			}
+			if !slices.Equal(packs, []string{"stackexchange_en_cooking", tc.want}) {
+				t.Errorf("packs = %v", packs)
+			}
+			for _, z := range c.ZIMs()[1:] {
+				if n := z.URLName(); c.IsPrimary(z) != (n == tc.want) || c.IsLatest(z) != (n == latest) {
+					t.Errorf("%s: primary %v, latest %v", n, c.IsPrimary(z), c.IsLatest(z))
+				}
+			}
+		})
 	}
-	if (*Catalog)(nil).Len() != 0 {
-		t.Error("nil catalog")
+	if _, ok := (*Catalog)(nil).Resolve(knots); ok || (*Catalog)(nil).Packs() != nil || (*Catalog)(nil).ZIMs() != nil {
+		t.Error("nil catalog isn't empty")
 	}
 }
 
-func TestCatalogUndatedFileOwnsName(t *testing.T) {
-	c := NewCatalog(&Library{Collections: []Collection{{Path: "/z/foo.zim"}, {Path: "/z/foo_2026-01.zim"}}})
-	if got, alias, _ := c.Resolve("foo"); got != "foo" || alias {
-		t.Errorf("Resolve(foo) = %q alias=%v, want the undated file itself", got, alias)
+// A file without a date is one someone put there, so it beats dated ones.
+func TestCatalogUndatedFileIsLatest(t *testing.T) {
+	c := NewCatalog(&Library{ZIMs: []ZIM{{Path: "/z/foo.zim"}, {Path: "/z/foo_2026-01.zim"}}}, nil)
+	if p, _ := c.Resolve("foo"); p.Primary.URLName() != "foo" || len(c.Packs()) != 1 {
+		t.Errorf("Resolve(foo) = %+v, want the undated file", p)
 	}
 }
 
@@ -72,7 +98,7 @@ func TestEnsureLibrary(t *testing.T) {
 		t.Fatal(err)
 	}
 	lib, err := ReadLibrary(p)
-	if err != nil || len(lib.Collections) != 0 {
+	if err != nil || len(lib.ZIMs) != 0 {
 		t.Fatalf("empty library: %v %v", lib, err)
 	}
 	if err := os.WriteFile(p, []byte("keep"), 0o644); err != nil {

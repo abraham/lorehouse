@@ -44,7 +44,7 @@ func newTestProxy(t *testing.T, ready bool) (*Proxy, *seen) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cat := NewCatalog(lib)
+	cat := NewCatalog(lib, nil)
 	p := NewProxy(strings.TrimPrefix(up.URL, "http://"), func() bool { return ready },
 		func() *Catalog { return cat }, slog.New(slog.DiscardHandler))
 	return p, got
@@ -64,21 +64,21 @@ func do(t *testing.T, p http.Handler, method, target string, hdr ...string) *htt
 func TestProxyAllowlist(t *testing.T) {
 	p, _ := newTestProxy(t, true)
 	for target, want := range map[string]int{
-		"/kiwix/catalog/v2/root.xml":                     200,
-		"/kiwix/search?pattern=x":                        200,
-		"/kiwix/search/searchdescription.xml":            200,
-		"/kiwix/suggest?content=x&term=y":                200,
-		"/kiwix/raw/wikipedia_en_knots_maxi_2026-10/x":   200,
-		"/kiwix/content/wikipedia_en_knots_maxi/Bowline": 200,
-		"/kiwix/random?content=x":                        302,
-		"/kiwix/skin/kiwix.css":                          200,
-		"/kiwix/":                                        404,
-		"/kiwix":                                         404,
-		"/kiwix/viewer":                                  404,
-		"/kiwix/viewer_settings.js":                      404,
-		"/kiwix/catch/external?source=x":                 404,
-		"/kiwix/nope":                                    404,
-		"/kiwix/contentx/a":                              404,
+		"/kiwix/catalog/v2/root.xml":                             200,
+		"/kiwix/search?pattern=x":                                200,
+		"/kiwix/search/searchdescription.xml":                    200,
+		"/kiwix/suggest?content=stackexchange_en_cooking&term=y": 200,
+		"/kiwix/raw/wikipedia_en_knots_maxi_2026-10/x":           200,
+		"/kiwix/content/wikipedia_en_knots_maxi/Bowline":         200,
+		"/kiwix/random?content=stackexchange_en_cooking":         302,
+		"/kiwix/skin/kiwix.css":                                  200,
+		"/kiwix/":                                                404,
+		"/kiwix":                                                 404,
+		"/kiwix/viewer":                                          404,
+		"/kiwix/viewer_settings.js":                              404,
+		"/kiwix/catch/external?source=x":                         404,
+		"/kiwix/nope":                                            404,
+		"/kiwix/contentx/a":                                      404,
 	} {
 		if rec := do(t, p, "GET", target); rec.Code != want {
 			t.Errorf("GET %s = %d, want %d", target, rec.Code, want)
@@ -114,19 +114,19 @@ func TestProxyStripsCredentials(t *testing.T) {
 	}
 }
 
-func TestProxyAliases(t *testing.T) {
+func TestProxyResolvesPacks(t *testing.T) {
 	p, got := newTestProxy(t, true)
 
 	rec := do(t, p, "GET", "/kiwix/content/wikipedia_en_knots_maxi/Caulker%27s_bowline%3F")
 	if got.path != "/kiwix/content/wikipedia_en_knots_maxi_2026-10/Caulker's_bowline?" || !strings.HasSuffix(got.escaped, "/Caulker%27s_bowline%3F") {
-		t.Errorf("alias path rewritten to %q (escaped %q)", got.path, got.escaped)
+		t.Errorf("pack path rewritten to %q (escaped %q)", got.path, got.escaped)
 	}
 	if cc := rec.Header().Get("Cache-Control"); cc != "public, max-age=60" {
-		t.Errorf("alias Cache-Control = %q", cc)
+		t.Errorf("pack Cache-Control = %q", cc)
 	}
 
-	rec = do(t, p, "GET", "/kiwix/raw/wikipedia_en_knots_maxi_2026-07/content/Bowline")
-	if got.path != "/kiwix/raw/wikipedia_en_knots_maxi_2026-07/content/Bowline" {
+	rec = do(t, p, "GET", "/kiwix/raw/wikipedia_en_knots_maxi_2026-10/content/Bowline")
+	if got.path != "/kiwix/raw/wikipedia_en_knots_maxi_2026-10/content/Bowline" {
 		t.Errorf("dated path changed to %q", got.path)
 	}
 	if cc := rec.Header().Get("Cache-Control"); cc != "public, max-age=31536000, immutable" {
@@ -135,7 +135,7 @@ func TestProxyAliases(t *testing.T) {
 
 	rec = do(t, p, "GET", "/kiwix/raw/wikipedia_en_knots_maxi/content/Bowline")
 	if cc := rec.Header().Get("Cache-Control"); cc != "public, max-age=60" {
-		t.Errorf("alias raw Cache-Control = %q", cc)
+		t.Errorf("pack raw Cache-Control = %q", cc)
 	}
 
 	do(t, p, "GET", "/kiwix/search?books.name=wikipedia_en_knots_maxi&books.name=stackexchange_en_cooking&pattern=knot")
@@ -146,9 +146,34 @@ func TestProxyAliases(t *testing.T) {
 	if got.query != "content=wikipedia_en_knots_maxi_2026-10&term=bow" {
 		t.Errorf("suggest query = %q", got.query)
 	}
-	do(t, p, "GET", "/kiwix/search?pattern=a+b&books.name=unknown")
-	if got.query != "pattern=a+b&books.name=unknown" {
-		t.Errorf("unrelated query rewritten: %q", got.query)
+	// kiwix-serve would search every version when none is named.
+	do(t, p, "GET", "/kiwix/search?pattern=a+b")
+	if got.query != "books.name=stackexchange_en_cooking&books.name=wikipedia_en_knots_maxi_2026-10&pattern=a+b" {
+		t.Errorf("search of everything = %q", got.query)
+	}
+}
+
+func TestProxyHidesVersionsThatArentPrimary(t *testing.T) {
+	p, got := newTestProxy(t, true)
+	for _, target := range []string{
+		"/kiwix/content/wikipedia_en_knots_maxi_2026-07/Bowline",
+		"/kiwix/content/wikipedia_en_knots_maxi_2026-07",
+		"/kiwix/raw/wikipedia_en_knots_maxi_2026-07/content/Bowline",
+		"/kiwix/raw/unknown/content/Bowline",
+		"/kiwix/content",
+		"/kiwix/search?pattern=x&books.name=wikipedia_en_knots_maxi_2026-07",
+		"/kiwix/search?pattern=x&books.name=wikipedia_en_knots_maxi&content=wikipedia_en_knots_maxi_2026-07",
+		"/kiwix/search?pattern=x&books.id=3a4fe0d0-0bd0-7583-ada8-c52d173ae44d",
+		"/kiwix/search?pattern=x&books.filter.lang=eng",
+		"/kiwix/suggest?content=wikipedia_en_knots_maxi_2026-07&term=x",
+		"/kiwix/random?content=wikipedia_en_knots_maxi_2026-07",
+	} {
+		if rec := do(t, p, "GET", target); rec.Code != http.StatusNotFound {
+			t.Errorf("GET %s = %d, want 404", target, rec.Code)
+		}
+	}
+	if got.hits != 0 {
+		t.Errorf("upstream reached %d times", got.hits)
 	}
 }
 

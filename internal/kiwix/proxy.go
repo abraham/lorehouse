@@ -40,8 +40,8 @@ type Proxy struct {
 }
 
 type proxyInfo struct {
-	alias  bool // an undated name was rewritten to its newest version
-	raw    bool // /raw/ of a dated collection: immutable
+	pack   bool // named by pack: the answer changes with its primary edition
+	raw    bool // /raw/ of a dated version: immutable
 	random bool // a fresh redirect every time
 }
 
@@ -76,7 +76,7 @@ func NewProxy(addr string, ready func() bool, catalog func() *Catalog, log *slog
 				h.Set("Cache-Control", "no-store")
 			case resp.StatusCode != http.StatusOK:
 				// Keep kiwix-serve's own headers on errors and redirects.
-			case info.alias:
+			case info.pack:
 				h.Set("Cache-Control", "public, max-age=60")
 			case info.raw:
 				h.Set("Cache-Control", "public, max-age=31536000, immutable")
@@ -113,42 +113,72 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	cat := p.catalog()
 	switch seg {
 	case "content", "raw":
-		// /kiwix/{content,raw}/<book>[/...]
-		escCollection, after, hasAfter := strings.Cut(tail, "/")
-		if collection, err := url.PathUnescape(escCollection); err == nil {
-			if name, isAlias, ok := cat.Resolve(collection); ok {
-				info.alias = isAlias
-				info.raw = seg == "raw" && !isAlias
-				ep := Root + "/" + seg + "/" + url.PathEscape(name)
-				if hasAfter {
-					ep += "/" + after
-				}
-				if path, err := url.PathUnescape(ep); err == nil {
-					out.URL.Path, out.URL.RawPath = path, ep
-				}
-			}
+		// /kiwix/{content,raw}/<name>[/...]
+		escName, after, hasAfter := strings.Cut(tail, "/")
+		name, err := url.PathUnescape(escName)
+		pack, ok := cat.Resolve(name)
+		if err != nil || !ok {
+			http.NotFound(w, r)
+			return
 		}
-	default:
-		// search, suggest and random name collections in the query string.
+		info.pack = name == pack.Name
+		info.raw = seg == "raw"
+		ep := Root + "/" + seg + "/" + url.PathEscape(pack.Primary.URLName())
+		if hasAfter {
+			ep += "/" + after
+		}
+		if path, err := url.PathUnescape(ep); err == nil {
+			out.URL.Path, out.URL.RawPath = path, ep
+		}
+	case "search", "suggest", "random":
+		if tail != "" {
+			break // /search/searchdescription.xml
+		}
 		q := out.URL.Query()
-		changed := false
-		for _, key := range []string{"content", "books.name"} {
-			vals := q[key]
-			for i, v := range vals {
-				if name, isAlias, ok := cat.Resolve(v); ok && isAlias {
-					vals[i] = name
-					info.alias, changed = true, true
-				}
-			}
+		if !p.resolveQuery(q, seg == "search", &info) {
+			http.NotFound(w, r)
+			return
 		}
-		if changed {
-			out.URL.RawQuery = q.Encode()
-		}
+		out.URL.RawQuery = q.Encode()
 	}
 	out = out.WithContext(context.WithValue(out.Context(), infoKey{}, info))
 	// The security-headers middleware set a default CSP; the proxied response carries its own.
 	w.Header().Del("Content-Security-Policy")
 	p.rp.ServeHTTP(w, out)
+}
+
+// resolveQuery replaces the packs named in a search, suggest or random query
+// with their primary editions. It reports false if one isn't installed, or
+// if the query picks ZIMs some other way, which could reach a version that
+// isn't primary. all adds every pack to a query that names none, where
+// kiwix-serve would search every version.
+func (p *Proxy) resolveQuery(q url.Values, all bool, info *proxyInfo) bool {
+	cat := p.catalog()
+	named := false
+	for key, vals := range q {
+		if key != "content" && key != "books.name" {
+			if strings.HasPrefix(key, "books.") {
+				return false
+			}
+			continue
+		}
+		for i, v := range vals {
+			pack, ok := cat.Resolve(v)
+			if !ok {
+				return false
+			}
+			named = true
+			info.pack = info.pack || v == pack.Name
+			vals[i] = pack.Primary.URLName()
+		}
+	}
+	if all && !named {
+		for _, pack := range cat.Packs() {
+			q.Add("books.name", pack.Primary.URLName())
+		}
+		info.pack = true
+	}
+	return true
 }
 
 // hasDotSegment reports whether the decoded path has a "." or ".." segment.

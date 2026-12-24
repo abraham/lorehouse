@@ -188,30 +188,35 @@ func (p *packUpdate) register(ctx context.Context, rel opds.Release, final strin
 	if err := u.cfg.Library.Add(ctx, final); err != nil {
 		return err
 	}
-	// Move the undated alias only once kiwix-serve has the new collection, so it never
-	// points at a collection kiwix-serve doesn't serve yet. If the reload fails, still
-	// move it: library.xml has the collection, and the next kiwix-serve start loads it.
+	// Make the new version primary only once kiwix-serve has it, so the pack never
+	// resolves to a version kiwix-serve doesn't serve yet. If the reload fails, do it
+	// anyway: library.xml has the version, and the next kiwix-serve start loads it.
 	rerr := u.reload(ctx, urlName(rel.File), true)
-	if err := u.libraryChanged(); err != nil {
+	if err := u.libraryChanged(ctx); err != nil {
 		return err
 	}
 	return rerr
 }
 
-func (p *packUpdate) prune(ctx context.Context, s settings.Settings, rel opds.Release, pins map[string]bool, log *slog.Logger) ([]string, error) {
+func (p *packUpdate) prune(ctx context.Context, s settings.Settings, rel opds.Release, log *slog.Logger) ([]string, error) {
 	u := p.u
+	// Read now, not when the run started: a version pinned since is what users see.
+	pins, err := u.cfg.Store.Pins(ctx)
+	if err != nil {
+		return nil, err
+	}
 	lib, err := u.cfg.Library.Read()
 	if err != nil {
 		return nil, err
 	}
-	doomed := planPrune(packCollections(lib, rel), s.Keep, pins)
+	doomed := planPrune(packVersions(lib, rel), s.Keep, pins)
 	if len(doomed) == 0 {
 		return nil, nil
 	}
 	p.setPhase("prune")
 	var pruned []string
 	for _, b := range doomed {
-		if err := u.removeCollection(ctx, b); err != nil {
+		if err := u.removeVersion(ctx, b); err != nil {
 			return pruned, err
 		}
 		pruned = append(pruned, filepath.Base(b.Path))
@@ -220,20 +225,20 @@ func (p *packUpdate) prune(ctx context.Context, s settings.Settings, rel opds.Re
 	return pruned, nil
 }
 
-// removeCollection unregisters a collection, then deletes its file (if Lorehouse manages
+// removeVersion unregisters a version, then deletes its file (if Lorehouse manages
 // it) and its index.
-func (u *Updater) removeCollection(ctx context.Context, b kiwix.Collection) error {
+func (u *Updater) removeVersion(ctx context.Context, b kiwix.ZIM) error {
 	if err := u.cfg.Library.Remove(ctx, b.ID); err != nil {
 		return err
 	}
-	// Unlike an add, move the alias off the old collection before kiwix-serve drops it.
-	if err := u.libraryChanged(); err != nil {
+	// Unlike an add, stop resolving to the old version before kiwix-serve drops it.
+	if err := u.libraryChanged(ctx); err != nil {
 		return err
 	}
 	if err := u.reload(ctx, b.URLName(), false); err != nil {
 		return err
 	}
-	// Only delete files Lorehouse manages; a collection registered from elsewhere is just unlisted.
+	// Only delete files Lorehouse manages; a version registered from elsewhere is just unlisted.
 	if filepath.Dir(filepath.Clean(b.Path)) == filepath.Clean(u.cfg.ZimDir) {
 		if err := os.Remove(b.Path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
@@ -241,34 +246,42 @@ func (u *Updater) removeCollection(ctx context.Context, b kiwix.Collection) erro
 	}
 	if u.cfg.Indexes != nil {
 		if err := u.cfg.Indexes.Remove(b.Path); err != nil {
-			// Left over, it's deleted at the next start, as an index without a collection.
-			u.cfg.Log.Warn("deleting the title index of a removed version", "collection", b.URLName(), "err", err)
+			// Left over, it's deleted at the next start, as an index without a version.
+			u.cfg.Log.Warn("deleting the title index of a removed version", "version", b.URLName(), "err", err)
 		}
 	}
 	return nil
 }
 
-func (u *Updater) libraryChanged() error {
+// libraryChanged passes the library and pins on to whatever depends on them.
+// It finishes even if ctx ends, as what changed them is already done.
+func (u *Updater) libraryChanged(ctx context.Context) error {
+	u.notifyMu.Lock()
+	defer u.notifyMu.Unlock()
 	lib, err := u.cfg.Library.Read()
 	if err != nil {
 		return err
 	}
+	pins, err := u.cfg.Store.Pins(context.WithoutCancel(ctx))
+	if err != nil {
+		return err
+	}
 	if u.cfg.OnLibraryChange != nil {
-		u.cfg.OnLibraryChange(lib)
+		u.cfg.OnLibraryChange(lib, pins)
 	}
 	if u.cfg.Metrics != nil {
-		u.cfg.Metrics.CollectionsInstalled(len(lib.Collections))
+		u.cfg.Metrics.VersionsInstalled(len(lib.ZIMs))
 	}
 	return nil
 }
 
-// reload tells kiwix-serve to reread library.xml and waits until the collection is
+// reload tells kiwix-serve to reread library.xml and waits until the version is
 // (or isn't) listed. When kiwix-serve isn't running, its next start reads the file anyway.
 func (u *Updater) reload(ctx context.Context, name string, want bool) error {
 	ctx, cancel := context.WithTimeout(ctx, u.cfg.ReloadTimeout)
 	defer cancel()
 	err := u.cfg.Server.Reload(ctx, func(ctx context.Context) bool {
-		has, err := u.cfg.Server.HasCollection(ctx, name)
+		has, err := u.cfg.Server.HasZIM(ctx, name)
 		return err == nil && has == want
 	})
 	if errors.Is(err, kiwix.ErrNotRunning) {
@@ -279,7 +292,7 @@ func (u *Updater) reload(ctx context.Context, name string, want bool) error {
 }
 
 func libraryHas(lib *kiwix.Library, file string) bool {
-	for _, b := range lib.Collections {
+	for _, b := range lib.ZIMs {
 		if filepath.Base(b.Path) == file {
 			return true
 		}
@@ -287,4 +300,4 @@ func libraryHas(lib *kiwix.Library, file string) bool {
 	return false
 }
 
-func urlName(file string) string { return kiwix.Collection{Path: file}.URLName() }
+func urlName(file string) string { return kiwix.ZIM{Path: file}.URLName() }

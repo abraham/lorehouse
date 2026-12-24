@@ -1,10 +1,10 @@
-import type { AdminCollection, Settings, Status } from '../routes/settings/state.svelte';
-import type { Article, Collection, Bookmark, HistoryEntry, Me } from '../lib/types';
+import type { InstalledVersion, Settings, Status } from '../routes/settings/state.svelte';
+import type { Article, Pack, Bookmark, HistoryEntry, Me } from '../lib/types';
 
-export const collectionFixture = (over: Partial<Collection> = {}): Collection => ({
+export const packFixture = (over: Partial<Pack> = {}): Pack => ({
+  pack: 'knots_en_all',
+  version: 'knots_en_all_2026-10',
   id: 'id-knots',
-  collection: 'knots_en_all_2026-10',
-  alias: 'knots_en_all',
   name: 'knots_en_all',
   title: 'Knots',
   language: 'eng',
@@ -12,13 +12,12 @@ export const collectionFixture = (over: Partial<Collection> = {}): Collection =>
   article_count: 100,
   media_count: 10,
   size_bytes: 1_000_000,
-  latest: true,
   title_index: true,
   ...over,
 });
 
 export const articleFixture = (over: Partial<Article> = {}): Article => ({
-  collection: 'knots_en_all',
+  pack: 'knots_en_all',
   version: 'knots_en_all_2026-10',
   path: 'Bowline',
   url: '/wiki/knots_en_all/Bowline',
@@ -42,7 +41,7 @@ export const meFixture = (over: Partial<Me> = {}): Me => ({
 
 export const bookmarkFixture = (over: Partial<Bookmark> = {}): Bookmark => ({
   id: 1,
-  collection: 'knots_en_all',
+  pack: 'knots_en_all',
   path: 'Bowline',
   title: 'Bowline',
   version: 'knots_en_all_2026-10',
@@ -57,7 +56,7 @@ export const bookmarkFixture = (over: Partial<Bookmark> = {}): Bookmark => ({
 
 export const historyFixture = (over: Partial<HistoryEntry> = {}): HistoryEntry => ({
   id: 1,
-  collection: 'knots_en_all',
+  pack: 'knots_en_all',
   version: 'knots_en_all_2026-10',
   path: 'Bowline',
   title: 'Bowline',
@@ -66,10 +65,10 @@ export const historyFixture = (over: Partial<HistoryEntry> = {}): HistoryEntry =
   ...over,
 });
 
-export const adminCollectionFixture = (over: Partial<AdminCollection> = {}): AdminCollection => ({
-  collection: 'knots_en_all_2026-10',
+export const versionFixture = (over: Partial<InstalledVersion> = {}): InstalledVersion => ({
+  pack: 'knots_en_all',
+  version: 'knots_en_all_2026-10',
   file: 'knots_en_all_2026-10.zim',
-  alias: 'knots_en_all',
   name: 'knots_en_all',
   title: 'Knots',
   language: 'eng',
@@ -78,6 +77,7 @@ export const adminCollectionFixture = (over: Partial<AdminCollection> = {}): Adm
   size_bytes: 1_000_000,
   article_count: 100,
   latest: true,
+  primary: true,
   pinned: false,
   configured: true,
   index: 'ready',
@@ -100,7 +100,7 @@ export const settingsFixture = (over: Partial<Settings> = {}): Settings => ({
 
 export const statusFixture = (over: Partial<Status> = {}): Status => ({
   runs: [],
-  collections: [adminCollectionFixture()],
+  versions: [versionFixture()],
   users: { users: 2, bookmarks: 3, history: 4 },
   disk: { free_bytes: 50e9, total_bytes: 100e9 },
   ...over,

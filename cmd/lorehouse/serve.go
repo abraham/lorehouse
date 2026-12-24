@@ -121,10 +121,14 @@ func newApp(ctx context.Context, cfg config.Config, log *slog.Logger, hub *admin
 	if err != nil {
 		return nil, err
 	}
+	pins, err := a.db.Pins(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var catalog atomic.Pointer[kiwix.Catalog]
-	catalog.Store(kiwix.NewCatalog(lib))
-	log.Info("library loaded", "collections", catalog.Load().Len())
-	a.metrics.CollectionsInstalled(len(lib.Collections))
+	catalog.Store(kiwix.NewCatalog(lib, pins))
+	log.Info("library loaded", "packs", len(catalog.Load().Packs()), "versions", len(lib.ZIMs))
+	a.metrics.VersionsInstalled(len(lib.ZIMs))
 	if free, err := disk.Free(cfg.DataDir); err == nil {
 		a.metrics.DiskFree(free)
 	}
@@ -153,8 +157,8 @@ func newApp(ctx context.Context, cfg config.Config, log *slog.Logger, hub *admin
 		DataDir:     cfg.DataDir,
 		ZimDir:      cfg.ZimDir(),
 		IncomingDir: cfg.IncomingDir(),
-		OnLibraryChange: func(lib *kiwix.Library) {
-			catalog.Store(kiwix.NewCatalog(lib))
+		OnLibraryChange: func(lib *kiwix.Library, pins map[string]bool) {
+			catalog.Store(kiwix.NewCatalog(lib, pins))
 			a.titles.Sync(lib)
 		},
 		Indexes: a.titles,

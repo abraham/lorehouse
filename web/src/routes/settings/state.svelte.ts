@@ -44,10 +44,10 @@ export type Run = {
   detail: { packs?: PackResult[] } | null;
 };
 
-export type AdminCollection = {
-  collection: string;
+export type InstalledVersion = {
+  pack: string;
+  version: string;
   file: string;
-  alias: string;
   name: string;
   title: string;
   language: string;
@@ -56,6 +56,8 @@ export type AdminCollection = {
   size_bytes: number;
   article_count: number;
   latest: boolean;
+  /** The one users see: the pinned version, or else the latest. */
+  primary: boolean;
   pinned: boolean;
   configured: boolean;
   index: 'ready' | 'building' | 'missing';
@@ -65,15 +67,16 @@ export type AdminCollection = {
 export type Status = {
   updater?: UpdaterStatus;
   runs: Run[];
-  collections: AdminCollection[];
+  versions: InstalledVersion[];
   users: { users: number; bookmarks: number; history: number };
   disk: { free_bytes?: number; total_bytes?: number };
 };
 
-export type Pack = { name: string; flavour: string };
+/** A pack that's kept up to date, as the Kiwix catalog names it. */
+export type PackSetting = { name: string; flavour: string };
 
 export type Settings = {
-  packs: Pack[];
+  packs: PackSetting[];
   keep: number;
   schedule: string;
   catalog: string;
@@ -93,7 +96,7 @@ export const admin = $state({
   logs: new Remote<LogRecord[]>(),
   /** The live event stream. */
   stream: { status: 'initial' } as RemoteData<string>,
-  index: { collection: '', progress: 0 },
+  index: { version: '', progress: 0 },
   auditVersion: 0,
 });
 
@@ -169,7 +172,7 @@ function open() {
     }
   };
   es.addEventListener('progress', (e) => {
-    const p = data<{ updater?: UpdaterStatus; index?: { collection: string; progress: number } }>(e);
+    const p = data<{ updater?: UpdaterStatus; index?: { version: string; progress: number } }>(e);
     if (!p) return;
     const { updater } = p;
     if (updater) admin.status.update((s) => ({ ...s, updater }));

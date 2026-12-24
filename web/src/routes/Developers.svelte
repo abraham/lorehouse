@@ -1,34 +1,32 @@
 <script lang="ts">
   // For people connecting programs to this Lorehouse: the MCP server for AI
   // assistants and the REST API, with this server's own address and one of
-  // its collections in every example.
-  import { collectionName, currentCollections } from '../lib/collections.svelte';
+  // its packs in every example.
+  import { packs } from '../lib/packs.svelte';
 
   const origin = location.origin;
   const docs = 'https://github.com/abraham/lorehouse/blob/main/docs';
-  const example = $derived(
-    currentCollections().length ? collectionName(currentCollections()[0]) : 'wikipedia_en_all_maxi',
-  );
+  const example = $derived(packs().length ? packs()[0].pack : 'wikipedia_en_all_maxi');
 
   const tools = [
-    ['list_collections', '', 'Installed collections and versions'],
-    ['suggest_titles', 'prefix, collection?, limit?', 'Articles whose title starts with prefix; tolerates typos'],
-    ['search', 'query, collection?, limit?', 'Full-text matches with snippets'],
-    ['get_summary', 'collection, path', 'The introduction as plain text'],
-    ['get_sections', 'collection, path', 'The table of contents, with section ids'],
-    ['get_article', 'collection, path, section?, max_chars?, offset?', 'Markdown, a page at a time'],
-    ['random_article', 'collection?', 'A random article'],
+    ['list_packs', '', 'The installed packs'],
+    ['suggest_titles', 'prefix, pack?, limit?', 'Articles whose title starts with prefix; tolerates typos'],
+    ['search', 'query, pack?, limit?', 'Full-text matches with snippets'],
+    ['get_summary', 'pack, path', 'The introduction as plain text'],
+    ['get_sections', 'pack, path', 'The table of contents, with section ids'],
+    ['get_article', 'pack, path, section?, max_chars?, offset?', 'Markdown, a page at a time'],
+    ['random_article', 'pack?', 'A random article'],
   ];
 
   const endpoints = [
-    ['GET /collections', 'Every installed version: name, alias, title, language, date, counts, size.'],
-    ['GET /suggest?q=&collection=&limit=', 'Titles starting with q, tolerating typos. Up to 20.'],
-    ['GET /search?q=&collection=&lang=&start=&count=', 'Full-text search with snippets. Up to 50 per page.'],
+    ['GET /packs', 'The installed packs: name, version, title, language, date, counts, size.'],
+    ['GET /suggest?q=&pack=&limit=', 'Titles starting with q, tolerating typos. Up to 20.'],
+    ['GET /search?q=&pack=&lang=&start=&count=', 'Full-text search with snippets. Up to 50 per page.'],
     [
-      'GET /article/{collection}/{path}?format=json|markdown|html&section=',
+      'GET /article/{pack}/{path}?format=json|markdown|html&section=',
       'A cleaned article: title, lead, contents, sanitized HTML, source and license. An empty path is the main page.',
     ],
-    ['GET /random?collection=', 'A random article.'],
+    ['GET /random?pack=', 'A random article.'],
   ];
 
   const vscode = $derived(JSON.stringify({ servers: { lorehouse: { type: 'http', url: `${origin}/mcp` } } }, null, 2));
@@ -74,7 +72,7 @@
     <p>
       Every article comes with its Lorehouse <code>url</code>, the original <code>source_url</code> and its license;
       Wikipedia text is CC BY-SA, so keep the attribution when you quote it. The resource template
-      <code>lorehouse://{'{collection}'}/{'{+path}'}</code> returns a whole article as Markdown.
+      <code>lorehouse://{'{pack}'}/{'{+path}'}</code> returns a whole article as Markdown.
     </p>
 
     <h3>Connect a client</h3>
@@ -100,11 +98,12 @@
       <a href="/api/v1/openapi.json">/api/v1/openapi.json</a> (OpenAPI 3.1).
     </p>
 
-    <h3>Naming collections</h3>
+    <h3>Naming packs</h3>
     <p>
-      Use a collection’s alias, such as <code>{example}</code>, for its newest version; links in responses keep it, so
-      they follow updates. A dated name (the alias with <code>_YYYY-MM</code>) is one version, and its answers never
-      change. <code>/collections</code> lists both.
+      Use a pack’s name, such as <code>{example}</code>, as listed by <code>/packs</code>. It’s served in the latest
+      version installed, or the one an admin pinned; links in responses follow updates. Adding that version’s date (<code>
+        _YYYY-MM
+      </code>) works too, and its answers never change, but gets a 404 once the pack moves on to another version.
     </p>
 
     <h3>Endpoints</h3>
@@ -121,7 +120,7 @@
 
     <h3>Examples</h3>
     <pre><code
-        >curl '{origin}/api/v1/search?q=history&collection={example}'
+        >curl '{origin}/api/v1/search?q=history&pack={example}'
 curl '{origin}/api/v1/article/{example}/?format=markdown'</code
       ></pre>
 

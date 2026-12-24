@@ -34,7 +34,7 @@ type Library interface {
 // Server is the running kiwix-serve.
 type Server interface {
 	Reload(ctx context.Context, done func(context.Context) bool) error
-	HasCollection(ctx context.Context, urlName string) (bool, error)
+	HasZIM(ctx context.Context, urlName string) (bool, error)
 }
 
 // Store is what the updater needs from the database: its run history and
@@ -44,7 +44,7 @@ type Store interface {
 	FinishRun(ctx context.Context, id int64, status string, bytes int64, runErr string, detail any, now time.Time) error
 	Runs(ctx context.Context, limit int) ([]store.Run, error)
 	Pins(ctx context.Context) (map[string]bool, error)
-	Pin(ctx context.Context, file string, now time.Time) error
+	Pin(ctx context.Context, file string, replaces []string, now time.Time) error
 	Unpin(ctx context.Context, file string) error
 }
 
@@ -59,7 +59,7 @@ type Metrics interface {
 	DownloadProgress(delta, done, total int64, bytesPerSec, etaSeconds float64)
 	DiskFree(bytes uint64)
 	RunFinished(ok bool, at time.Time)
-	CollectionsInstalled(n int)
+	VersionsInstalled(n int)
 }
 
 type Config struct {
@@ -76,8 +76,9 @@ type Config struct {
 
 	// OnRunFinished is called after each run is recorded, however it ended.
 	OnRunFinished func()
-	// OnLibraryChange is called with the new library after every add or remove.
-	OnLibraryChange func(*kiwix.Library)
+	// OnLibraryChange is called with the library and its pinned files after
+	// every add, remove, pin or unpin.
+	OnLibraryChange func(lib *kiwix.Library, pins map[string]bool)
 	// Indexes builds a new ZIM's title index before it's registered, and
 	// deletes a version's index with it; nil skips both.
 	Indexes Indexes
@@ -94,7 +95,7 @@ var (
 	// ErrNotInstalled means no installed ZIM has that file name.
 	ErrNotInstalled = errors.New("no such version installed")
 	// ErrNewest refuses to delete what the next update would download again.
-	ErrNewest = errors.New("this is the newest version of a configured pack; remove the pack first")
+	ErrNewest = errors.New("this is the newest version of a pack that's kept up to date; stop updating the pack first")
 
 	errCancelled = errors.New("download cancelled")
 )
@@ -155,6 +156,7 @@ type Updater struct {
 	wake    chan struct{}
 
 	libraryMu sync.Mutex // serialize installation and pruning
+	notifyMu  sync.Mutex // so OnLibraryChange never gets an older state after a newer one
 
 	mu      sync.Mutex // also guards active pack state and the shared limiter
 	status  Status

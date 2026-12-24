@@ -122,10 +122,10 @@ describe('admin requests', () => {
 
   test('the way back keeps the query', async () => {
     const assign = vi.spyOn(page, 'assign').mockImplementation(() => {});
-    navigate('/settings/packs?q=wiki');
+    navigate('/settings/library/add?q=wiki');
     mockFetch({ [status]: json({ error: 'sign in again' }, 401) });
     await loadStatus();
-    expect(assign).toHaveBeenCalledWith('/auth/login?step_up=1&rd=%2Fsettings%2Fpacks%3Fq%3Dwiki');
+    expect(assign).toHaveBeenCalledWith('/auth/login?step_up=1&rd=%2Fsettings%2Flibrary%2Fadd%3Fq%3Dwiki');
   });
 
   test('other failures stay on the page', async () => {
@@ -285,10 +285,10 @@ describe('live events', () => {
     admin.status.set(statusFixture());
     es.emit('progress', { updater: { running: true, phase: 'download', done: 5, total: 10 } });
     expect(admin.status.data?.updater).toEqual({ running: true, phase: 'download', done: 5, total: 10 });
-    expect(admin.index).toEqual({ collection: '', progress: 0 });
+    expect(admin.index).toEqual({ version: '', progress: 0 });
 
-    es.emit('progress', { index: { collection: 'knots', progress: 0.5 } });
-    expect(admin.index).toEqual({ collection: 'knots', progress: 0.5 });
+    es.emit('progress', { index: { version: 'knots', progress: 0.5 } });
+    expect(admin.index).toEqual({ version: 'knots', progress: 0.5 });
     expect(admin.status.data?.updater?.done).toBe(5);
   });
 
@@ -314,11 +314,11 @@ describe('live events', () => {
     connected();
     const [es] = FakeEventSource.instances;
     admin.logs.set([]);
-    admin.index = { collection: '', progress: 0 };
+    admin.index = { version: '', progress: 0 };
     es.dispatchEvent(new MessageEvent('log', { data: '{not json' }));
     es.dispatchEvent(new MessageEvent('progress', { data: '' }));
     expect(admin.logs.data).toEqual([]);
-    expect(admin.index).toEqual({ collection: '', progress: 0 });
+    expect(admin.index).toEqual({ version: '', progress: 0 });
     es.emit('log', { time: '', level: 'INFO', msg: 'next' });
     expect(admin.logs.data).toHaveLength(1);
   });

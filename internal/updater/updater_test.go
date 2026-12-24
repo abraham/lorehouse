@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -34,9 +35,9 @@ var fileParts = regexp.MustCompile(`^(.+)_([a-z]+)_(\d{4}-\d{2})\.zim$`)
 
 // fakeLib is an in-memory library.xml; metadata comes from the file name.
 type fakeLib struct {
-	mu          sync.Mutex
-	collections []kiwix.Collection
-	failAdd     bool
+	mu       sync.Mutex
+	versions []kiwix.ZIM
+	failAdd  bool
 }
 
 func (l *fakeLib) Add(_ context.Context, p string) error {
@@ -49,27 +50,27 @@ func (l *fakeLib) Add(_ context.Context, p string) error {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.collections = append(l.collections, kiwix.Collection{ID: "id-" + filepath.Base(p), Path: p, Name: m[1], Flavour: m[2], Language: "eng", Date: m[3] + "-01"})
+	l.versions = append(l.versions, kiwix.ZIM{ID: "id-" + filepath.Base(p), Path: p, Name: m[1], Flavour: m[2], Language: "eng", Date: m[3] + "-01"})
 	return nil
 }
 
 func (l *fakeLib) Remove(_ context.Context, id string) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.collections = slices.DeleteFunc(l.collections, func(b kiwix.Collection) bool { return b.ID == id })
+	l.versions = slices.DeleteFunc(l.versions, func(b kiwix.ZIM) bool { return b.ID == id })
 	return nil
 }
 
 func (l *fakeLib) Read() (*kiwix.Library, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return &kiwix.Library{Collections: slices.Clone(l.collections)}, nil
+	return &kiwix.Library{ZIMs: slices.Clone(l.versions)}, nil
 }
 
 func (l *fakeLib) files() []string {
 	lib, _ := l.Read()
 	var out []string
-	for _, b := range lib.Collections {
+	for _, b := range lib.ZIMs {
 		out = append(out, filepath.Base(b.Path))
 	}
 	slices.Sort(out)
@@ -90,9 +91,9 @@ func (s *fakeServer) Reload(ctx context.Context, done func(context.Context) bool
 	return nil
 }
 
-func (s *fakeServer) HasCollection(_ context.Context, name string) (bool, error) {
+func (s *fakeServer) HasZIM(_ context.Context, name string) (bool, error) {
 	lib, _ := s.lib.Read()
-	for _, b := range lib.Collections {
+	for _, b := range lib.ZIMs {
 		if b.URLName() == name {
 			return true, nil
 		}
@@ -117,7 +118,8 @@ type uenv struct {
 	indexed   []string // Indexes.Build calls, by file name
 	unindexed []string // Indexes.Remove calls, by file name
 	changes   int
-	// srv.reloads at each library change: an add must reload before the alias moves.
+	resolved  *kiwix.Catalog // as of the last library change
+	// srv.reloads at each library change: an add must reload before the pack moves to it.
 	reloadsAtChange []int
 	downloads       int
 	block           chan struct{} // when set, catalog requests wait for it to close
@@ -181,9 +183,13 @@ func newUEnv(t *testing.T, s settings.Settings) *uenv {
 		Settings: e.st, Store: e.db, Library: e.lib, Server: e.srv, Log: log,
 		Notifier: notify.New(func() settings.Notify { return e.st.Get().Notify }, log),
 		DataDir:  dir, ZimDir: e.zimDir, IncomingDir: e.incoming,
-		OnLibraryChange: func(*kiwix.Library) { e.changes++; e.reloadsAtChange = append(e.reloadsAtChange, e.srv.reloads) },
-		Indexes:         (*fakeIndexes)(e),
-		FreeBytes:       func(string) (uint64, error) { return e.free, nil },
+		OnLibraryChange: func(lib *kiwix.Library, pins map[string]bool) {
+			e.changes++
+			e.reloadsAtChange = append(e.reloadsAtChange, e.srv.reloads)
+			e.resolved = kiwix.NewCatalog(lib, pins)
+		},
+		Indexes:   (*fakeIndexes)(e),
+		FreeBytes: func(string) (uint64, error) { return e.free, nil },
 	})
 	return e
 }
@@ -332,8 +338,8 @@ func TestRunInstallsNewVersionAndPrunesOld(t *testing.T) {
 	if !slices.Equal(e.unindexed, []string{"wikipedia_en_all_maxi_2026-01.zim"}) {
 		t.Errorf("indexes removed = %v, want the pruned version's", e.unindexed)
 	}
-	// The alias moves to the new collection after kiwix-serve reloads it, and off the
-	// old collection before kiwix-serve drops it.
+	// The pack moves to the new version after kiwix-serve reloads it, and off the
+	// old version before kiwix-serve drops it.
 	if !slices.Equal(e.reloadsAtChange, []int{1, 1}) {
 		t.Errorf("reloads at each library change = %v, want [1 1]", e.reloadsAtChange)
 	}
@@ -375,7 +381,7 @@ func TestRetention(t *testing.T) {
 				e.installed(f)
 			}
 			for _, f := range tc.pinned {
-				_ = e.db.Pin(t.Context(), f, time.Now())
+				_ = e.db.Pin(t.Context(), f, nil, time.Now())
 			}
 			e.publish("p_maxi_2026-03.zim")
 			e.run()
@@ -562,25 +568,25 @@ func TestOneRunAtATime(t *testing.T) {
 }
 
 func TestPlanPrune(t *testing.T) {
-	b := func(f string) kiwix.Collection { return kiwix.Collection{Path: "/data/zim/" + f} }
-	collections := []kiwix.Collection{b("p_2025-01.zim"), b("p_2026-03.zim"), b("p_2025-06.zim")}
-	names := func(bs []kiwix.Collection) []string {
+	b := func(f string) kiwix.ZIM { return kiwix.ZIM{Path: "/data/zim/" + f} }
+	versions := []kiwix.ZIM{b("p_2025-01.zim"), b("p_2026-03.zim"), b("p_2025-06.zim")}
+	names := func(bs []kiwix.ZIM) []string {
 		var out []string
 		for _, x := range bs {
 			out = append(out, filepath.Base(x.Path))
 		}
 		return out
 	}
-	if got := names(planPrune(collections, 1, nil)); !slices.Equal(got, []string{"p_2025-06.zim", "p_2025-01.zim"}) {
+	if got := names(planPrune(versions, 1, nil)); !slices.Equal(got, []string{"p_2025-06.zim", "p_2025-01.zim"}) {
 		t.Errorf("keep 1 = %v", got)
 	}
-	if got := names(planPrune(collections, 1, map[string]bool{"p_2025-01.zim": true})); !slices.Equal(got, []string{"p_2025-06.zim"}) {
+	if got := names(planPrune(versions, 1, map[string]bool{"p_2025-01.zim": true})); !slices.Equal(got, []string{"p_2025-06.zim"}) {
 		t.Errorf("pinned = %v", got)
 	}
-	if got := planPrune(collections, 5, nil); len(got) != 0 {
+	if got := planPrune(versions, 5, nil); len(got) != 0 {
 		t.Errorf("keep 5 = %v", got)
 	}
-	if got := planPrune(collections[1:2], 1, nil); len(got) != 0 {
+	if got := planPrune(versions[1:2], 1, nil); len(got) != 0 {
 		t.Error("the only version must never be pruned")
 	}
 }
@@ -696,7 +702,7 @@ func TestDeleteVersion(t *testing.T) {
 	e.installed("p_maxi_2026-01.zim")
 	e.installed("p_maxi_2026-03.zim")
 	e.installed("other_maxi_2026-01.zim") // not a configured pack
-	_ = e.db.Pin(t.Context(), "p_maxi_2026-01.zim", time.Now())
+	_ = e.db.Pin(t.Context(), "p_maxi_2026-01.zim", nil, time.Now())
 
 	if err := e.u.DeleteVersion(t.Context(), "p_maxi_2026-03.zim"); !errors.Is(err, ErrNewest) {
 		t.Errorf("newest of a configured pack = %v", err)
@@ -865,5 +871,64 @@ func TestPinsNeedAnInstalledVersion(t *testing.T) {
 	}
 	if pins, _ := e.db.Pins(ctx); len(pins) != 0 {
 		t.Errorf("pins = %v", pins)
+	}
+}
+
+func (e *uenv) primary(pack string) string {
+	e.t.Helper()
+	p, ok := e.resolved.Resolve(pack)
+	if !ok {
+		e.t.Fatalf("%s isn't installed", pack)
+	}
+	return p.Primary.File()
+}
+
+// Pinning decides at once which version users see. A pack has one pin.
+func TestPinChangesThePrimaryEdition(t *testing.T) {
+	const oldest, middle, latest = "p_maxi_2026-01.zim", "p_maxi_2026-02.zim", "p_maxi_2026-03.zim"
+	e := newUEnv(t, withPacks(1, pack("p", "maxi")))
+	for _, f := range []string{oldest, middle, latest, "other_maxi_2026-01.zim"} {
+		e.installed(f)
+	}
+	ctx := t.Context()
+	for _, step := range []struct {
+		do   func(context.Context, string) error
+		file string
+		want string
+		pins []string
+	}{
+		{e.u.Pin, "other_maxi_2026-01.zim", latest, []string{"other_maxi_2026-01.zim"}},
+		{e.u.Pin, middle, middle, []string{"other_maxi_2026-01.zim", middle}},
+		{e.u.Pin, oldest, oldest, []string{"other_maxi_2026-01.zim", oldest}},
+		{e.u.Unpin, oldest, latest, []string{"other_maxi_2026-01.zim"}},
+	} {
+		if err := step.do(ctx, step.file); err != nil {
+			t.Fatal(err)
+		}
+		pins, _ := e.db.Pins(ctx)
+		if got := slices.Sorted(maps.Keys(pins)); e.primary("p_maxi") != step.want || !slices.Equal(got, step.pins) {
+			t.Errorf("after %s: primary %s, pins %v; want %s, %v", step.file, e.primary("p_maxi"), got, step.want, step.pins)
+		}
+	}
+}
+
+// A new version is installed beside a pinned one, but users stay on the pin,
+// even one set while the new version was downloading.
+func TestUpdateKeepsAVersionPinnedDuringTheRun(t *testing.T) {
+	const old, latest = "p_maxi_2026-01.zim", "p_maxi_2026-03.zim"
+	e := newUEnv(t, withPacks(1, pack("p", "maxi")))
+	e.installed(old)
+	e.publish(latest)
+	gate := make(chan struct{})
+	e.mirrorGate, e.mirrorStarted = gate, make(chan string, 1)
+	e.start()
+	e.nextMirrorRequest()
+	if err := e.u.Pin(t.Context(), old); err != nil {
+		t.Fatal(err)
+	}
+	close(gate)
+	e.u.Wait()
+	if got := e.lib.files(); !slices.Equal(got, []string{old, latest}) || e.primary("p_maxi") != old {
+		t.Errorf("library = %v, primary = %s", got, e.primary("p_maxi"))
 	}
 }

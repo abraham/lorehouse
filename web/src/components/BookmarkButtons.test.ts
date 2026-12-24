@@ -35,7 +35,7 @@ test('shows the article’s bookmarks from the check', async () => {
   await expect.element(bookmark).toHaveTextContent('★ Bookmarked');
   await expect.element(bookmark).toHaveAttribute('aria-pressed', 'true');
   await expect.element(reading).toHaveTextContent('+ Read later');
-  expect(f.calls[0].url).toBe('/api/me/bookmarks/check?collection=knots_en_all&path=Bowline');
+  expect(f.calls[0].url).toBe('/api/me/bookmarks/check?pack=knots_en_all&path=Bowline');
 });
 
 test('adding and removing a bookmark', async () => {
@@ -48,7 +48,7 @@ test('adding and removing a bookmark', async () => {
   await reading.click();
   await expect.element(reading).toHaveTextContent('✓ On reading list');
   expect(f.to('POST', '/api/me/bookmarks')[0].body).toEqual({
-    collection: 'knots_en_all_2026-10',
+    pack: 'knots_en_all',
     path: 'Bowline',
     title: 'Bowline',
     list: 'reading',

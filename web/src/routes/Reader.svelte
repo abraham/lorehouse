@@ -1,13 +1,6 @@
 <script lang="ts">
-  import { ApiError, content, escapePath, parseWikiPath, wikiURL } from '../lib/api';
-  import {
-    collectionName,
-    findCollection,
-    library,
-    packName,
-    versionDate,
-    versionsOf,
-  } from '../lib/collections.svelte';
+  import { ApiError, content, escapePath, parseWikiPath } from '../lib/api';
+  import { findPack, versionDate } from '../lib/packs.svelte';
   import { Remote } from '../lib/remote.svelte';
   import { loginURL, route } from '../lib/router.svelte';
   import { send, session } from '../lib/session.svelte';
@@ -30,13 +23,13 @@
     original = false;
     // /wiki/ alone, or a path that isn't valid percent-encoding.
     if (!t) remote.fail(new ApiError(404, 'This address doesn’t name an article.'));
-    else load(t.collection, t.path);
+    else load(t.pack, t.path);
   });
   $effect(() => () => remote.cancel());
 
   // The last article stays, dimmed, until this one arrives or fails.
-  async function load(collection: string, path: string) {
-    if (await remote.run((signal) => content.article(collection, path, signal), { keep: 'pending' }))
+  async function load(pack: string, path: string) {
+    if (await remote.run((signal) => content.article(pack, path, signal), { keep: 'pending' }))
       queueMicrotask(scrollToHash);
   }
 
@@ -66,19 +59,16 @@
     const key = `${a.version}/${a.path}`;
     if (key === recorded) return;
     recorded = key;
-    send('POST', '/api/me/history', { collection: a.version, path: a.path, title: a.title }).catch(() => {}); // best effort
+    send('POST', '/api/me/history', { pack: a.pack, path: a.path, title: a.title }).catch(() => {}); // best effort
   });
 
-  const versions = $derived(article && library.data ? versionsOf(article.version) : []);
-  const newest = $derived(article ? findCollection(packName(article.version)) : undefined);
-  const isOld = $derived(!!article && !!newest && newest.collection !== article.version);
   const originalURL = $derived(
     article ? `/kiwix/content/${encodeURIComponent(article.version)}/${escapePath(article.path)}` : '',
   );
   const searchTitle = $derived(target ? target.path.replaceAll('_', ' ') : '');
   // While an article loads, its URL names it, so the tab and the page-change
   // announcement don't wait for (or show the last article's) title.
-  const urlTitle = $derived(target ? searchTitle || (findCollection(target.collection)?.title ?? '') : '');
+  const urlTitle = $derived(target ? searchTitle || (findPack(target.pack)?.title ?? '') : '');
   const title = $derived(
     loading && urlTitle ? urlTitle : article ? article.title : errorStatus === 404 ? 'Article not found' : '',
   );
@@ -96,7 +86,7 @@
         <p>{remote.error.message}</p>
         {#if searchTitle}
           <p>
-            <a href="/search?{new URLSearchParams({ q: searchTitle, collection: target?.collection ?? '' })}">
+            <a href="/search?{new URLSearchParams({ q: searchTitle, pack: target?.pack ?? '' })}">
               Search for “{searchTitle}”
             </a>
           </p>
@@ -109,7 +99,7 @@
         <p>{remote.error.message}</p>
       {/if}
       {#if errorStatus !== 404 && target}
-        <button onclick={() => load(target.collection, target.path)}>Try again</button>
+        <button onclick={() => load(target.pack, target.path)}>Try again</button>
       {/if}
     </div>
   {:else if article}
@@ -122,16 +112,8 @@
     <article class={{ dimmed: loading }}>
       <div class="tools">
         <span class="version">
-          {findCollection(article.version)?.title ?? article.collection}
+          {findPack(article.pack)?.title ?? article.pack}
           {#if versionDate(article.version)}· {versionDate(article.version)}{/if}
-          {#if versions.length > 1}
-            · switch to
-            {#each versions.filter((v) => v.collection !== article?.version) as v, i (v.collection)}
-              {i ? ', ' : ''}<a href={wikiURL(v.latest ? collectionName(v) : v.collection, article.path)}>
-                {versionDate(v.collection) || v.collection}
-              </a>
-            {/each}
-          {/if}
         </span>
         <span class="actions">
           {#if session.data}
@@ -147,12 +129,6 @@
       </div>
 
       {#if actionError}<p class="banner" role="alert">{actionError}</p>{/if}
-      {#if isOld && newest}
-        <p class="banner">
-          You’re reading the {versionDate(article.version)} version.
-          <a href={wikiURL(collectionName(newest), article.path)}>Open the newest</a>
-        </p>
-      {/if}
       {#if article.redirected_from}
         <p class="redirect">Redirected from {article.redirected_from.replaceAll('_', ' ')}</p>
       {/if}

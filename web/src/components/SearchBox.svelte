@@ -8,10 +8,10 @@
 
   let {
     value = '',
-    collection = '',
+    pack = '',
     large = false,
     autofocus = false,
-  }: { value?: string; collection?: string; large?: boolean; autofocus?: boolean } = $props();
+  }: { value?: string; pack?: string; large?: boolean; autofocus?: boolean } = $props();
 
   let q = $derived(value); // the typed text until value changes
   const suggestions = new Remote<Suggestion[]>();
@@ -42,7 +42,7 @@
     }
     const text = q;
     timer = setTimeout(async () => {
-      await suggestions.run((signal) => content.suggest(text, collection || undefined, 8, signal), { keep: 'pending' });
+      await suggestions.run((signal) => content.suggest(text, pack || undefined, 8, signal), { keep: 'pending' });
       open = document.activeElement === input;
     }, 60);
   }
@@ -69,7 +69,7 @@
   function submit(event: SubmitEvent) {
     event.preventDefault();
     if (active >= 0 && items[active]) return go(items[active].url);
-    if (q.trim()) go(`/search?${new URLSearchParams(collection ? { q, collection } : { q })}`);
+    if (q.trim()) go(`/search?${new URLSearchParams(pack ? { q, pack } : { q })}`);
   }
 
   function onKeydown(event: KeyboardEvent) {
@@ -128,7 +128,7 @@
   />
   {#if expanded}
     <ul class="suggestions" role="listbox" {id}>
-      {#each items as s, i (s.collection + s.path)}
+      {#each items as s, i (s.pack + s.path)}
         <!-- Options hold no links: the input keeps focus and handles the keys (↑↓, Enter). -->
         <!-- svelte-ignore a11y_click_events_have_key_events -->
         <li
