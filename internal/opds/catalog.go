@@ -36,6 +36,9 @@ type Release struct {
 // ErrNotInCatalog means the catalog has no entry for the pack's name and flavour.
 var ErrNotInCatalog = errors.New("not in the catalog")
 
+// ErrNoDownload means the catalog has the pack, but no link to it that can be used.
+var ErrNoDownload = errors.New("in the catalog, but without a download link Lorehouse can use")
+
 // Secure reports whether u may serve the catalog or a metalink: https, or
 // http only to a loopback host (for tests and local mirrors). The metalink
 // carries the checksum the download is verified against, so if it or the
@@ -68,35 +71,44 @@ type opdsFeed struct {
 }
 
 // parseCatalog picks the newest entry for name and flavour from an OPDS acquisition feed.
+// Entries link to the ZIM or, as Kiwix's did until December 2026, to its
+// metalink, which is at the ZIM's URL with .meta4 added.
 func parseCatalog(r io.Reader, base *url.URL, name, flavour string) (Release, error) {
 	var f opdsFeed
 	if err := xml.NewDecoder(r).Decode(&f); err != nil {
 		return Release{}, fmt.Errorf("catalog: %w", err)
 	}
 	var found []Release
+	listed := false
 	for _, e := range f.Entries {
 		if e.Name != name || e.Flavour != flavour {
 			continue
 		}
+		listed = true
 		for _, l := range e.Links {
-			if l.Type != "application/x-zim" || !strings.HasSuffix(l.Rel, "acquisition/open-access") || !strings.HasSuffix(l.Href, ".meta4") {
+			if l.Type != "application/x-zim" || !strings.HasSuffix(l.Rel, "acquisition/open-access") {
 				continue
 			}
 			u, err := base.Parse(l.Href)
 			if err != nil || !Secure(u) {
 				continue
 			}
-			file := strings.TrimSuffix(path.Base(u.Path), ".meta4")
+			u.Path, u.RawPath = strings.TrimSuffix(u.Path, ".meta4"), ""
+			file := path.Base(u.Path)
 			stem, isZIM := strings.CutSuffix(file, ".zim")
 			_, date, dated := kiwix.SplitDated(stem)
 			if !isZIM || !dated {
 				continue
 			}
+			u.Path += ".meta4"
 			found = append(found, Release{Name: name, Flavour: flavour, Lang: e.Language, File: file, Date: date, Meta4: u.String(), Length: l.Length})
 		}
 	}
-	if len(found) == 0 {
+	switch {
+	case !listed:
 		return Release{}, ErrNotInCatalog
+	case len(found) == 0:
+		return Release{}, ErrNoDownload
 	}
 	return slices.MaxFunc(found, func(a, b Release) int { return strings.Compare(a.Date, b.Date) }), nil
 }

@@ -3,10 +3,10 @@
       xmlns:dc="http://purl.org/dc/terms/"
       xmlns:opds="https://specs.opds.io/opds-1.2"
       xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/">
-  <id>d2cc02eb-a2e3-68ed-2347-ba586914487d</id>
+  <id>79d0abb8-a6a3-4fa1-b222-6ce5a70ecce8</id>
 
   <link rel="self"
-        href="/catalog/v2/entries?name=wikipedia_en_knots&amp;count=-1"
+        href="/catalog/v2/entries?count=-1&amp;name=wikipedia_en_knots"
         type="application/atom+xml;profile=opds-catalog;kind=acquisition"/>
   <link rel="start"
         href="/catalog/v2/root.xml"
@@ -15,8 +15,8 @@
         href="/catalog/v2/root.xml"
         type="application/atom+xml;profile=opds-catalog;kind=navigation"/>
 
-  <title>Filtered Entries (name=wikipedia_en_knots&amp;count=-1)</title>
-  <updated>2026-12-19T21:50:11Z</updated>
+  <title>Filtered Entries (count=-1&amp;name=wikipedia_en_knots)</title>
+  <updated>2026-12-24T17:29:59Z</updated>
   <totalResults>1</totalResults>
   <startIndex>0</startIndex>
   <itemsPerPage>1</itemsPerPage>
@@ -43,6 +43,6 @@
       <name>openZIM</name>
     </publisher>
     <dc:issued>2026-10-18T00:00:00Z</dc:issued>
-    <link rel="http://opds-spec.org/acquisition/open-access" type="application/x-zim" href="https://lb.download.kiwix.org/zim/wikipedia/wikipedia_en_knots_maxi_2026-10.zim.meta4" length="14094336" />
+    <link rel="http://opds-spec.org/acquisition/open-access" type="application/x-zim" href="https://lb.download.kiwix.org/zim/wikipedia/wikipedia_en_knots_maxi_2026-10.zim" length="14093352" />
   </entry>
 </feed>
