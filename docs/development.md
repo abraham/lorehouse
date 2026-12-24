@@ -161,6 +161,10 @@ It doesn't check CI: `main` only takes commits that passed `ci-required`, so alw
 The image is never public without its source. A failed run leaves at most a draft, which a rerun replaces. Release
 builds restore no caches.
 
+Don't publish the release on GitHub yourself: it would have no assets, and as releases are immutable, it couldn't get any
+and its tag couldn't be used again, even after deleting it. The workflow fails before pushing an image for such a tag;
+push the next version's tag instead.
+
 When the kiwix-tools image is updated, also set `KIWIX_BUILD_REF` in the Dockerfile to the kiwix-build tag that
 first released that version (its `kiwixbuild/versions.py` has `"kiwix-tools": 0` in `release_versions`).
 `scripts/check-versions.sh` fails until they match.
