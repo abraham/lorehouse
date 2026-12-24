@@ -204,8 +204,8 @@ security), and a ruleset on `main` that requires `ci-required`.
   - A `ZIM` is one installed version of a `Pack`. `Catalog` resolves a pack (such as `wikipedia_en_all_maxi`) to its
     primary edition, the only version users can reach: the pinned one, or else the latest. kiwix-serve's own `-z`
     aliases pick an arbitrary version, so they aren't used.
-- `internal/auth`: OIDC sign-in (code flow with PKCE), per-attempt signed login cookies, server-side sessions, the
-  12-hour admin step-up, CSRF checks, page and API guards, RP-initiated and back-channel logout. `internal/auth/authtest`
+- `internal/auth`: OIDC sign-in (code flow with PKCE), per-attempt signed login cookies, server-side sessions,
+  CSRF checks, page and API guards, RP-initiated and back-channel logout. `internal/auth/authtest`
   is a fake OIDC provider for tests.
 - `internal/store`: SQLite (pure Go) with embedded migrations: users, sessions, secrets, audit log, settings, pins
   and update runs.

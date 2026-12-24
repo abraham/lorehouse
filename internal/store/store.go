@@ -199,17 +199,15 @@ func (s *Store) UserByID(ctx context.Context, id int64) (User, error) {
 }
 
 type Session struct {
-	ID              string // SHA-256 of the cookie value, hex
-	UserID          int64
-	CreatedAt       time.Time
-	LastSeenAt      time.Time
-	ExpiresAt       time.Time
-	AuthenticatedAt time.Time // the provider's auth_time, or the sign-in time when unknown
-	AuthTimeKnown   bool
-	Groups          []string
-	CSRFToken       string
-	IDToken         string // raw ID token, sent as id_token_hint on logout
-	SID             string // provider session ID, for back-channel logout
+	ID         string // SHA-256 of the cookie value, hex
+	UserID     int64
+	CreatedAt  time.Time
+	LastSeenAt time.Time
+	ExpiresAt  time.Time
+	Groups     []string
+	CSRFToken  string
+	IDToken    string // raw ID token, sent as id_token_hint on logout
+	SID        string // provider session ID, for back-channel logout
 }
 
 func (s *Store) CreateSession(ctx context.Context, x Session) error {
@@ -218,28 +216,27 @@ func (s *Store) CreateSession(ctx context.Context, x Session) error {
 		return err
 	}
 	_, err = s.db.ExecContext(ctx, `
-		INSERT INTO sessions (id, user_id, created_at, last_seen_at, expires_at, authenticated_at, auth_time_known, groups, csrf_token, id_token, sid)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		x.ID, x.UserID, x.CreatedAt.Unix(), x.LastSeenAt.Unix(), x.ExpiresAt.Unix(), x.AuthenticatedAt.Unix(),
-		x.AuthTimeKnown, string(groups), x.CSRFToken, x.IDToken, x.SID)
+		INSERT INTO sessions (id, user_id, created_at, last_seen_at, expires_at, groups, csrf_token, id_token, sid)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		x.ID, x.UserID, x.CreatedAt.Unix(), x.LastSeenAt.Unix(), x.ExpiresAt.Unix(), string(groups), x.CSRFToken, x.IDToken, x.SID)
 	return err
 }
 
 func (s *Store) Session(ctx context.Context, id string) (Session, error) {
 	var x Session
-	var created, seen, expires, authAt int64
+	var created, seen, expires int64
 	var groups string
 	err := s.db.QueryRowContext(ctx, `
-		SELECT id, user_id, created_at, last_seen_at, expires_at, authenticated_at, auth_time_known, groups, csrf_token, id_token, sid
+		SELECT id, user_id, created_at, last_seen_at, expires_at, groups, csrf_token, id_token, sid
 		FROM sessions WHERE id = ?`, id).Scan(
-		&x.ID, &x.UserID, &created, &seen, &expires, &authAt, &x.AuthTimeKnown, &groups, &x.CSRFToken, &x.IDToken, &x.SID)
+		&x.ID, &x.UserID, &created, &seen, &expires, &groups, &x.CSRFToken, &x.IDToken, &x.SID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return x, ErrNotFound
 	}
 	if err != nil {
 		return x, err
 	}
-	x.CreatedAt, x.LastSeenAt, x.ExpiresAt, x.AuthenticatedAt = time.Unix(created, 0), time.Unix(seen, 0), time.Unix(expires, 0), time.Unix(authAt, 0)
+	x.CreatedAt, x.LastSeenAt, x.ExpiresAt = time.Unix(created, 0), time.Unix(seen, 0), time.Unix(expires, 0)
 	return x, json.Unmarshal([]byte(groups), &x.Groups)
 }
 

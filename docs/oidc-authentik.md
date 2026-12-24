@@ -38,11 +38,12 @@ discovery requires an exact match.
 
 ## What to expect
 
-- **Admin re-authentication.** Settings need an Authentik sign-in from the last 12 hours. Older than that, Lorehouse
-  sends the admin back with `prompt=login`, and Authentik runs the authentication flow again.
 - **Signing out** of Lorehouse also signs out of Authentik through its end-session endpoint, then returns to Lorehouse.
 - **Signing out at Authentik** (or an admin ending the session there) ends the Lorehouse session too, through
   back-channel logout.
+- **Changing groups.** Lorehouse reads groups at sign-in, so removing someone from the admin group applies once their
+  Lorehouse session ends: 7 idle days, 30 at most. To apply it now, end their session in Authentik or use "Sign out all
+  sessions" in Settings.
 
 ## Troubleshooting
 

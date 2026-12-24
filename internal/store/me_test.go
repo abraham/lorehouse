@@ -212,7 +212,7 @@ func TestDeleteUserRemovesEverything(t *testing.T) {
 	_ = s.AddHistory(ctx, a.ID, HistoryEntry{Pack: "w", Path: "p", Title: "p"}, now)
 	_ = s.SavePreferences(ctx, a.ID, []byte(`{"theme":"dark"}`))
 	_ = s.SetHistoryPaused(ctx, a.ID, true)
-	_ = s.CreateSession(ctx, Session{ID: "s1", UserID: a.ID, CreatedAt: now, LastSeenAt: now, ExpiresAt: now.Add(time.Hour), AuthenticatedAt: now, CSRFToken: "x"})
+	_ = s.CreateSession(ctx, Session{ID: "s1", UserID: a.ID, CreatedAt: now, LastSeenAt: now, ExpiresAt: now.Add(time.Hour), CSRFToken: "x"})
 	_, _ = s.AddBookmark(ctx, b.ID, Bookmark{Pack: "w", Path: "p", Title: "p", List: "bookmarks"}, now)
 
 	if p, _ := s.HistoryPaused(ctx, a.ID); !p {

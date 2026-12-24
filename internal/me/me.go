@@ -540,10 +540,8 @@ func (a *API) profile(w http.ResponseWriter, r *http.Request) {
 		"email":              id.User.Email,
 		"name":               id.User.Name,
 		"is_admin":           id.IsAdmin,
-		"admin_fresh":        id.AdminFresh,
 		"history_paused":     id.User.HistoryPaused,
 		"csrf_token":         id.Session.CSRFToken,
-		"authenticated_at":   id.Session.AuthenticatedAt.Unix(),
 		"session_expires_at": id.Session.ExpiresAt.Unix(),
 	})
 }

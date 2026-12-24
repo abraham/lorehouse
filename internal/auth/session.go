@@ -22,8 +22,6 @@ type Identity struct {
 	Session store.Session
 	// IsAdmin means the groups from the latest sign-in include ADMIN_GROUP.
 	IsAdmin bool
-	// AdminFresh means IsAdmin and the provider's auth_time is under 12 h old.
-	AdminFresh bool
 }
 
 type identityKey struct{}
@@ -68,9 +66,7 @@ func (a *Auth) identify(r *http.Request) (*Identity, error) {
 	if err != nil {
 		return nil, err
 	}
-	admin := slices.Contains(s.Groups, a.cfg.AdminGroup)
-	fresh := admin && s.AuthTimeKnown && now.Sub(s.AuthenticatedAt) < AdminFreshness && !s.AuthenticatedAt.After(now.Add(clockSkew))
-	return &Identity{User: u, Session: s, IsAdmin: admin, AdminFresh: fresh}, nil
+	return &Identity{User: u, Session: s, IsAdmin: slices.Contains(s.Groups, a.cfg.AdminGroup)}, nil
 }
 
 // originOK reports whether the request's Origin is exactly PUBLIC_URL's.
@@ -94,7 +90,7 @@ func (a *Auth) RequireUser(next http.Handler, api bool) http.Handler {
 	return a.guard(next, api, false)
 }
 
-// RequireAdmin additionally needs ADMIN_GROUP and a provider sign-in under 12 h old.
+// RequireAdmin additionally needs ADMIN_GROUP.
 func (a *Auth) RequireAdmin(next http.Handler, api bool) http.Handler {
 	return a.guard(next, api, true)
 }
@@ -134,19 +130,6 @@ func (a *Auth) guard(next http.Handler, api, admin bool) http.Handler {
 			a.deny(w, r, api, http.StatusForbidden, "forbidden", "This page needs membership in the "+a.cfg.AdminGroup+" group.")
 			return
 		}
-		if admin && !id.AdminFresh {
-			rd := r.URL.RequestURI()
-			if api {
-				rd = "/settings"
-			}
-			login := "/auth/login?step_up=1&rd=" + url.QueryEscape(rd)
-			if api {
-				httpjson.Write(w, http.StatusUnauthorized, map[string]any{"error": "step_up_required", "step_up": true, "login_url": login})
-				return
-			}
-			http.Redirect(w, r, login, http.StatusFound)
-			return
-		}
 		if api && !safeMethod(r.Method) && (!a.originOK(r) || !csrfOK(r, id)) {
 			httpjson.Write(w, http.StatusForbidden, map[string]any{"error": "csrf"})
 			return
@@ -177,13 +160,12 @@ func page(w http.ResponseWriter, code int, msg, retry string) {
 }
 
 // StillAllowed rechecks a long-lived request (the Settings event stream):
-// whether its session still exists and, for admin, still belongs to an admin
-// whose sign-in is fresh. It turns false after signing everyone out, a
-// back-channel logout, or the step-up window passing.
+// whether its session still exists and, for admin, belongs to an admin. It
+// turns false after signing out, a back-channel logout, or the session expiring.
 func (a *Auth) StillAllowed(r *http.Request, admin bool) bool {
 	id, err := a.identify(r)
 	if err != nil || id == nil {
 		return false
 	}
-	return !admin || (id.IsAdmin && id.AdminFresh)
+	return !admin || id.IsAdmin
 }

@@ -71,7 +71,6 @@ export type Me = {
   email: string;
   name: string;
   is_admin: boolean;
-  admin_fresh: boolean;
   history_paused: boolean;
   csrf_token: string;
 };

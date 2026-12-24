@@ -16,7 +16,8 @@ Lorehouse is meant for a homelab, behind a reverse proxy that serves HTTPS.
   API and the MCP server at `/mcp`. If it's exposed to the internet, consider turning MCP off in Settings.
 - **Accounts come from your OIDC provider** (authorization code flow with PKCE). Sessions are server-side, in
   `Secure`, `HttpOnly`, `SameSite=Lax` cookies. Writes need a CSRF token and a same-origin `Origin`.
-- **Settings need the `admins` group** and a sign-in under 12 hours old. Admin actions go to an audit trail. Admins see
+- **Settings need the `admins` group**, as of the user's last sign-in to Lorehouse: removing someone from the group takes
+  effect when their session ends (7 idle days, 30 at most, or "Sign out all sessions" in Settings). Admin actions go to an audit trail. Admins see
   only totals, never anyone's bookmarks or history.
 - **ZIM content is untrusted.** Articles are sanitized on the server before the reader shows them. The original view
   runs in a sandbox (no same-origin access), and kiwix-serve listens only inside the container, behind an allowlisting

@@ -22,9 +22,7 @@ type loginState struct {
 	Nonce    string `json:"n"`
 	Verifier string `json:"v"`
 	Return   string `json:"r"`
-	StepUp   bool   `json:"u,omitempty"`
-	Started  int64  `json:"t"` // Unix seconds
-	Expires  int64  `json:"e"`
+	Expires  int64  `json:"e"` // Unix seconds
 }
 
 func loginCookieName(state string) string {

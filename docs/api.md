@@ -152,7 +152,7 @@ oldest history goes first.
 
 ## Admin API (`/api/admin`)
 
-Settings uses these; they need an admin session under 12 hours old, and writes need the CSRF token. Every write is
+Settings uses these; they need an admin's session, and writes need the CSRF token. Every write is
 recorded in the audit trail.
 
 | Endpoint                                                  | Does                                                                        |

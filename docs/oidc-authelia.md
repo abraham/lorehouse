@@ -49,13 +49,10 @@ Authelia's issuer exactly: its `authelia_url`, with no trailing slash.
 
 ## What to expect
 
-- **Admin re-authentication.** Settings need an Authelia sign-in from the last 12 hours. Older than that, Lorehouse
-  sends the admin back to Authelia with `prompt=login`. Authelia shows a consent screen and then asks for the password
-  again. Lorehouse doesn't send `max_age=0`, because Authelia 4.39 then refuses the consent even after a correct password.
 - **Signing out** ends the Lorehouse session only. Authelia 4.39 advertises neither an end-session endpoint nor
   back-channel logout, so the Authelia session stays until it expires.
-- **Removing access.** A user disabled in Authelia keeps their Lorehouse session for up to 7 idle days (30 days at most).
-  Admin access ends within 12 hours. To cut everyone off now, use "Sign out all sessions" in Settings.
+- **Removing access.** A user disabled in Authelia, or removed from the admin group, keeps their Lorehouse session and its
+  access for up to 7 idle days (30 days at most). To cut everyone off now, use "Sign out all sessions" in Settings.
 
 ## Troubleshooting
 

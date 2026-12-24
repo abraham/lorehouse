@@ -41,9 +41,7 @@ type Grant struct {
 	Groups           []string
 	// GroupsInUserInfoOnly leaves groups out of the ID token, as Authelia often does.
 	GroupsInUserInfoOnly bool
-	// AuthTime is the auth_time claim; zero omits it.
-	AuthTime time.Time
-	SID      string
+	SID                  string
 	// Overrides for negative tests.
 	Audience     string        // default ClientID
 	Nonce        string        // default: the nonce from the authorization request
@@ -59,7 +57,6 @@ type Grant struct {
 type Request struct {
 	ClientID, RedirectURI, State, Nonce, Scope string
 	CodeChallenge, CodeChallengeMethod         string
-	Prompt, MaxAge                             string
 }
 
 type issued struct {
@@ -157,7 +154,6 @@ func (p *Provider) approve(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unknown user", http.StatusBadRequest)
 		return
 	}
-	g.AuthTime = p.Now()
 	g.SID = token()
 	cb, err := p.authorize(r.URL, g)
 	if err != nil {
@@ -220,7 +216,6 @@ func (p *Provider) authorize(u *url.URL, g Grant) (string, error) {
 	req := Request{
 		ClientID: q.Get("client_id"), RedirectURI: q.Get("redirect_uri"), State: q.Get("state"), Nonce: q.Get("nonce"),
 		Scope: q.Get("scope"), CodeChallenge: q.Get("code_challenge"), CodeChallengeMethod: q.Get("code_challenge_method"),
-		Prompt: q.Get("prompt"), MaxAge: q.Get("max_age"),
 	}
 	if q.Get("response_type") != "code" || req.ClientID != ClientID || req.CodeChallengeMethod != "S256" || req.CodeChallenge == "" {
 		return "", errors.New("bad authorization request")
@@ -280,9 +275,6 @@ func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
 	}
 	if g.ExpiresIn != 0 {
 		claims["exp"] = now.Add(g.ExpiresIn).Unix()
-	}
-	if !g.AuthTime.IsZero() {
-		claims["auth_time"] = g.AuthTime.Unix()
 	}
 	if g.SID != "" {
 		claims["sid"] = g.SID
