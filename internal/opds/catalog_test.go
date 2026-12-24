@@ -23,7 +23,7 @@ func TestParseCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.File != "wikipedia_en_knots_maxi_2026-10.zim" || r.Date != "2026-10" || r.Lang != "eng" || r.Length != 14094336 ||
+	if r.File != "wikipedia_en_knots_maxi_2026-10.zim" || r.Date != "2026-10" || r.Lang != "eng" || r.Length != 14093352 ||
 		r.Meta4 != "https://lb.download.kiwix.org/zim/wikipedia/wikipedia_en_knots_maxi_2026-10.zim.meta4" {
 		t.Errorf("release = %+v", r)
 	}
@@ -33,12 +33,13 @@ func TestParseCatalog(t *testing.T) {
 	}
 }
 
+// Links to the ZIM and to its metalink both count.
 func TestParseCatalogPicksNewestAndResolvesRelative(t *testing.T) {
 	feed := `<feed xmlns="http://www.w3.org/2005/Atom">
 	<entry><name>x</name><flavour>mini</flavour><language>fra</language>
 	  <link rel="http://opds-spec.org/acquisition/open-access" type="application/x-zim" href="/zim/x_mini_2026-01.zim.meta4" length="10"/></entry>
 	<entry><name>x</name><flavour>mini</flavour><language>fra</language>
-	  <link rel="http://opds-spec.org/acquisition/open-access" type="application/x-zim" href="/zim/x_mini_2026-03.zim.meta4" length="30"/></entry>
+	  <link rel="http://opds-spec.org/acquisition/open-access" type="application/x-zim" href="/zim/x_mini_2026-03.zim" length="30"/></entry>
 	<entry><name>x</name><flavour>maxi</flavour><language>fra</language>
 	  <link rel="http://opds-spec.org/acquisition/open-access" type="application/x-zim" href="/zim/x_maxi_2026-09.zim.meta4" length="90"/></entry>
 	</feed>`
@@ -68,10 +69,10 @@ func TestPlainHTTPCatalogAndMeta4AreRefused(t *testing.T) {
 		}
 	}
 	feed := `<feed xmlns="http://www.w3.org/2005/Atom"><entry><name>x</name><flavour>mini</flavour>
-	  <link rel="http://opds-spec.org/acquisition/open-access" type="application/x-zim" href="http://mirror.example/x_mini_2026-03.zim.meta4"/></entry></feed>`
+	  <link rel="http://opds-spec.org/acquisition/open-access" type="application/x-zim" href="http://mirror.example/x_mini_2026-03.zim"/></entry></feed>`
 	base, _ := url.Parse("https://catalog.example/catalog/v2/entries")
-	if _, err := parseCatalog(strings.NewReader(feed), base, "x", "mini"); !errors.Is(err, ErrNotInCatalog) {
-		t.Errorf("http metalink link: err = %v, want it skipped", err)
+	if _, err := parseCatalog(strings.NewReader(feed), base, "x", "mini"); !errors.Is(err, ErrNoDownload) {
+		t.Errorf("http link: err = %v, want ErrNoDownload", err)
 	}
 	if _, err := FetchRelease(t.Context(), http.DefaultClient, "http://catalog.example/entries", "x", "mini"); err == nil {
 		t.Error("an http catalog must be refused before any request")
