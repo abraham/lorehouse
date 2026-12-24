@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 // Package auth implements OIDC sign-in (authorization code + PKCE), server-side
-// sessions, the admin step-up rule, CSRF checks and back-channel logout.
+// sessions, CSRF checks and back-channel logout.
 package auth
 
 import (
@@ -28,9 +28,7 @@ const (
 
 	SessionAbsoluteTTL = 30 * 24 * time.Hour
 	SessionIdleTTL     = 7 * 24 * time.Hour
-	// AdminFreshness is how recent the provider's auth_time must be for admin routes.
-	AdminFreshness = 12 * time.Hour
-	clockSkew      = 60 * time.Second
+	clockSkew          = 60 * time.Second // allowed in back-channel logout tokens
 	// logoutMaxAge is how old a back-channel logout token's iat may be. The
 	// provider sends it at logout, so anything older is a replay.
 	logoutMaxAge = 5 * time.Minute

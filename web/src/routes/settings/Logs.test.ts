@@ -140,12 +140,12 @@ test('a failed log load says so', async () => {
   await expect.element(s.getByText('No log lines yet.')).not.toBeInTheDocument();
 });
 
-test('an expired admin sign-in sends the admin to sign in again', async () => {
+test('an ended session sends the admin to sign in again', async () => {
   const assign = vi.spyOn(page, 'assign').mockImplementation(() => {});
   await setup({
     'GET /api/admin/whoami': json({ error: 'sign in again' }, 401),
     'GET /api/admin/audit?limit=100': json({ error: 'sign in again' }, 401),
   });
   await expect.poll(() => assign.mock.calls.length).toBe(2);
-  expect(assign.mock.calls[0][0]).toMatch(/^\/auth\/login\?step_up=1&rd=/);
+  expect(assign.mock.calls[0][0]).toMatch(/^\/auth\/login\?rd=/);
 });

@@ -55,7 +55,7 @@ func newHarness(t *testing.T) *harness {
 func (h *harness) newSession(id string) store.Session {
 	h.t.Helper()
 	s := store.Session{ID: id, UserID: h.user.ID, CreatedAt: h.now, LastSeenAt: h.now, ExpiresAt: h.now.Add(24 * time.Hour),
-		AuthenticatedAt: h.now, CSRFToken: "csrf"}
+		CSRFToken: "csrf"}
 	if err := h.db.CreateSession(h.t.Context(), s); err != nil {
 		h.t.Fatal(err)
 	}

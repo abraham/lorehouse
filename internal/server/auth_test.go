@@ -296,12 +296,11 @@ func (b *browser) send(method, target, body string) resp {
 }
 
 func (e *env) user(t *testing.T) authtest.Grant {
-	return authtest.Grant{Sub: "user-1", Email: "user@example.com", Name: "Ursula", AuthTime: e.clock.Now(), SID: "sid-user"}
+	return authtest.Grant{Sub: "user-1", Email: "user@example.com", Name: "Ursula", SID: "sid-user"}
 }
 
 func (e *env) admin(t *testing.T) authtest.Grant {
-	return authtest.Grant{Sub: "admin-1", Email: "admin@example.com", Name: "Ada", Groups: []string{"admins", "family"},
-		AuthTime: e.clock.Now(), SID: "sid-admin"}
+	return authtest.Grant{Sub: "admin-1", Email: "admin@example.com", Name: "Ada", Groups: []string{"admins", "family"}, SID: "sid-admin"}
 }
 
 func signedIn(t *testing.T, r resp, wantReturn string) {
@@ -321,7 +320,7 @@ func TestLoginFlowUser(t *testing.T) {
 	signedIn(t, b.login(e.user(t), "?rd=/me/bookmarks?x=1"), "/me/bookmarks?x=1")
 
 	req := e.idp.LastRequest()
-	if !strings.Contains(req.Scope, "groups") || req.CodeChallengeMethod != "S256" || req.Prompt != "" || req.MaxAge != "" {
+	if !strings.Contains(req.Scope, "groups") || req.CodeChallengeMethod != "S256" {
 		t.Errorf("authorization request = %+v", req)
 	}
 	for name := range b.jar {
@@ -358,7 +357,7 @@ func TestAdminAndWhoami(t *testing.T) {
 	}
 	r := b.do("GET", "/api/admin/whoami", "RemoteAddr", "172.18.0.2:5000", "X-Forwarded-For", "6.6.6.6, 198.51.100.9", "X-Forwarded-Proto", "https")
 	w := r.json(t)
-	if r.Code != 200 || w["client_ip"] != "198.51.100.9" || w["is_admin"] != true || w["admin_fresh"] != true {
+	if r.Code != 200 || w["client_ip"] != "198.51.100.9" || w["is_admin"] != true {
 		t.Fatalf("whoami = %d %v", r.Code, w)
 	}
 	fwd := w["forwarded_headers"].(map[string]any)
@@ -376,12 +375,11 @@ func TestGroupsClaimSources(t *testing.T) {
 		g     authtest.Grant
 		admin bool
 	}{
-		"userinfo only": {authtest.Grant{Sub: "a", Groups: []string{"admins"}, GroupsInUserInfoOnly: true, AuthTime: e.clock.Now()}, true},
-		"no groups":     {authtest.Grant{Sub: "b", AuthTime: e.clock.Now()}, false},
-		"other group":   {authtest.Grant{Sub: "c", Groups: []string{"family"}, AuthTime: e.clock.Now()}, false},
+		"userinfo only": {authtest.Grant{Sub: "a", Groups: []string{"admins"}, GroupsInUserInfoOnly: true}, true},
+		"no groups":     {authtest.Grant{Sub: "b"}, false},
+		"other group":   {authtest.Grant{Sub: "c", Groups: []string{"family"}}, false},
 		// A userinfo response for another subject is ignored, so its groups don't count.
-		"userinfo for another subject": {authtest.Grant{Sub: "d", Groups: []string{"admins"}, GroupsInUserInfoOnly: true,
-			UserInfoSub: "someone-else", AuthTime: e.clock.Now()}, false},
+		"userinfo for another subject": {authtest.Grant{Sub: "d", Groups: []string{"admins"}, GroupsInUserInfoOnly: true, UserInfoSub: "someone-else"}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			b := e.browser()
@@ -504,63 +502,21 @@ func TestParallelLoginsAndLimit(t *testing.T) {
 	c.startLogin("")
 }
 
-func TestStepUp(t *testing.T) {
+// Admin access lasts as long as the Lorehouse session, however long ago the
+// user signed in at the provider, and ends with it.
+func TestAdminAccessLastsAsLongAsTheSession(t *testing.T) {
 	e := newEnv(t)
 	b := e.browser()
 	signedIn(t, b.login(e.admin(t), ""), "/")
-	e.clock.Add(13 * time.Hour)
-
-	r := b.do("GET", "/settings/packs")
-	if r.Code != http.StatusFound || r.Header().Get("Location") != "/auth/login?step_up=1&rd=%2Fsettings%2Fpacks" {
-		t.Fatalf("stale admin /settings = %d %q", r.Code, r.Header().Get("Location"))
+	for day := range 29 {
+		e.clock.Add(24 * time.Hour)
+		if page, api := b.do("GET", "/settings"), b.do("GET", "/api/admin/whoami"); page.Code != 200 || api.Code != 200 {
+			t.Fatalf("day %d: /settings = %d, whoami = %d", day+1, page.Code, api.Code)
+		}
 	}
-	r = b.do("GET", "/api/admin/whoami")
-	if m := r.json(t); r.Code != 401 || m["error"] != "step_up_required" || m["step_up"] != true {
-		t.Errorf("stale admin API = %d %v", r.Code, m)
-	}
-	if r := b.do("GET", "/api/me"); r.Code != 200 {
-		t.Errorf("stale admin keeps user access, got %d", r.Code)
-	}
-
-	// The provider silently reuses its SSO session: auth_time is old.
-	stale := e.admin(t)
-	stale.AuthTime = e.clock.Now().Add(-13 * time.Hour)
-	if r := b.login(stale, "?step_up=1&rd=/settings"); r.Code != http.StatusForbidden {
-		t.Errorf("step-up with old auth_time = %d", r.Code)
-	}
-	if req := e.idp.LastRequest(); req.Prompt != "login" || req.MaxAge != "" {
-		t.Errorf("step-up request prompt=%q max_age=%q", req.Prompt, req.MaxAge)
-	}
-	none := e.admin(t)
-	none.AuthTime = time.Time{}
-	if r := b.login(none, "?step_up=1&rd=/settings"); r.Code != http.StatusForbidden {
-		t.Errorf("step-up without auth_time = %d", r.Code)
-	}
-	signedIn(t, b.login(e.admin(t), "?step_up=1&rd=/settings"), "/settings")
-	if r := b.do("GET", "/settings"); r.Code != 200 {
-		t.Errorf("after step-up /settings = %d", r.Code)
-	}
-}
-
-func TestAdminClockFollowsAuthTime(t *testing.T) {
-	e := newEnv(t)
-	old := e.admin(t)
-	old.AuthTime = e.clock.Now().Add(-13 * time.Hour) // a silent SSO re-login
-	b := e.browser()
-	signedIn(t, b.login(old, ""), "/")
-	if r := b.do("GET", "/settings"); r.Code != http.StatusFound || !strings.Contains(r.Header().Get("Location"), "step_up=1") {
-		t.Errorf("new session with old auth_time /settings = %d %q", r.Code, r.Header().Get("Location"))
-	}
-
-	missing := e.admin(t)
-	missing.AuthTime = time.Time{}
-	c := e.browser()
-	signedIn(t, c.login(missing, ""), "/")
-	if r := c.do("GET", "/api/me"); r.Code != 200 || r.json(t)["admin_fresh"] != false {
-		t.Errorf("no auth_time: user access %d, admin must be stale", r.Code)
-	}
-	if r := c.do("GET", "/settings"); r.Code != http.StatusFound {
-		t.Errorf("no auth_time /settings = %d", r.Code)
+	e.clock.Add(24 * time.Hour) // 30 days: the session's limit, though it was used daily
+	if r := b.do("GET", "/settings"); r.Code != http.StatusFound || r.Header().Get("Location") != "/auth/login?rd=%2Fsettings" {
+		t.Errorf("after the session expired /settings = %d %q", r.Code, r.Header().Get("Location"))
 	}
 }
 
@@ -816,22 +772,17 @@ func TestProviderUnavailable(t *testing.T) {
 	}
 }
 
-// TestRouteSplit checks every route for anonymous, user, admin and stale-admin
+// TestRouteSplit checks every route for anonymous, user and admin
 // requests, with GET and with a CSRF-valid POST.
 func TestRouteSplit(t *testing.T) {
 	e := newEnv(t)
-	anon, usr, adm, stale := e.browser(), e.browser(), e.browser(), e.browser()
+	anon, usr, adm := e.browser(), e.browser(), e.browser()
 	signedIn(t, usr.login(e.user(t), ""), "/")
-	old := e.admin(t)
-	old.AuthTime = e.clock.Now().Add(-13 * time.Hour)
-	old.Sub = "admin-2"
-	signedIn(t, stale.login(old, ""), "/")
 	signedIn(t, adm.login(e.admin(t), ""), "/")
-	who := []*browser{anon, usr, adm, stale}
-	names := []string{"anonymous", "user", "admin", "stale admin"}
+	who := []*browser{anon, usr, adm}
+	names := []string{"anonymous", "user", "admin"}
 
 	login := "/auth/login?rd="
-	stepUp := "/auth/login?step_up=1&rd="
 	type want struct {
 		code     int
 		location string // prefix
@@ -840,45 +791,45 @@ func TestRouteSplit(t *testing.T) {
 	redirect := func(prefix string) want { return want{http.StatusFound, prefix} }
 	for _, tc := range []struct {
 		method, target string
-		want           [4]want
+		want           [3]want
 	}{
-		{"GET", "/", [4]want{w(200), w(200), w(200), w(200)}},
-		{"POST", "/", [4]want{w(405), w(405), w(405), w(405)}},
-		{"GET", "/search?q=x", [4]want{w(200), w(200), w(200), w(200)}},
-		{"GET", "/wiki/pack/A", [4]want{w(200), w(200), w(200), w(200)}},
-		{"GET", "/wiki/pack", [4]want{w(200), w(200), w(200), w(200)}},
-		{"GET", "/packs", [4]want{w(200), w(200), w(200), w(200)}},
-		{"GET", "/developers", [4]want{w(200), w(200), w(200), w(200)}},
-		{"GET", "/random", [4]want{w(404), w(404), w(404), w(404)}},
-		{"GET", "/me", [4]want{redirect(login), w(200), w(200), w(200)}},
-		{"GET", "/me/history", [4]want{redirect(login), w(200), w(200), w(200)}},
-		{"POST", "/me", [4]want{redirect(login), w(405), w(405), w(405)}},
-		{"GET", "/settings", [4]want{redirect(login), w(403), w(200), redirect(stepUp)}},
-		{"GET", "/settings/packs", [4]want{redirect(login), w(403), w(200), redirect(stepUp)}},
-		{"POST", "/settings", [4]want{redirect(login), w(403), w(405), redirect(stepUp)}},
-		{"GET", "/api/me", [4]want{w(401), w(200), w(200), w(200)}},
-		{"POST", "/api/me", [4]want{w(401), w(405), w(405), w(405)}},
-		{"GET", "/api/me/nope", [4]want{w(401), w(404), w(404), w(404)}},
-		{"GET", "/api/me/bookmarks", [4]want{w(401), w(200), w(200), w(200)}},
-		{"POST", "/api/me/history", [4]want{w(401), w(400), w(400), w(400)}},
-		{"PUT", "/api/me/preferences", [4]want{w(401), w(403), w(403), w(403)}}, // no CSRF token
-		{"GET", "/api/me/sessions/revoke-others", [4]want{w(401), w(405), w(405), w(405)}},
-		{"GET", "/api/admin/whoami", [4]want{w(401), w(403), w(200), w(401)}},
-		{"POST", "/api/admin/whoami", [4]want{w(401), w(403), w(405), w(401)}},
-		{"GET", "/api/admin/sessions/revoke-all", [4]want{w(401), w(403), w(405), w(401)}},
-		{"GET", "/api/admin/nope", [4]want{w(401), w(403), w(404), w(401)}},
-		{"GET", "/api/admin/status", [4]want{w(401), w(403), w(200), w(401)}},
-		{"GET", "/api/admin/update", [4]want{w(401), w(403), w(405), w(401)}},
-		{"GET", "/api/admin/settings", [4]want{w(401), w(403), w(200), w(401)}},
-		{"POST", "/api/admin/settings", [4]want{w(401), w(403), w(405), w(401)}},
-		{"GET", "/api/v1/packs", [4]want{w(404), w(404), w(404), w(404)}},
-		{"GET", "/auth/login", [4]want{redirect(e.idp.Issuer()), redirect(e.idp.Issuer()), redirect(e.idp.Issuer()), redirect(e.idp.Issuer())}},
-		{"POST", "/auth/login", [4]want{w(405), w(405), w(405), w(405)}},
-		{"GET", "/auth/logout", [4]want{w(405), w(405), w(405), w(405)}},
-		{"GET", "/auth/callback", [4]want{w(400), w(400), w(400), w(400)}},
-		{"GET", "/auth/nope", [4]want{w(404), w(404), w(404), w(404)}},
-		{"GET", "/kiwix/catalog/v2/root.xml", [4]want{w(200), w(200), w(200), w(200)}},
-		{"GET", "/healthz", [4]want{w(200), w(200), w(200), w(200)}},
+		{"GET", "/", [3]want{w(200), w(200), w(200)}},
+		{"POST", "/", [3]want{w(405), w(405), w(405)}},
+		{"GET", "/search?q=x", [3]want{w(200), w(200), w(200)}},
+		{"GET", "/wiki/pack/A", [3]want{w(200), w(200), w(200)}},
+		{"GET", "/wiki/pack", [3]want{w(200), w(200), w(200)}},
+		{"GET", "/packs", [3]want{w(200), w(200), w(200)}},
+		{"GET", "/developers", [3]want{w(200), w(200), w(200)}},
+		{"GET", "/random", [3]want{w(404), w(404), w(404)}},
+		{"GET", "/me", [3]want{redirect(login), w(200), w(200)}},
+		{"GET", "/me/history", [3]want{redirect(login), w(200), w(200)}},
+		{"POST", "/me", [3]want{redirect(login), w(405), w(405)}},
+		{"GET", "/settings", [3]want{redirect(login), w(403), w(200)}},
+		{"GET", "/settings/packs", [3]want{redirect(login), w(403), w(200)}},
+		{"POST", "/settings", [3]want{redirect(login), w(403), w(405)}},
+		{"GET", "/api/me", [3]want{w(401), w(200), w(200)}},
+		{"POST", "/api/me", [3]want{w(401), w(405), w(405)}},
+		{"GET", "/api/me/nope", [3]want{w(401), w(404), w(404)}},
+		{"GET", "/api/me/bookmarks", [3]want{w(401), w(200), w(200)}},
+		{"POST", "/api/me/history", [3]want{w(401), w(400), w(400)}},
+		{"PUT", "/api/me/preferences", [3]want{w(401), w(403), w(403)}}, // no CSRF token
+		{"GET", "/api/me/sessions/revoke-others", [3]want{w(401), w(405), w(405)}},
+		{"GET", "/api/admin/whoami", [3]want{w(401), w(403), w(200)}},
+		{"POST", "/api/admin/whoami", [3]want{w(401), w(403), w(405)}},
+		{"GET", "/api/admin/sessions/revoke-all", [3]want{w(401), w(403), w(405)}},
+		{"GET", "/api/admin/nope", [3]want{w(401), w(403), w(404)}},
+		{"GET", "/api/admin/status", [3]want{w(401), w(403), w(200)}},
+		{"GET", "/api/admin/update", [3]want{w(401), w(403), w(405)}},
+		{"GET", "/api/admin/settings", [3]want{w(401), w(403), w(200)}},
+		{"POST", "/api/admin/settings", [3]want{w(401), w(403), w(405)}},
+		{"GET", "/api/v1/packs", [3]want{w(404), w(404), w(404)}},
+		{"GET", "/auth/login", [3]want{redirect(e.idp.Issuer()), redirect(e.idp.Issuer()), redirect(e.idp.Issuer())}},
+		{"POST", "/auth/login", [3]want{w(405), w(405), w(405)}},
+		{"GET", "/auth/logout", [3]want{w(405), w(405), w(405)}},
+		{"GET", "/auth/callback", [3]want{w(400), w(400), w(400)}},
+		{"GET", "/auth/nope", [3]want{w(404), w(404), w(404)}},
+		{"GET", "/kiwix/catalog/v2/root.xml", [3]want{w(200), w(200), w(200)}},
+		{"GET", "/healthz", [3]want{w(200), w(200), w(200)}},
 	} {
 		for i, b := range who {
 			hdr := []string{}

@@ -41,8 +41,8 @@ there's space.
 
 ## Settings
 
-Members of the admin group find **Settings** in the account menu. An admin's sign-in must be under 12 hours old, or
-they're asked to sign in again.
+Members of the admin group find **Settings** in the account menu. Admin access lasts as long as their
+Lorehouse session: 30 days, or 7 without a visit. Group changes apply from the next sign-in.
 
 | Page              | What                                                                                                                                                       |
 | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -60,8 +60,7 @@ updating the pack first.
 
 Live updates use server-sent events from `/api/admin/events`. They pass through nginx and Nginx Proxy Manager (the
 response turns buffering off with `X-Accel-Buffering: no`) and through proxies that close idle connections (a ping
-every 15 s). Each stream ends after two minutes, and within 15 seconds once its session is signed out or the admin's
-sign-in is over 12 hours old; the browser reconnects through the sign-in check and catches up on what it missed.
+every 15 s). Each stream ends after two minutes, and within 15 seconds once its session ends; the browser reconnects through the sign-in check and catches up on what it missed.
 Proxies that buffer whole responses delay them; the pages still work, as each event only refreshes data the
 page can reload.
 

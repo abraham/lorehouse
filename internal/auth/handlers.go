@@ -21,7 +21,7 @@ import (
 	"github.com/abraham/lorehouse/internal/store"
 )
 
-// Login starts sign-in: GET /auth/login?rd=<path>[&step_up=1].
+// Login starts sign-in: GET /auth/login?rd=<path>.
 func (a *Auth) Login(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	p := a.provider()
@@ -33,28 +33,18 @@ func (a *Auth) Login(w http.ResponseWriter, r *http.Request) {
 		page(w, http.StatusTooManyRequests, "Too many sign-ins are in progress in this browser. Finish or close them, or wait 10 minutes.", "")
 		return
 	}
-	now := a.now()
 	st := loginState{
 		State:    randomToken(),
 		Nonce:    randomToken(),
 		Verifier: oauth2.GenerateVerifier(),
 		Return:   safeReturn(r.URL.Query().Get("rd")),
-		StepUp:   r.URL.Query().Get("step_up") == "1",
-		Started:  now.Unix(),
-		Expires:  now.Add(loginTTL).Unix(),
+		Expires:  a.now().Add(loginTTL).Unix(),
 	}
 	if err := a.setLoginCookie(w, st); err != nil {
 		page(w, http.StatusInternalServerError, "Couldn't start sign-in.", "")
 		return
 	}
-	opts := []oauth2.AuthCodeOption{oidc.Nonce(st.Nonce), oauth2.S256ChallengeOption(st.Verifier)}
-	if st.StepUp {
-		// Ask the provider to authenticate again rather than reuse its SSO session.
-		// Not max_age=0: Authelia 4.39 then rejects the consent even after a fresh
-		// password entry. The callback's auth_time check enforces freshness anyway.
-		opts = append(opts, oauth2.SetAuthURLParam("prompt", "login"))
-	}
-	http.Redirect(w, r, p.oauth.AuthCodeURL(st.State, opts...), http.StatusFound)
+	http.Redirect(w, r, p.oauth.AuthCodeURL(st.State, oidc.Nonce(st.Nonce), oauth2.S256ChallengeOption(st.Verifier)), http.StatusFound)
 }
 
 func unavailableMsg(enabled bool) string {
@@ -80,9 +70,6 @@ func (a *Auth) Callback(w http.ResponseWriter, r *http.Request) {
 	}
 	clearCookie(w, loginCookieName(st.State))
 	retry := "/auth/login?rd=" + url.QueryEscape(st.Return)
-	if st.StepUp {
-		retry += "&step_up=1"
-	}
 	if e := q.Get("error"); e != "" {
 		a.cfg.Log.Info("provider refused sign-in", "error", e, "description", q.Get("error_description"))
 		page(w, http.StatusForbidden, "The identity provider didn't complete sign-in ("+e+").", retry)
@@ -90,9 +77,6 @@ func (a *Auth) Callback(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := oidc.ClientContext(r.Context(), a.client)
 	in, fail := a.verify(ctx, p, q.Get("code"), st)
-	if fail == nil {
-		fail = a.checkStepUp(st, in)
-	}
 	var userID int64
 	if fail == nil {
 		userID, fail = a.startSession(ctx, w, r, in)
@@ -102,7 +86,7 @@ func (a *Auth) Callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.cfg.Log.Info("signed in", "user_id", userID, "admin", slices.Contains(in.claims.groups, a.cfg.AdminGroup),
-		"step_up", st.StepUp, "ip", realip.FromContext(r.Context()).String())
+		"ip", realip.FromContext(r.Context()).String())
 	http.Redirect(w, r, st.Return, http.StatusSeeOther)
 }
 
@@ -110,9 +94,7 @@ func (a *Auth) Callback(w http.ResponseWriter, r *http.Request) {
 type signIn struct {
 	issuer, subject string
 	claims          claims
-	idToken         string    // raw, for id_token_hint on logout
-	authTime        time.Time // the provider's auth_time, when known
-	authTimeKnown   bool
+	idToken         string // raw, for id_token_hint on logout
 }
 
 // failure is the error page a sign-in step ends with.
@@ -157,19 +139,7 @@ func (a *Auth) verify(ctx context.Context, p *provider, code string, st loginSta
 	c := mergeClaims(idc, uic, a.cfg.GroupsClaim)
 	// Back-channel logout tokens carry the ID token's sid, so never take it from UserInfo.
 	c.sid, _ = idc["sid"].(string)
-	authTime, known := unixClaim(idc, "auth_time")
-	return signIn{issuer: idt.Issuer, subject: idt.Subject, claims: c, idToken: raw, authTime: authTime, authTimeKnown: known}, nil
-}
-
-// checkStepUp rejects an admin step-up that the provider answered with an
-// earlier sign-in instead of a fresh one.
-func (a *Auth) checkStepUp(st loginState, in signIn) *failure {
-	if st.StepUp && (!in.authTimeKnown || in.authTime.Before(time.Unix(st.Started, 0).Add(-clockSkew))) {
-		a.cfg.Log.Warn("step-up rejected: provider reused an earlier sign-in", "auth_time_known", in.authTimeKnown)
-		return &failure{http.StatusForbidden, "Admin access needs a fresh sign-in, but the identity provider reused an earlier one. " +
-			"Sign out of the identity provider and try again. The provider must honour prompt=login and include auth_time in the ID token."}
-	}
-	return nil
+	return signIn{issuer: idt.Issuer, subject: idt.Subject, claims: c, idToken: raw}, nil
 }
 
 // startSession saves the user and a new session, replacing the browser's
@@ -188,15 +158,10 @@ func (a *Auth) startSession(ctx context.Context, w http.ResponseWriter, r *http.
 			a.cfg.Log.Warn("deleting the previous session at sign-in", "err", err)
 		}
 	}
-	authAt := now
-	if in.authTimeKnown {
-		authAt = in.authTime
-	}
 	token := randomToken()
 	err = a.cfg.Store.CreateSession(ctx, store.Session{
 		ID: hashToken(token), UserID: u.ID,
 		CreatedAt: now, LastSeenAt: now, ExpiresAt: now.Add(SessionAbsoluteTTL),
-		AuthenticatedAt: authAt, AuthTimeKnown: in.authTimeKnown,
 		Groups: in.claims.groups, CSRFToken: randomToken(), IDToken: in.idToken, SID: in.claims.sid,
 	})
 	if err != nil {
@@ -403,11 +368,4 @@ func mergeClaims(idc, uic map[string]any, groupsClaim string) claims {
 		c.groups = []string{}
 	}
 	return c
-}
-
-func unixClaim(m map[string]any, k string) (time.Time, bool) {
-	if v, ok := m[k].(float64); ok && v > 0 {
-		return time.Unix(int64(v), 0), true
-	}
-	return time.Time{}, false
 }

@@ -116,7 +116,7 @@ describe('admin requests', () => {
     navigate('/settings/logs');
     mockFetch({ [status]: json({ error: 'sign in again' }, 401) });
     await loadStatus();
-    expect(assign).toHaveBeenCalledWith('/auth/login?step_up=1&rd=%2Fsettings%2Flogs');
+    expect(assign).toHaveBeenCalledWith('/auth/login?rd=%2Fsettings%2Flogs');
     expect(admin.status.error?.message).toBe('sign in again');
   });
 
@@ -125,7 +125,7 @@ describe('admin requests', () => {
     navigate('/settings/library/add?q=wiki');
     mockFetch({ [status]: json({ error: 'sign in again' }, 401) });
     await loadStatus();
-    expect(assign).toHaveBeenCalledWith('/auth/login?step_up=1&rd=%2Fsettings%2Flibrary%2Fadd%3Fq%3Dwiki');
+    expect(assign).toHaveBeenCalledWith('/auth/login?rd=%2Fsettings%2Flibrary%2Fadd%3Fq%3Dwiki');
   });
 
   test('other failures stay on the page', async () => {

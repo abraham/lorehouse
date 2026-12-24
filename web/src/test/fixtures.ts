@@ -33,7 +33,6 @@ export const meFixture = (over: Partial<Me> = {}): Me => ({
   email: 'ada@example.com',
   name: 'Ada',
   is_admin: false,
-  admin_fresh: false,
   history_paused: false,
   csrf_token: 'csrf-1',
   ...over,

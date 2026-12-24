@@ -131,7 +131,7 @@ func TestSessions(t *testing.T) {
 	mk := func(id string, user int64, sid string, seen time.Time, expires time.Time) {
 		t.Helper()
 		if err := s.CreateSession(ctx, Session{ID: id, UserID: user, CreatedAt: now, LastSeenAt: seen, ExpiresAt: expires,
-			AuthenticatedAt: now, AuthTimeKnown: true, Groups: []string{"admins"}, CSRFToken: "c", SID: sid}); err != nil {
+			Groups: []string{"admins"}, CSRFToken: "c", SID: sid}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -140,7 +140,7 @@ func TestSessions(t *testing.T) {
 	mk("s3", v.ID, "", now, now.Add(time.Hour))
 
 	got, err := s.Session(ctx, "s1")
-	if err != nil || got.UserID != u.ID || len(got.Groups) != 1 || !got.AuthTimeKnown || got.SID != "sid-1" {
+	if err != nil || got.UserID != u.ID || len(got.Groups) != 1 || got.SID != "sid-1" {
 		t.Fatalf("Session = %+v, %v", got, err)
 	}
 	if _, err := s.Session(ctx, "nope"); !errors.Is(err, ErrNotFound) {
@@ -274,8 +274,9 @@ func TestBackup(t *testing.T) {
 }
 
 // Migrations 4 and 5 renamed book_name to collection_name to pack_name, and
-// the default_book preference likewise, keeping what users had saved.
-func TestMigrationToPacksKeepsData(t *testing.T) {
+// the default_book preference likewise; 6 dropped session columns. Users keep
+// what they had saved, and stay signed in.
+func TestMigrationsKeepData(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "lorehouse.db")
 	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=foreign_keys(1)")
 	if err != nil {
@@ -300,6 +301,8 @@ func TestMigrationToPacksKeepsData(t *testing.T) {
 	exec(`INSERT INTO bookmarks (user_id, book_name, path, title, list, created_at) VALUES (1, 'knots', 'Bowline', 'Bowline', 'bookmarks', 0)`)
 	exec(`INSERT INTO history (user_id, book_name, path, title, viewed_at) VALUES (1, 'knots', 'Bowline', 'Bowline', 0)`)
 	exec(`INSERT INTO preferences (user_id, json) VALUES (1, '{"theme":"dark","default_book":"knots"}')`)
+	exec(`INSERT INTO sessions (id, user_id, created_at, last_seen_at, expires_at, authenticated_at, auth_time_known, groups, csrf_token)
+		VALUES ('s1', 1, 0, 0, 100, 0, 1, '["admins"]', 'c')`)
 	_ = db.Close()
 
 	s, err := Open(t.Context(), path)
@@ -313,5 +316,8 @@ func TestMigrationToPacksKeepsData(t *testing.T) {
 	_ = s.db.QueryRowContext(t.Context(), `SELECT json FROM preferences`).Scan(&prefs)
 	if b != "knots" || h != "knots" || prefs != `{"theme":"dark","default_pack":"knots"}` {
 		t.Errorf("bookmark %q history %q preferences %s", b, h, prefs)
+	}
+	if x, err := s.Session(t.Context(), "s1"); err != nil || x.UserID != 1 || len(x.Groups) != 1 {
+		t.Errorf("session = %+v, %v", x, err)
 	}
 }

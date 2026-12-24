@@ -74,7 +74,7 @@ type Config struct {
 	Logs     *LogBuffer
 	Hub      *Hub
 	// Allowed rechecks an event stream's session at every ping, so a stream
-	// ends once its session is gone or no longer a fresh admin's.
+	// ends once its session does.
 	Allowed func(*http.Request) bool
 	DataDir string
 	// TrustedProxies and AdminGroup are shown by whoami, for checking the
@@ -538,9 +538,6 @@ func (a *API) whoami(w http.ResponseWriter, r *http.Request) {
 		"groups":             id.Session.Groups,
 		"admin_group":        a.cfg.AdminGroup,
 		"is_admin":           id.IsAdmin,
-		"admin_fresh":        id.AdminFresh,
-		"authenticated_at":   id.Session.AuthenticatedAt.Unix(),
-		"auth_time_known":    id.Session.AuthTimeKnown,
 		"session_created_at": id.Session.CreatedAt.Unix(),
 		"client_ip":          realip.FromContext(r.Context()).String(),
 		"peer":               r.RemoteAddr,

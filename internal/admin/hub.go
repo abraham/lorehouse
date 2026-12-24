@@ -191,7 +191,7 @@ func (h *Hub) serve(w http.ResponseWriter, r *http.Request, allowed func(*http.R
 			}
 		case <-ping.C:
 			if allowed != nil && !allowed(r) {
-				return // signed out, or no longer a fresh admin: the reconnect hits the guard
+				return // the session ended: the reconnect hits the guard
 			}
 			if !write(nil, "ping") {
 				return

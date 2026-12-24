@@ -100,13 +100,13 @@ export const admin = $state({
   auditVersion: 0,
 });
 
-// An admin whose sign-in is over 12 hours old has to sign in again.
+/** A 401 means the session has ended: signs in again, back to this page. */
 export async function adminRequest<T>(url: string, init?: RequestInit): Promise<T> {
   try {
     return await request<T>(url, { cache: 'no-store', ...init });
   } catch (err) {
     if (err instanceof ApiError && err.status === 401)
-      page.assign('/auth/login?step_up=1&rd=' + encodeURIComponent(location.pathname + location.search));
+      page.assign('/auth/login?rd=' + encodeURIComponent(location.pathname + location.search));
     throw err;
   }
 }
@@ -163,8 +163,8 @@ function open() {
   es.onerror = () => {
     if (source !== es) return; // closed on leaving
     admin.stream = { status: 'failure', error: new Error('disconnected') };
-    // The server ends streams every few minutes and when the session stops
-    // being a fresh admin's. Recheck: a 401 sends the admin to sign in again.
+    // The server ends streams every few minutes and when the session ends.
+    // Recheck: a 401 sends the admin to sign in again.
     loadStatus();
     if (es.readyState === EventSource.CLOSED) {
       // The reconnect was refused (not 200): the browser won't retry by itself.
