@@ -54,9 +54,9 @@ describe('paths', () => {
   });
 
   test('parseWikiPath splits and decodes', () => {
-    expect(parseWikiPath('/wiki/knots%20en/A/B%20c')).toEqual({ collection: 'knots en', path: 'A/B c' });
-    expect(parseWikiPath('/wiki/knots')).toEqual({ collection: 'knots', path: '' }); // the main page
-    expect(parseWikiPath('/wiki/knots/')).toEqual({ collection: 'knots', path: '' });
+    expect(parseWikiPath('/wiki/knots%20en/A/B%20c')).toEqual({ pack: 'knots en', path: 'A/B c' });
+    expect(parseWikiPath('/wiki/knots')).toEqual({ pack: 'knots', path: '' }); // the main page
+    expect(parseWikiPath('/wiki/knots/')).toEqual({ pack: 'knots', path: '' });
     expect(parseWikiPath('/wiki/')).toBeNull();
     expect(parseWikiPath('/search')).toBeNull();
     expect(parseWikiPath('/wiki/knots/%E0%A4%A')).toBeNull();
@@ -66,25 +66,25 @@ describe('paths', () => {
 describe('content', () => {
   test('builds each endpoint’s query, leaving out empty parameters', async () => {
     const f = mockFetch({
-      'GET /api/v1/collections': { collections: [{ collection: 'b' }] },
+      'GET /api/v1/packs': { packs: [{ pack: 'b' }] },
       'GET /api/v1/suggest': { results: [{ title: 't' }] },
       'GET /api/v1/search': { total: 0, results: [] },
       'GET /api/v1/article/k/P': { title: 'P' },
       'GET /api/v1/random': { url: '/wiki/k/R' },
     });
-    expect(await content.collections()).toEqual([{ collection: 'b' }]);
+    expect(await content.packs()).toEqual([{ pack: 'b' }]);
     expect(await content.suggest('bo', undefined, 8)).toEqual([{ title: 't' }]);
     await content.search('bo', 'k', 20, 10);
     expect(await content.article('k', 'P')).toEqual({ title: 'P' });
     await content.random();
     await content.random('k');
     expect(f.calls.map((c) => c.url)).toEqual([
-      '/api/v1/collections',
+      '/api/v1/packs',
       '/api/v1/suggest?q=bo&limit=8',
-      '/api/v1/search?q=bo&collection=k&start=20&count=10',
+      '/api/v1/search?q=bo&pack=k&start=20&count=10',
       '/api/v1/article/k/P',
       '/api/v1/random',
-      '/api/v1/random?collection=k',
+      '/api/v1/random?pack=k',
     ]);
   });
 });

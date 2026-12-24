@@ -4,7 +4,7 @@ import { send, session } from './session.svelte';
 import type { Preferences } from './types';
 
 const key = 'lorehouse.prefs';
-const defaults: Preferences = { theme: 'system', font_size: 18, width: 'normal', default_collection: '' };
+const defaults: Preferences = { theme: 'system', font_size: 18, width: 'normal', default_pack: '' };
 
 /** The fields of a stored or synced document that are valid preferences;
  * the rest (an older version's, or edited by hand) are dropped. */
@@ -16,7 +16,7 @@ export function validPrefs(value: unknown): Partial<Preferences> {
   if (typeof v.font_size === 'number' && v.font_size >= 14 && v.font_size <= 24)
     out.font_size = Math.round(v.font_size);
   if (v.width === 'narrow' || v.width === 'normal' || v.width === 'wide') out.width = v.width;
-  if (typeof v.default_collection === 'string') out.default_collection = v.default_collection;
+  if (typeof v.default_pack === 'string') out.default_pack = v.default_pack;
   return out;
 }
 

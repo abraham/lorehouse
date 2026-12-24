@@ -10,7 +10,7 @@
   import NotFound from './routes/NotFound.svelte';
   import Reader from './routes/Reader.svelte';
   import Search from './routes/Search.svelte';
-  import Collections from './routes/Collections.svelte';
+  import Packs from './routes/Packs.svelte';
   import Developers from './routes/Developers.svelte';
 
   // The signed-in pages and Settings are separate chunks, so the public
@@ -43,7 +43,7 @@
     switch (sectionOf(url.pathname)) {
       case 'home':
       case 'search':
-      case 'collections':
+      case 'packs':
       case 'developers':
       case 'reader':
         return true;
@@ -118,8 +118,8 @@
       <Home />
     {:else if section === 'search'}
       <Search />
-    {:else if section === 'collections'}
-      <Collections />
+    {:else if section === 'packs'}
+      <Packs />
     {:else if section === 'developers'}
       <Developers />
     {:else if section === 'reader'}

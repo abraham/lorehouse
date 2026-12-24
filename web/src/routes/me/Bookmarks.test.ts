@@ -74,18 +74,14 @@ test('a second click on More while a page loads asks for it once', async () => {
   expect(urls()).toHaveLength(2);
 });
 
-test('says which bookmarks are only in an old version, or gone', async () => {
+test('says which bookmarks aren’t in the library', async () => {
   const { screen } = await setup({
-    [list]: page([
-      bm(1, { availability: 'version', version: 'knots_en_all_2026-08' }),
-      bm(2, { availability: 'missing' }),
-    ]),
+    [list]: page([bm(1), bm(2, { availability: 'missing' })]),
   });
-  await expect.element(screen.getByText(/from the knots_en_all_2026-08 version; not in the newest/)).toBeVisible();
   await expect.element(screen.getByRole('link', { name: 'Knot 1' })).toBeVisible();
   await expect.element(screen.getByText('Knot 2', { exact: true })).toBeVisible();
   await expect.element(screen.getByRole('link', { name: 'Knot 2' })).not.toBeInTheDocument();
-  await expect.element(screen.getByText(/no longer available/)).toBeVisible();
+  await expect.element(screen.getByText(/not in the library now/)).toBeVisible();
 });
 
 test('says when there are no bookmarks, only once loaded', async () => {

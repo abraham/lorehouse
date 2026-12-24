@@ -197,12 +197,12 @@ func (s *Supervisor) probe(ctx context.Context) bool {
 	return s.Client().Up(ctx)
 }
 
-// HasCollection reports whether kiwix-serve's catalog lists the collection with this URL
+// HasZIM reports whether kiwix-serve's catalog lists the version with this URL
 // name, i.e. whether a reload has taken effect.
-func (s *Supervisor) HasCollection(ctx context.Context, urlName string) (bool, error) {
+func (s *Supervisor) HasZIM(ctx context.Context, urlName string) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	return s.Client().HasCollection(ctx, urlName)
+	return s.Client().HasZIM(ctx, urlName)
 }
 
 // ErrNotRunning is returned by Reload when kiwix-serve isn't running.

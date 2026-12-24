@@ -45,9 +45,22 @@ func (s *Store) Pins(ctx context.Context) (map[string]bool, error) {
 	return out, rows.Err()
 }
 
-func (s *Store) Pin(ctx context.Context, file string, now time.Time) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO pins (file, created_at) VALUES (?, ?) ON CONFLICT (file) DO NOTHING`, file, now.Unix())
-	return err
+// Pin pins file and unpins the files it replaces: its pack's other versions.
+func (s *Store) Pin(ctx context.Context, file string, replaces []string, now time.Time) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, f := range replaces {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM pins WHERE file = ?`, f); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO pins (file, created_at) VALUES (?, ?) ON CONFLICT (file) DO NOTHING`, file, now.Unix()); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *Store) Unpin(ctx context.Context, file string) error {

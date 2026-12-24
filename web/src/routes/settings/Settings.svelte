@@ -3,25 +3,26 @@
   // the settings and the live event stream from state.svelte.ts.
   import { route } from '../../lib/router.svelte';
   import { admin, connect, loadSettings, loadStatus } from './state.svelte';
+  import AddPack from './AddPack.svelte';
   import Dashboard from './Dashboard.svelte';
   import Library from './Library.svelte';
   import Logs from './Logs.svelte';
   import MCP from './MCP.svelte';
   import Notifications from './Notifications.svelte';
-  import Packs from './Packs.svelte';
   import Schedule from './Schedule.svelte';
   import Users from './Users.svelte';
 
   const tabs = [
     { path: '/settings', label: 'Dashboard', page: Dashboard },
     { path: '/settings/library', label: 'Library', page: Library },
-    { path: '/settings/packs', label: 'Packs', page: Packs },
     { path: '/settings/schedule', label: 'Schedule & limits', page: Schedule },
     { path: '/settings/notifications', label: 'Notifications', page: Notifications },
     { path: '/settings/users', label: 'Users & privacy', page: Users },
     { path: '/settings/mcp', label: 'MCP', page: MCP },
     { path: '/settings/logs', label: 'Logs & audit', page: Logs },
   ];
+  // Pages reached from a tab's page rather than a tab of their own.
+  const subpages = [{ path: '/settings/library/add', label: 'Add a pack', page: AddPack, tab: '/settings/library' }];
   const live = {
     initial: ['Offline', 'Live updates not connected'],
     pending: ['Connecting…', 'Live updates connecting'],
@@ -29,8 +30,10 @@
     failure: ['Offline', 'Live updates reconnecting'],
   };
   const [liveLabel, liveTitle] = $derived(live[admin.stream.status]);
-  const tab = $derived(route.path.replace(/\/$/, '') || '/settings');
-  const current = $derived(tabs.find((t) => t.path === tab));
+  const path = $derived(route.path.replace(/\/$/, '') || '/settings');
+  const subpage = $derived(subpages.find((p) => p.path === path));
+  const current = $derived(subpage ?? tabs.find((t) => t.path === path));
+  const tab = $derived(subpage?.tab ?? path);
 
   $effect(() => {
     loadStatus();

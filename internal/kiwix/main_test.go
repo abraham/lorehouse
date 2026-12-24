@@ -57,11 +57,11 @@ func fakeServe(args []string) {
 		_, _ = w.Write([]byte("<feed/>"))
 	})
 	mux.HandleFunc(root+"/hups", func(w http.ResponseWriter, _ *http.Request) { _, _ = fmt.Fprint(w, hups.Load()) })
-	// After the first SIGHUP the catalog lists one collection, so HasCollection can be tested.
+	// After the first SIGHUP the catalog lists one version, so HasZIM can be tested.
 	mux.HandleFunc(root+"/catalog/v2/entries", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = fmt.Fprint(w, `<feed xmlns="http://www.w3.org/2005/Atom">`)
 		if hups.Load() > 0 {
-			_, _ = fmt.Fprintf(w, `<entry><link type="text/html" href="%s/content/collection_2026-01"/></entry>`, root)
+			_, _ = fmt.Fprintf(w, `<entry><link type="text/html" href="%s/content/pack_2026-01"/></entry>`, root)
 		}
 		_, _ = fmt.Fprint(w, `</feed>`)
 	})
@@ -99,8 +99,8 @@ func fakeManage(args []string) {
 		os.Exit(1)
 	}
 	dir := filepath.Dir(libPath)
-	for i := range lib.Collections {
-		lib.Collections[i].Path, _ = filepath.Rel(dir, lib.Collections[i].Path)
+	for i := range lib.ZIMs {
+		lib.ZIMs[i].Path, _ = filepath.Rel(dir, lib.ZIMs[i].Path)
 	}
 	switch cmd {
 	case "add":
@@ -109,9 +109,9 @@ func fakeManage(args []string) {
 			os.Exit(1)
 		}
 		rel, _ := filepath.Rel(dir, arg)
-		lib.Collections = append(lib.Collections, Collection{ID: fmt.Sprintf("%x", sha1.Sum([]byte(arg))), Path: rel})
+		lib.ZIMs = append(lib.ZIMs, ZIM{ID: fmt.Sprintf("%x", sha1.Sum([]byte(arg))), Path: rel})
 	case "remove":
-		lib.Collections = slices.DeleteFunc(lib.Collections, func(b Collection) bool { return b.ID == arg })
+		lib.ZIMs = slices.DeleteFunc(lib.ZIMs, func(b ZIM) bool { return b.ID == arg })
 	default:
 		os.Exit(2)
 	}

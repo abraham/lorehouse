@@ -1,17 +1,13 @@
 import { expect, test } from 'vitest';
 import { render } from 'vitest-browser-svelte';
-import { library } from '../lib/collections.svelte';
-import { collectionFixture } from '../test/fixtures';
-import CollectionPicker from './CollectionPicker.svelte';
+import { library } from '../lib/packs.svelte';
+import { packFixture } from '../test/fixtures';
+import PackPicker from './PackPicker.svelte';
 
 function setup(props: { label?: string; all?: string } = {}) {
-  library.set([
-    collectionFixture(),
-    collectionFixture({ collection: 'knots_en_all_2025-10', latest: false, title: 'Old knots' }),
-    collectionFixture({ collection: 'ropes_fr_2026-10', alias: '', title: 'Cordes', language: 'fra', flavour: 'maxi' }),
-  ]);
+  library.set([packFixture(), packFixture({ pack: 'ropes_fr', title: 'Cordes', language: 'fra', flavour: 'maxi' })]);
   let value = '';
-  const screen = render(CollectionPicker, {
+  const screen = render(PackPicker, {
     ...props,
     get value() {
       return value;
@@ -23,28 +19,28 @@ function setup(props: { label?: string; all?: string } = {}) {
   return { screen, value: () => value };
 }
 
-test('lists the current collections by language and binds the pick', async () => {
+test('lists the packs by language and binds the pick', async () => {
   const { screen, value } = setup();
-  const select = (await screen).getByRole('combobox', { name: 'Collection' });
+  const select = (await screen).getByRole('combobox', { name: 'Pack' });
   const groups = [...select.element().querySelectorAll('optgroup')].map((g) => [
     g.label,
     [...g.querySelectorAll('option')].map((o) => [o.value, o.textContent]),
   ]);
   expect(groups).toEqual([
     ['English', [['knots_en_all', 'Knots']]],
-    ['French', [['ropes_fr_2026-10', 'Cordes (maxi)']]],
+    ['French', [['ropes_fr', 'Cordes (maxi)']]],
   ]);
-  await select.selectOptions('ropes_fr_2026-10');
-  expect(value()).toBe('ropes_fr_2026-10');
+  await select.selectOptions('ropes_fr');
+  expect(value()).toBe('ropes_fr');
 });
 
 test('an "all" option and a custom label', async () => {
-  const { screen, value } = setup({ label: 'Search in', all: 'All collections' });
+  const { screen, value } = setup({ label: 'Search in', all: 'All packs' });
   const select = (await screen).getByRole('combobox', { name: 'Search in' });
   await expect.element(select).toHaveValue('');
   await select.selectOptions('knots_en_all');
   expect(value()).toBe('knots_en_all');
-  await select.selectOptions('All collections');
+  await select.selectOptions('All packs');
   expect(value()).toBe('');
 });
 
@@ -53,6 +49,6 @@ test('an "all" option and a custom label', async () => {
 test('the select fills the height of its row', async () => {
   const screen = await setup().screen;
   Object.assign(screen.container.style, { display: 'flex', height: '60px' });
-  const select = screen.getByRole('combobox', { name: 'Collection' }).element();
+  const select = screen.getByRole('combobox', { name: 'Pack' }).element();
   expect(select.getBoundingClientRect().height).toBe(60);
 });

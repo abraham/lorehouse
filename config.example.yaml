@@ -11,8 +11,8 @@ packs:
   # - { name: wikipedia_en_all, flavour: nopic } # ~50 GB per version
   # - { name: wiktionary_en_all, flavour: maxi }
 
-# Versions kept per pack: the current one plus older ones for bookmarks and
-# version switching. A download needs room for one more version until the old
+# Versions kept per pack: the latest plus older ones, which an admin can go
+# back to by pinning. A download needs room for one more version until the old
 # one is pruned, so peak use per pack is keep + 1 versions.
 keep: 2
 

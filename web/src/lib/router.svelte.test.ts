@@ -25,7 +25,7 @@ function page() {
 test('sectionOf maps paths to the app’s pages', () => {
   expect(sectionOf('/')).toBe('home');
   expect(sectionOf('/search')).toBe('search');
-  expect(sectionOf('/collections')).toBe('collections');
+  expect(sectionOf('/packs')).toBe('packs');
   expect(sectionOf('/developers')).toBe('developers');
   expect(sectionOf('/wiki/k/Bowline')).toBe('reader');
   expect(sectionOf('/me')).toBe('me');
@@ -34,7 +34,7 @@ test('sectionOf maps paths to the app’s pages', () => {
   expect(sectionOf('/settings/logs')).toBe('settings');
   expect(sectionOf('/meow')).toBeNull();
   expect(sectionOf('/settingsx')).toBeNull();
-  expect(sectionOf('/api/v1/collections')).toBeNull();
+  expect(sectionOf('/api/v1/packs')).toBeNull();
 });
 
 // history.length is shared with the other test frames, so count calls instead.
@@ -82,10 +82,10 @@ test('loginURL returns to the current page', () => {
 
 test('a page change focuses <main> and announces the new title', async () => {
   const { main } = page();
-  document.title = 'Collections – Lorehouse';
-  navigate('/collections');
+  document.title = 'Packs – Lorehouse';
+  navigate('/packs');
   await expect.poll(() => document.activeElement).toBe(main);
-  expect(announcer.text).toBe('Collections – Lorehouse');
+  expect(announcer.text).toBe('Packs – Lorehouse');
 });
 
 test('focus stays where the new page put it', async () => {

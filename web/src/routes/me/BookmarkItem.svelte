@@ -49,8 +49,7 @@
     {/if}
     <span class="meta">
       {formatDate(b.created_at)}
-      {#if b.availability === 'version'}· from the {b.version} version; not in the newest{/if}
-      {#if b.availability === 'missing'}· no longer available{/if}
+      {#if b.availability === 'missing'}· not in the library now{/if}
     </span>
   </div>
   {#if list === 'bookmarks'}

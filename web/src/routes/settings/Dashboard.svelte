@@ -16,13 +16,13 @@
   const used = $derived(
     disk?.total_bytes && disk.free_bytes !== undefined ? 1 - disk.free_bytes / disk.total_bytes : 0,
   );
-  const packs = $derived(new Set(admin.status.data?.collections.map((b) => b.name + b.flavour)).size);
+  const packs = $derived(new Set(admin.status.data?.versions.map((v) => v.pack)).size);
   const runs = $derived(admin.status.data?.runs ?? []);
   const lastRun = $derived(runs.find((r) => r.status !== 'running'));
 </script>
 
 <RemoteContent remote={admin.status} what="the status" retry={loadStatus}>
-  {#snippet children({ collections, users })}
+  {#snippet children({ versions, users })}
     <section>
       <div class="card">
         <div class="row head">
@@ -108,10 +108,10 @@
         <h2>Library</h2>
         <p>
           {packs}
-          {packs === 1 ? 'pack' : 'packs'}, {collections.length}
-          {collections.length === 1 ? 'version' : 'versions'}
+          {packs === 1 ? 'pack' : 'packs'}, {versions.length}
+          {versions.length === 1 ? 'version' : 'versions'}
         </p>
-        <a href="/settings/library">Manage versions</a> · <a href="/settings/packs">Add packs</a>
+        <a href="/settings/library">Manage packs</a> · <a href="/settings/library/add">Add a pack</a>
       </div>
       <div class="card">
         <h2>Users</h2>

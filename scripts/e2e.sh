@@ -64,7 +64,7 @@ for i in $(seq 1 60); do
   # Ready: kiwix-serve up, sign-in discovered (401, not 503), title index built.
   if curl -fs "$base/readyz" >/dev/null 2>&1 &&
     [ "$(curl -s -o /dev/null -w '%{http_code}' "$base/api/me")" = 401 ] &&
-    grep -q '"title_index":true' <<<"$(curl -fs "$base/api/v1/collections")"; then
+    grep -q '"title_index":true' <<<"$(curl -fs "$base/api/v1/packs")"; then
     break
   fi
   [ "$i" = 60 ] && { echo "Lorehouse not ready after 60s" >&2; exit 1; }

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -16,8 +17,9 @@ import (
 	"strings"
 )
 
-// Collection is one <book> entry of library.xml, as written by kiwix-manage.
-type Collection struct {
+// ZIM is one installed version of a pack: a <book> entry of library.xml, as
+// written by kiwix-manage.
+type ZIM struct {
 	ID       string `xml:"id,attr"`
 	Path     string `xml:"path,attr"` // relative to the library file's directory, or absolute
 	Name     string `xml:"name,attr"` // ZIM "Name" metadata, e.g. wikipedia_en_knots (not the URL name)
@@ -35,25 +37,31 @@ type Collection struct {
 	SizeKB       int64  `xml:"size,attr"` // kiwix-manage writes the file size in KiB
 }
 
-// URLName is the collection name kiwix-serve uses in URLs: the file name without
+// URLName is the name kiwix-serve uses for the ZIM in URLs: the file name without
 // its .zim extension, with spaces as "_" and "+" as "plus" (libkiwix's
 // getHumanReadableIdFromPath; its accent stripping is not reproduced, as
 // downloaded ZIM file names are ASCII).
-func (b Collection) URLName() string {
-	n := filepath.Base(b.Path)
+func (z ZIM) URLName() string {
+	n := z.File()
 	n = zimExt.ReplaceAllString(n, "")
 	n = strings.ReplaceAll(n, " ", "_")
 	return strings.ReplaceAll(n, "+", "plus")
 }
+
+// File is the ZIM's file name, which pins and the admin API identify it by.
+func (z ZIM) File() string { return filepath.Base(z.Path) }
+
+// Pack is the name of the pack the ZIM is a version of.
+func (z ZIM) Pack() string { return PackName(z.URLName()) }
 
 var (
 	zimExt    = regexp.MustCompile(`\.zim[a-z]*$`)
 	datedName = regexp.MustCompile(`^(.+)_(\d{4}-\d{2})$`)
 )
 
-// SplitDated splits "wikipedia_en_all_maxi_2026-08" into the undated alias
-// "wikipedia_en_all_maxi" and "2026-08".
-func SplitDated(urlName string) (alias, date string, ok bool) {
+// SplitDated splits a version's name, "wikipedia_en_all_maxi_2026-08", into its
+// pack, "wikipedia_en_all_maxi", and date, "2026-08".
+func SplitDated(urlName string) (pack, date string, ok bool) {
 	m := datedName.FindStringSubmatch(urlName)
 	if m == nil {
 		return "", "", false
@@ -61,12 +69,21 @@ func SplitDated(urlName string) (alias, date string, ok bool) {
 	return m[1], m[2], true
 }
 
-type Library struct {
-	Version     string       `xml:"version,attr"`
-	Collections []Collection `xml:"book"`
+// PackName is the pack a version belongs to. A ZIM without a date in its
+// name belongs to the pack of that name.
+func PackName(urlName string) string {
+	if pack, _, ok := SplitDated(urlName); ok {
+		return pack
+	}
+	return urlName
 }
 
-// ReadLibrary parses library.xml and makes every collection path absolute.
+type Library struct {
+	Version string `xml:"version,attr"`
+	ZIMs    []ZIM  `xml:"book"`
+}
+
+// ReadLibrary parses library.xml and makes every ZIM path absolute.
 func ReadLibrary(path string) (*Library, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -80,9 +97,9 @@ func ReadLibrary(path string) (*Library, error) {
 	if err != nil {
 		return nil, err
 	}
-	for i, bk := range lib.Collections {
-		if !filepath.IsAbs(bk.Path) {
-			lib.Collections[i].Path = filepath.Join(dir, bk.Path)
+	for i, z := range lib.ZIMs {
+		if !filepath.IsAbs(z.Path) {
+			lib.ZIMs[i].Path = filepath.Join(dir, z.Path)
 		}
 	}
 	return &lib, nil
@@ -101,105 +118,101 @@ func EnsureLibrary(path string) error {
 	return os.Rename(tmp, path)
 }
 
-// Catalog answers name lookups for the proxy. kiwix-serve's own -z aliases
-// pick an arbitrary version when several share a name, so Lorehouse resolves
-// undated names to the newest dated version itself.
-type Catalog struct {
-	dated       map[string]Collection // URL name -> collection
-	aliases     map[string]string     // undated alias -> newest dated URL name
-	collections []Collection          // sorted by URL name
+// Pack is a line of ZIMs, such as wikipedia_en_knots_maxi, that gets a new
+// version every so often. Users only see its primary edition.
+type Pack struct {
+	Name    string // undated, e.g. wikipedia_en_knots_maxi
+	Primary ZIM    // the pinned version, or else the latest
 }
 
-func NewCatalog(lib *Library) *Catalog {
-	c := &Catalog{dated: map[string]Collection{}, aliases: map[string]string{}}
-	newest := map[string]string{}
+// Catalog knows the installed packs and which version of each is primary.
+// kiwix-serve's own -z aliases pick an arbitrary version when several share a
+// name, so Lorehouse resolves pack names itself.
+type Catalog struct {
+	zims   []ZIM             // sorted by URL name
+	packs  []Pack            // sorted by name
+	byName map[string]Pack   // by pack name
+	latest map[string]string // pack name -> the latest version's URL name
+}
+
+// NewCatalog indexes a library. pins holds the file names of pinned ZIMs; if
+// several versions of a pack are pinned, the newest of them is primary.
+func NewCatalog(lib *Library, pins map[string]bool) *Catalog {
+	c := &Catalog{byName: map[string]Pack{}, latest: map[string]string{}}
 	if lib == nil {
 		return c
 	}
-	c.collections = slices.Clone(lib.Collections)
-	slices.SortFunc(c.collections, func(a, b Collection) int { return strings.Compare(a.URLName(), b.URLName()) })
-	for _, b := range lib.Collections {
-		n := b.URLName()
-		c.dated[n] = b
-		if alias, date, ok := SplitDated(n); ok && date > newest[alias] {
-			newest[alias] = date
-			c.aliases[alias] = n
+	c.zims = slices.Clone(lib.ZIMs)
+	slices.SortFunc(c.zims, func(a, b ZIM) int { return strings.Compare(a.URLName(), b.URLName()) })
+	latest, pinned := map[string]ZIM{}, map[string]ZIM{}
+	keepNewest := func(m map[string]ZIM, z ZIM) {
+		if cur, ok := m[z.Pack()]; !ok || newer(z, cur) {
+			m[z.Pack()] = z
 		}
 	}
-	for alias := range c.aliases {
-		if _, clash := c.dated[alias]; clash {
-			// A collection file without a date suffix owns the name; never shadow it.
-			delete(c.aliases, alias)
+	for _, z := range c.zims {
+		keepNewest(latest, z)
+		if pins[z.File()] {
+			keepNewest(pinned, z)
 		}
 	}
+	for name, z := range latest {
+		c.latest[name] = z.URLName()
+		if p, ok := pinned[name]; ok {
+			z = p
+		}
+		c.byName[name] = Pack{Name: name, Primary: z}
+	}
+	c.packs = slices.SortedFunc(maps.Values(c.byName), func(a, b Pack) int { return strings.Compare(a.Name, b.Name) })
 	return c
 }
 
-// Resolve maps a URL collection name to the name kiwix-serve knows. isAlias reports
-// that name was undated and resolved to its newest version.
-func (c *Catalog) Resolve(name string) (urlName string, isAlias, ok bool) {
-	if c == nil {
-		return "", false, false
+// newer compares two versions of one pack. One without a date in its name
+// was put there by hand, and counts as the newest.
+func newer(a, b ZIM) bool {
+	_, da, okA := SplitDated(a.URLName())
+	_, db, okB := SplitDated(b.URLName())
+	if !okA || !okB {
+		return !okA && okB
 	}
-	if _, ok := c.dated[name]; ok {
-		return name, false, true
-	}
-	if n, ok := c.aliases[name]; ok {
-		return n, true, true
-	}
-	return "", false, false
+	return da > db
 }
 
-// Collection returns the collection with a URL name, dated or not (no alias resolution).
-func (c *Catalog) Collection(urlName string) (Collection, bool) {
+// Resolve finds a pack by its name, or by the dated name of its primary
+// edition. Its other versions aren't found: users never see them.
+func (c *Catalog) Resolve(name string) (Pack, bool) {
 	if c == nil {
-		return Collection{}, false
+		return Pack{}, false
 	}
-	b, ok := c.dated[urlName]
-	return b, ok
+	if p, ok := c.byName[name]; ok {
+		return p, true
+	}
+	if p, ok := c.byName[PackName(name)]; ok && p.Primary.URLName() == name {
+		return p, true
+	}
+	return Pack{}, false
 }
 
-// Collections returns every collection, sorted by URL name.
-func (c *Catalog) Collections() []Collection {
+// Packs returns every installed pack, sorted by name.
+func (c *Catalog) Packs() []Pack {
 	if c == nil {
 		return nil
 	}
-	return c.collections
+	return c.packs
 }
 
-// Alias returns the undated alias that resolves to a collection, or "" when the
-// collection isn't the newest of its name or has no date.
-func (c *Catalog) Alias(urlName string) string {
-	if alias, _, ok := SplitDated(urlName); ok && c != nil && c.aliases[alias] == urlName {
-		return alias
-	}
-	return ""
-}
-
-// Current returns the newest version of every pack plus collections without a
-// date, each under the name clients should use: the alias when there is one.
-func (c *Catalog) Current() []NamedCollection {
-	var out []NamedCollection
-	for _, b := range c.Collections() {
-		n := b.URLName()
-		if alias := c.Alias(n); alias != "" {
-			out = append(out, NamedCollection{Name: alias, Collection: b})
-		} else if _, _, dated := SplitDated(n); !dated {
-			out = append(out, NamedCollection{Name: n, Collection: b})
-		}
-	}
-	return out
-}
-
-// NamedCollection is a collection and the name a client used for it.
-type NamedCollection struct {
-	Name       string
-	Collection Collection
-}
-
-func (c *Catalog) Len() int {
+// ZIMs returns every installed version of every pack, sorted by URL name.
+func (c *Catalog) ZIMs() []ZIM {
 	if c == nil {
-		return 0
+		return nil
 	}
-	return len(c.dated)
+	return c.zims
+}
+
+// IsLatest reports whether z is the newest installed version of its pack.
+func (c *Catalog) IsLatest(z ZIM) bool { return c != nil && c.latest[z.Pack()] == z.URLName() }
+
+// IsPrimary reports whether z is the version of its pack that users see.
+func (c *Catalog) IsPrimary(z ZIM) bool {
+	return c != nil && c.byName[z.Pack()].Primary.URLName() == z.URLName()
 }

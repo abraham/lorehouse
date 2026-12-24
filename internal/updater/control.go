@@ -53,32 +53,49 @@ func (u *Updater) activeDownload(file string) *packUpdate {
 	return nil
 }
 
-// Pin keeps an installed version from being pruned, whatever the retention.
+// Pin makes an installed version its pack's primary edition, the one users
+// see, and keeps it from being pruned. A pack has one pin, so this replaces
+// any other.
 func (u *Updater) Pin(ctx context.Context, file string) error {
-	if err := u.checkInstalled(file); err != nil {
-		return err
-	}
-	return u.cfg.Store.Pin(ctx, file, u.cfg.Now())
-}
-
-// Unpin lets a version be pruned again, from the next run.
-func (u *Updater) Unpin(ctx context.Context, file string) error {
-	if err := u.checkInstalled(file); err != nil {
-		return err
-	}
-	return u.cfg.Store.Unpin(ctx, file)
-}
-
-// checkInstalled returns ErrNotInstalled unless the library has the file.
-func (u *Updater) checkInstalled(file string) error {
-	lib, err := u.cfg.Library.Read()
+	lib, z, err := u.installed(file)
 	if err != nil {
 		return err
 	}
-	if !slices.ContainsFunc(lib.Collections, func(b kiwix.Collection) bool { return filepath.Base(b.Path) == file }) {
-		return ErrNotInstalled
+	var others []string
+	for _, v := range lib.ZIMs {
+		if v.Pack() == z.Pack() && v.File() != file {
+			others = append(others, v.File())
+		}
 	}
-	return nil
+	if err := u.cfg.Store.Pin(ctx, file, others, u.cfg.Now()); err != nil {
+		return err
+	}
+	return u.libraryChanged(ctx)
+}
+
+// Unpin makes the latest version primary again, and lets this one be pruned
+// from the next run.
+func (u *Updater) Unpin(ctx context.Context, file string) error {
+	if _, _, err := u.installed(file); err != nil {
+		return err
+	}
+	if err := u.cfg.Store.Unpin(ctx, file); err != nil {
+		return err
+	}
+	return u.libraryChanged(ctx)
+}
+
+// installed finds a file in the library, or fails with ErrNotInstalled.
+func (u *Updater) installed(file string) (*kiwix.Library, kiwix.ZIM, error) {
+	lib, err := u.cfg.Library.Read()
+	if err != nil {
+		return nil, kiwix.ZIM{}, err
+	}
+	i := slices.IndexFunc(lib.ZIMs, func(z kiwix.ZIM) bool { return z.File() == file })
+	if i < 0 {
+		return nil, kiwix.ZIM{}, ErrNotInstalled
+	}
+	return lib, lib.ZIMs[i], nil
 }
 
 // DeleteVersion removes an installed version and its index. It refuses the
@@ -94,27 +111,22 @@ func (u *Updater) DeleteVersion(ctx context.Context, file string) error {
 		return err
 	}
 	defer unlock()
-	lib, err := u.cfg.Library.Read()
+	lib, b, err := u.installed(file)
 	if err != nil {
 		return err
 	}
-	idx := slices.IndexFunc(lib.Collections, func(b kiwix.Collection) bool { return filepath.Base(b.Path) == file })
-	if idx < 0 {
-		return ErrNotInstalled
-	}
-	b := lib.Collections[idx]
 	for _, p := range u.cfg.Settings.Get().Packs {
 		if p.Name != b.Name || p.Flavour != b.Flavour {
 			continue
 		}
-		versions := packCollections(lib, opds.Release{Name: p.Name, Flavour: p.Flavour, Lang: b.Language})
-		newest := slices.MaxFunc(versions, func(x, y kiwix.Collection) int { return strings.Compare(versionKey(x), versionKey(y)) })
+		versions := packVersions(lib, opds.Release{Name: p.Name, Flavour: p.Flavour, Lang: b.Language})
+		newest := slices.MaxFunc(versions, func(x, y kiwix.ZIM) int { return strings.Compare(versionKey(x), versionKey(y)) })
 		if newest.Path == b.Path {
 			return ErrNewest
 		}
 	}
 	ctx = context.WithoutCancel(ctx) // finish once started: library.xml, reload and files go together
-	if err := u.removeCollection(ctx, b); err != nil {
+	if err := u.removeVersion(ctx, b); err != nil {
 		return err
 	}
 	if err := u.cfg.Store.Unpin(ctx, file); err != nil {

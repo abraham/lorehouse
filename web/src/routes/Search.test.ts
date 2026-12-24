@@ -1,16 +1,16 @@
 import { expect, test } from 'vitest';
 import { userEvent } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
-import { library } from '../lib/collections.svelte';
+import { library } from '../lib/packs.svelte';
 import { prefs } from '../lib/prefs.svelte';
 import { navigate, route } from '../lib/router.svelte';
 import type { SearchHit } from '../lib/types';
 import { json, mockFetch, pending } from '../test/fetch';
-import { collectionFixture } from '../test/fixtures';
+import { packFixture } from '../test/fixtures';
 import Search from './Search.svelte';
 
 const hit = (n: number, over: Partial<SearchHit> = {}): SearchHit => ({
-  collection: 'knots_en_all',
+  pack: 'knots_en_all',
   title: `Knot ${n}`,
   path: `Knot_${n}`,
   snippet: `The <b>knot</b> number ${n}`,
@@ -31,12 +31,11 @@ const search = 'GET /api/v1/search';
 
 function loadLibrary() {
   library.set([
-    collectionFixture(),
-    collectionFixture({ id: 'id-old', collection: 'knots_en_all_2026-08', alias: '', latest: false }),
-    collectionFixture({
+    packFixture(),
+    packFixture({
       id: 'id-sail',
-      collection: 'sail_en_all_maxi_2026-09',
-      alias: 'sail_en_all_maxi',
+      pack: 'sail_en_all_maxi',
+      version: 'sail_en_all_maxi_2026-09',
       name: 'sail_en_all',
       title: 'Sail',
       flavour: 'maxi',
@@ -65,7 +64,7 @@ test('without a query it asks for one', async () => {
   const screen = await render(Search);
   await expect.element(screen.getByRole('heading', { name: 'Search' })).toBeVisible();
   await expect.element(screen.getByText('Type in the search box above.')).toBeVisible();
-  await expect.element(screen.getByRole('combobox', { name: 'Collection to search' })).not.toBeInTheDocument();
+  await expect.element(screen.getByRole('combobox', { name: 'Pack to search' })).not.toBeInTheDocument();
   expect(document.title).toBe('Search – Lorehouse');
   expect(f.calls).toHaveLength(0);
 });
@@ -81,15 +80,15 @@ test('waits for the library before searching', async () => {
   await expect.element(screen.getByText(/No results/)).not.toBeInTheDocument();
   loadLibrary();
   await expect.element(screen.getByRole('link', { name: 'Knot 1' })).toBeVisible();
-  expect(f.calls.map((c) => c.url)).toEqual(['/api/v1/search?q=knot&collection=sail_en_all_maxi&start=0&count=20']);
+  expect(f.calls.map((c) => c.url)).toEqual(['/api/v1/search?q=knot&pack=sail_en_all_maxi&start=0&count=20']);
 });
 
-test('searches the largest collection and lists its results', async () => {
+test('searches the largest pack and lists its results', async () => {
   const f = mockFetch({ [search]: results([hit(1), hit(2)]) });
   loadLibrary();
   navigate('/search?q=knot');
   const screen = await render(Search);
-  const select = screen.getByRole('combobox', { name: 'Collection to search' });
+  const select = screen.getByRole('combobox', { name: 'Pack to search' });
   await expect.element(select).toHaveValue('sail_en_all_maxi');
   expect([...(select.element() as HTMLSelectElement).options].map((o) => [o.value, o.text])).toEqual([
     ['knots_en_all', 'Knots'],
@@ -104,32 +103,32 @@ test('searches the largest collection and lists its results', async () => {
   expect(snippet?.textContent).toBe('knot');
   await expect.element(screen.getByRole('button', { name: 'More results' })).not.toBeInTheDocument();
   await expect.element(screen.getByText('Searching…')).not.toBeInTheDocument();
-  expect(f.calls[0].url).toBe('/api/v1/search?q=knot&collection=sail_en_all_maxi&start=0&count=20');
+  expect(f.calls[0].url).toBe('/api/v1/search?q=knot&pack=sail_en_all_maxi&start=0&count=20');
 });
 
-test('searches the default collection from preferences', async () => {
+test('searches the default pack from preferences', async () => {
   const f = mockFetch({ [search]: results([hit(1)]) });
   loadLibrary();
-  prefs.default_collection = 'knots_en_all';
+  prefs.default_pack = 'knots_en_all';
   navigate('/search?q=knot');
   await render(Search);
-  await expect.poll(() => f.calls[0]?.url).toBe('/api/v1/search?q=knot&collection=knots_en_all&start=0&count=20');
+  await expect.poll(() => f.calls[0]?.url).toBe('/api/v1/search?q=knot&pack=knots_en_all&start=0&count=20');
 });
 
-test('the collection in the URL wins, and choosing another searches it', async () => {
+test('the pack in the URL wins, and choosing another searches it', async () => {
   const f = mockFetch({ [search]: results([hit(1)]) });
   loadLibrary();
-  navigate('/search?q=knot&collection=knots_en_all');
+  navigate('/search?q=knot&pack=knots_en_all');
   const screen = await render(Search);
-  const select = screen.getByRole('combobox', { name: 'Collection to search' });
+  const select = screen.getByRole('combobox', { name: 'Pack to search' });
   await expect.element(select).toHaveValue('knots_en_all');
   await userEvent.selectOptions(select, 'sail_en_all_maxi');
-  expect(route.search).toBe('?q=knot&collection=sail_en_all_maxi');
+  expect(route.search).toBe('?q=knot&pack=sail_en_all_maxi');
   await expect
     .poll(() => f.calls.map((c) => c.url))
     .toEqual([
-      '/api/v1/search?q=knot&collection=knots_en_all&start=0&count=20',
-      '/api/v1/search?q=knot&collection=sail_en_all_maxi&start=0&count=20',
+      '/api/v1/search?q=knot&pack=knots_en_all&start=0&count=20',
+      '/api/v1/search?q=knot&pack=sail_en_all_maxi&start=0&count=20',
     ]);
 });
 
@@ -138,10 +137,10 @@ test('More results loads the next page and appends it', async () => {
   let next: (v: unknown) => void = () => {};
   const f = mockFetch({
     [search]: results(first, 21),
-    'GET /api/v1/search?q=knot&collection=knots_en_all&start=20&count=20': () => new Promise((r) => (next = r)),
+    'GET /api/v1/search?q=knot&pack=knots_en_all&start=20&count=20': () => new Promise((r) => (next = r)),
   });
   loadLibrary();
-  navigate('/search?q=knot&collection=knots_en_all');
+  navigate('/search?q=knot&pack=knots_en_all');
   const screen = await render(Search);
   const more = screen.getByRole('button', { name: 'More results' });
   await expect.element(screen.getByText('21 results')).toBeVisible();
@@ -159,11 +158,11 @@ test('More results loads the next page and appends it', async () => {
 test('a hit repeated on the next page is listed once, and paging goes on past it', async () => {
   const f = mockFetch({
     [search]: results([hit(1), hit(2), hit(2)], 45),
-    'GET /api/v1/search?q=knot&collection=knots_en_all&start=3&count=20': results([hit(2), hit(3)], 45),
-    'GET /api/v1/search?q=knot&collection=knots_en_all&start=5&count=20': results([], 45),
+    'GET /api/v1/search?q=knot&pack=knots_en_all&start=3&count=20': results([hit(2), hit(3)], 45),
+    'GET /api/v1/search?q=knot&pack=knots_en_all&start=5&count=20': results([], 45),
   });
   loadLibrary();
-  navigate('/search?q=knot&collection=knots_en_all');
+  navigate('/search?q=knot&pack=knots_en_all');
   const screen = await render(Search);
   const more = screen.getByRole('button', { name: 'More results' });
   await expect.element(screen.getByRole('link', { name: 'Knot 2' })).toBeVisible();
@@ -191,18 +190,18 @@ test('shows Searching… until the first answer', async () => {
   await expect.element(screen.getByText(/No results/)).not.toBeInTheDocument();
 });
 
-test('says when nothing matches, naming the collection', async () => {
+test('says when nothing matches, naming the pack', async () => {
   mockFetch({ [search]: results([]) });
   loadLibrary();
-  navigate('/search?q=zzz&collection=knots_en_all');
+  navigate('/search?q=zzz&pack=knots_en_all');
   const screen = await render(Search);
   await expect.element(screen.getByText('No results in Knots.')).toBeVisible();
 });
 
-test('names an unknown collection as given', async () => {
+test('names an unknown pack as given', async () => {
   mockFetch({ [search]: results([]) });
   loadLibrary();
-  navigate('/search?q=zzz&collection=mystery');
+  navigate('/search?q=zzz&pack=mystery');
   const screen = await render(Search);
   await expect.element(screen.getByText('No results in mystery.')).toBeVisible();
 });
@@ -219,10 +218,10 @@ test('a failed search says why', async () => {
 });
 
 test('a failed next page keeps the results, and trying again gets that page', async () => {
-  const nextPage = 'GET /api/v1/search?q=knot&collection=knots_en_all&start=1&count=20';
+  const nextPage = 'GET /api/v1/search?q=knot&pack=knots_en_all&start=1&count=20';
   const f = mockFetch({ [search]: results([hit(1)], 2), [nextPage]: json({ error: 'busy' }, 503) });
   loadLibrary();
-  navigate('/search?q=knot&collection=knots_en_all');
+  navigate('/search?q=knot&pack=knots_en_all');
   const screen = await render(Search);
   await screen.getByRole('button', { name: 'More results' }).click();
   await expect.element(screen.getByRole('alert')).toHaveTextContent('Couldn’t load the results: busy Try again');
@@ -246,18 +245,18 @@ test('a network failure says why', async () => {
 test('a new query cancels the last one, so its late answer is dropped', async () => {
   const late = slow();
   const f = mockFetch({
-    'GET /api/v1/search?q=old&collection=knots_en_all&start=0&count=20': late.response,
-    'GET /api/v1/search?q=new&collection=knots_en_all&start=0&count=20': pending,
-    'GET /api/v1/search?q=newest&collection=knots_en_all&start=0&count=20': results([hit(9)]),
+    'GET /api/v1/search?q=old&pack=knots_en_all&start=0&count=20': late.response,
+    'GET /api/v1/search?q=new&pack=knots_en_all&start=0&count=20': pending,
+    'GET /api/v1/search?q=newest&pack=knots_en_all&start=0&count=20': results([hit(9)]),
   });
   loadLibrary();
-  navigate('/search?q=old&collection=knots_en_all');
+  navigate('/search?q=old&pack=knots_en_all');
   const screen = await render(Search);
   await expect.poll(() => f.calls).toHaveLength(1);
-  navigate('/search?q=new&collection=knots_en_all');
+  navigate('/search?q=new&pack=knots_en_all');
   await expect.poll(() => f.calls).toHaveLength(2);
   late.finish(results([hit(1)]));
-  navigate('/search?q=newest&collection=knots_en_all');
+  navigate('/search?q=newest&pack=knots_en_all');
   await expect.element(screen.getByRole('link', { name: 'Knot 9' })).toBeVisible();
   await expect.element(screen.getByRole('link', { name: 'Knot 1' })).not.toBeInTheDocument();
   await expect.element(screen.getByRole('alert')).not.toBeInTheDocument();
@@ -285,14 +284,14 @@ test('↑ and ↓ move between results', async () => {
   await expect.element(two).toHaveFocus();
 });
 
-test('says why there is no collection to search', async () => {
+test('says why there is no pack to search', async () => {
   mockFetch();
   navigate('/search?q=knot');
   library.fail(new Error('down'));
   const screen = await render(Search);
-  await expect.element(screen.getByRole('alert')).toHaveTextContent('Couldn’t load the collections: down Try again');
+  await expect.element(screen.getByRole('alert')).toHaveTextContent('Couldn’t load the packs: down Try again');
   library.set([]);
-  await expect.element(screen.getByText('No collections are installed yet.')).toBeVisible();
+  await expect.element(screen.getByText('No packs are installed yet.')).toBeVisible();
   await expect.element(screen.getByText(/No results/)).not.toBeInTheDocument();
 });
 

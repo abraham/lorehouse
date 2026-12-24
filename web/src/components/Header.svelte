@@ -20,9 +20,7 @@
 
 <header>
   <a class="brand" href="/">Lorehouse</a>
-  <a class="collections" href="/collections" aria-current={route.path === '/collections' ? 'page' : undefined}>
-    Collections
-  </a>
+  <a class="library" href="/packs" aria-current={route.path === '/packs' ? 'page' : undefined}>Library</a>
   {#if route.path !== '/'}
     <div class="search"><SearchBox value={query} /></div>
   {/if}
@@ -77,14 +75,14 @@
     color: var(--fg);
   }
 
-  .collections {
+  .library {
     color: var(--muted);
     font-weight: 600;
     text-decoration: none;
   }
 
-  .collections:hover,
-  .collections[aria-current='page'] {
+  .library:hover,
+  .library[aria-current='page'] {
     color: var(--fg);
   }
 

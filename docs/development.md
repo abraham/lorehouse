@@ -193,12 +193,13 @@ security), and a ruleset on `main` that requires `ci-required`.
 - `internal/kiwix`:
   - `Supervisor` runs `kiwix-serve` on `127.0.0.1:8081` under `/kiwix`, restarts it with backoff, and reloads it with SIGHUP.
   - `Manager` wraps `kiwix-manage` and reconciles `/data/zim` with `library.xml` at startup.
-  - `Proxy` forwards only allowlisted `/kiwix/` routes, strips credentials and sandboxes every response.
+  - `Proxy` forwards only allowlisted `/kiwix/` routes to primary editions, strips credentials and sandboxes every response.
   - `Client` speaks kiwix-serve's HTTP API (raw entries, full-text search, suggestions, random articles, the catalog).
     Everything else that talks to kiwix-serve goes through it, so its routes and formats are known in this package
     only.
-  - `Catalog` resolves undated collection names (such as `wikipedia_en_all_maxi`) to the newest dated version. kiwix-serve's
-    own `-z` aliases pick an arbitrary version, so they aren't used.
+  - A `ZIM` is one installed version of a `Pack`. `Catalog` resolves a pack (such as `wikipedia_en_all_maxi`) to its
+    primary edition, the only version users can reach: the pinned one, or else the latest. kiwix-serve's own `-z`
+    aliases pick an arbitrary version, so they aren't used.
 - `internal/auth`: OIDC sign-in (code flow with PKCE), per-attempt signed login cookies, server-side sessions, the
   12-hour admin step-up, CSRF checks, page and API guards, RP-initiated and back-channel logout. `internal/auth/authtest`
   is a fake OIDC provider for tests.
@@ -208,10 +209,11 @@ security), and a ruleset on `main` that requires `ci-required`.
   listeners.
 - `internal/updater`: the scheduled updater. Finds each pack's newest release, downloads with resumable SHA-256
   checkpoints, mirror failover, a bandwidth cap and quiet hours, registers the new version, reloads kiwix-serve and
-  prunes old versions. It owns pins (`Pin`/`Unpin`), which protect versions from pruning. A file lock keeps runs
+  prunes old versions. It owns pins (`Pin`/`Unpin`), one per pack, which set the primary edition and
+  protect it from pruning. A file lock keeps runs
   exclusive.
 - `internal/opds`: the Kiwix online library (library.kiwix.org): the newest release of a pack, the metalinks that
-  list its size, checksum and mirrors, and catalog browsing for Settings → Packs.
+  list its size, checksum and mirrors, and catalog browsing for Settings → Library → Add pack.
 - `internal/disk`: free and total space of a filesystem (`statfs`).
 - `internal/notify`: ntfy, webhook and Healthchecks.io notifications.
 - `internal/zim`: a minimal reader of ZIM directories (header, MIME types, paths, titles, redirects); it never
@@ -221,7 +223,7 @@ security), and a ruleset on `main` that requires `ci-required`.
   Queries try exact prefixes, then a Levenshtein prefix automaton (1 typo from 4 letters, 2 from 8), and read titles
   back from the ZIM. `Manager` opens indexes as the library changes, builds missing ones, and is the only code that
   creates or deletes index files (the updater calls its `Build` and `Remove`).
-- `internal/content`: the `/api/v1` content API (collections, suggest, search, article, random), article cleaning
+- `internal/content`: the `/api/v1` content API (packs, suggest, search, article, random), article cleaning
   (MediaWiki and generic pages; bluemonday, html-to-markdown), its cache, the OpenAPI spec and `/opensearch.xml`.
 - `internal/realip`, `internal/ratelimit`, `internal/metrics`: trusted-proxy client IPs, token buckets per key in a
   bounded LRU (per IP, IPv6 by /64, for routes and MCP; per user for `/api/me`), and Prometheus collectors on a
@@ -238,11 +240,11 @@ security), and a ruleset on `main` that requires `ci-required`.
 - `internal/ui`: the embedded SPA (or a placeholder without `-tags embedui`).
 - `web/`: the Vite + TypeScript + Svelte app, with no router or UI library:
   - `src/lib/`: the API client and types (hand-written from `internal/content/openapi.json`, as `openapi-typescript`
-    doesn't support TypeScript 6 yet), routing, the session and CSRF writes, preferences and the collection list;
+    doesn't support TypeScript 6 yet), routing, the session and CSRF writes, preferences and the installed packs;
   - `src/lib/remote.svelte.ts`: the state of everything asynchronous (see Conventions), which
     `src/components/RemoteContent.svelte` and `ActionStatus.svelte` show;
-  - `src/routes/`: home, search, the collection list (`/collections`), the API page (`/developers`, linked from the
-    footer), the reader (`/wiki/{collection}` is a collection's main page), and the
+  - `src/routes/`: home, search, the installed packs (`/packs`, **Library** in the header), the API page (`/developers`, linked from the
+    footer), the reader (`/wiki/{pack}` is a pack's main page), and the
     lazily loaded My library (`routes/me/`) and Settings chunks;
   - `src/test/`: helpers for the unit tests, which sit next to the files they test (`*.test.ts`);
   - `e2e/`: the Playwright suite.

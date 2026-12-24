@@ -29,7 +29,7 @@ func TestManager(t *testing.T) {
 	m := &Manager{Dir: idxDir, ZimDir: zimDir, Log: slog.New(slog.DiscardHandler)}
 	defer m.Close()
 
-	// Leftovers: an index of a deleted collection, a temp file, and a stale index for b.
+	// Leftovers: an index of a deleted version, a temp file, and a stale index for b.
 	for _, n := range []string{"gone_2025-01.titles", "a_2026-01.titles.tmp", ".titleindex-sort-1"} {
 		_ = os.WriteFile(filepath.Join(idxDir, n), []byte("x"), 0o644)
 	}
@@ -39,7 +39,7 @@ func TestManager(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	m.Sync(&kiwix.Library{Collections: []kiwix.Collection{{Path: a}, {Path: b}}})
+	m.Sync(&kiwix.Library{ZIMs: []kiwix.ZIM{{Path: a}, {Path: b}}})
 	if m.Get("a_2026-01") != nil || m.Get("b_2026-01") != nil {
 		t.Fatal("opened an index that doesn't exist yet or is stale")
 	}
@@ -62,9 +62,9 @@ func TestManager(t *testing.T) {
 		t.Error("index of an unregistered ZIM in the ZIM directory was removed")
 	}
 
-	// Removing a collection closes its index; adding c opens the prebuilt one.
+	// Removing a version closes its index; adding c opens the prebuilt one.
 	old := m.Get("a_2026-01")
-	m.Sync(&kiwix.Library{Collections: []kiwix.Collection{{Path: b}, {Path: c}}})
+	m.Sync(&kiwix.Library{ZIMs: []kiwix.ZIM{{Path: b}, {Path: c}}})
 	if m.Get("a_2026-01") != nil || m.Get("c_2026-01") == nil {
 		t.Error("sync didn't swap indexes")
 	}
@@ -77,7 +77,7 @@ func TestRunRebuildsQueuedIndexes(t *testing.T) {
 	zimtest.Write(t, zp, entries(), zimtest.Options{UUID: [16]byte{1}})
 	m := &Manager{Dir: dir, Log: slog.New(slog.DiscardHandler)}
 	defer m.Close()
-	m.Sync(&kiwix.Library{Collections: []kiwix.Collection{{Path: zp}}})
+	m.Sync(&kiwix.Library{ZIMs: []kiwix.ZIM{{Path: zp}}})
 
 	ctx, cancel := context.WithCancel(t.Context())
 	var run sync.WaitGroup
@@ -136,7 +136,7 @@ func TestRemoveDeletesAnIndex(t *testing.T) {
 	zimtest.Write(t, zp, entries(), zimtest.Options{UUID: [16]byte{1}})
 	m := &Manager{Dir: dir, Log: slog.New(slog.DiscardHandler)}
 	defer m.Close()
-	m.Sync(&kiwix.Library{Collections: []kiwix.Collection{{Path: zp}}})
+	m.Sync(&kiwix.Library{ZIMs: []kiwix.ZIM{{Path: zp}}})
 	m.Reconcile(t.Context())
 	x := m.Get("a_2026-01")
 	if x == nil {
@@ -163,6 +163,6 @@ func TestRemoveDeletesAnIndex(t *testing.T) {
 		t.Errorf("removed index: %v, want ErrClosed", err)
 	}
 	if err := m.Remove(filepath.Join(dir, "never_2026-01.zim")); err != nil {
-		t.Errorf("removing a collection without an index: %v", err)
+		t.Errorf("removing a version without an index: %v", err)
 	}
 }

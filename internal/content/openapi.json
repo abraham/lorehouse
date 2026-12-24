@@ -3,7 +3,7 @@
   "info": {
     "title": "Lorehouse content API",
     "version": "1",
-    "description": "Public, read-only access to the installed Kiwix packs. Wherever a collection is named, either a dated name (wikipedia_en_all_maxi_2026-08) or its undated alias (wikipedia_en_all_maxi, the newest version) works. Responses for dated collections never change. CORS is open to every origin, without credentials.",
+    "description": "Public, read-only access to the installed Kiwix packs. A pack, such as wikipedia_en_all_maxi, is served in its primary edition: the latest version installed, or the one an admin pinned. The dated name of that version (wikipedia_en_all_maxi_2026-08) works wherever a pack is named, and its responses never change; other versions answer 404. CORS is open to every origin, without credentials.",
     "license": {
       "name": "MIT",
       "identifier": "MIT"
@@ -15,23 +15,23 @@
     }
   ],
   "paths": {
-    "/collections": {
+    "/packs": {
       "get": {
-        "operationId": "listCollections",
-        "summary": "Installed collections, every version, newest first within each pack",
+        "operationId": "listPacks",
+        "summary": "Installed packs, sorted by name",
         "responses": {
           "200": {
-            "description": "Collections",
+            "description": "Packs",
             "content": {
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": ["collections"],
+                  "required": ["packs"],
                   "properties": {
-                    "collections": {
+                    "packs": {
                       "type": "array",
                       "items": {
-                        "$ref": "#/components/schemas/Collection"
+                        "$ref": "#/components/schemas/Pack"
                       }
                     }
                   }
@@ -46,7 +46,7 @@
       "get": {
         "operationId": "suggest",
         "summary": "Titles starting with q, tolerating typos in longer queries",
-        "description": "Exact prefix matches come first, then (from 4 characters, when there aren't enough) matches within one edit, or two from 8 characters. Each article appears once, even when several redirects match. Collections whose title index isn't built yet fall back to kiwix-serve's suggestions. Rate limited with SUGGEST_RATE. If that fallback fails for a collection, the collection is skipped; 503 or 502 only when no collection could answer.",
+        "description": "Exact prefix matches come first, then (from 4 characters, when there aren't enough) matches within one edit, or two from 8 characters. Each article appears once, even when several redirects match. Packs whose title index isn't built yet fall back to kiwix-serve's suggestions. Rate limited with SUGGEST_RATE. If that fallback fails for a pack, the pack is skipped; 503 or 502 only when no pack could answer.",
         "parameters": [
           {
             "name": "q",
@@ -57,7 +57,7 @@
             }
           },
           {
-            "$ref": "#/components/parameters/Collections"
+            "$ref": "#/components/parameters/Packs"
           },
           {
             "name": "limit",
@@ -131,7 +131,7 @@
       "get": {
         "operationId": "search",
         "summary": "Full-text search",
-        "description": "kiwix-serve searches several collections only when they share a language, and at most SEARCH_LIMIT of them. Without collection, the newest version of every pack in lang is searched; the request fails with 400 when those collections span several languages (send lang or collection) or are more than SEARCH_LIMIT (send collection). Rate limited with SEARCH_RATE.",
+        "description": "kiwix-serve searches several packs only when they share a language, and at most SEARCH_LIMIT of them. Without pack, every pack in lang is searched; the request fails with 400 when those packs span several languages (send lang or pack) or are more than SEARCH_LIMIT (send pack). Rate limited with SEARCH_RATE.",
         "parameters": [
           {
             "name": "q",
@@ -142,7 +142,7 @@
             }
           },
           {
-            "$ref": "#/components/parameters/Collections"
+            "$ref": "#/components/parameters/Packs"
           },
           {
             "name": "lang",
@@ -201,14 +201,14 @@
         }
       }
     },
-    "/article/{collection}/{path}": {
+    "/article/{pack}/{path}": {
       "get": {
         "operationId": "getArticle",
         "summary": "A cleaned article",
-        "description": "Redirects are followed (see redirected_from). Links point at /wiki/{collection}/{path} and images at /kiwix/raw/. The HTML is sanitized. Responses carry an ETag and, for dated collections, Cache-Control: immutable. Paths with . or .. segments are rejected with 400. If-None-Match is answered without fetching the article.",
+        "description": "Redirects are followed (see redirected_from). Links point at /wiki/{pack}/{path} and images at /kiwix/raw/. The HTML is sanitized. Responses carry an ETag and, for dated names, Cache-Control: immutable. Paths with . or .. segments are rejected with 400. If-None-Match is answered without fetching the article.",
         "parameters": [
           {
-            "name": "collection",
+            "name": "pack",
             "in": "path",
             "required": true,
             "schema": {
@@ -219,7 +219,7 @@
             "name": "path",
             "in": "path",
             "required": true,
-            "description": "The article's path in the ZIM, which may contain slashes. Empty (/article/{collection}/) for the collection's main page.",
+            "description": "The article's path in the ZIM, which may contain slashes. Empty (/article/{pack}/) for the pack's main page.",
             "schema": {
               "type": "string"
             }
@@ -285,10 +285,10 @@
       "get": {
         "operationId": "random",
         "summary": "A random article",
-        "description": "Without collection, a current collection is picked in proportion to its article count. Rate limited with SEARCH_RATE.",
+        "description": "Without pack, one is picked in proportion to its article count. Rate limited with SEARCH_RATE.",
         "parameters": [
           {
-            "name": "collection",
+            "name": "pack",
             "in": "query",
             "schema": {
               "type": "string"
@@ -324,10 +324,10 @@
   },
   "components": {
     "parameters": {
-      "Collections": {
-        "name": "collection",
+      "Packs": {
+        "name": "pack",
         "in": "query",
-        "description": "Repeat to use several collections. Default: the newest version of every pack.",
+        "description": "Repeat to use several packs. Default: every pack.",
         "schema": {
           "type": "array",
           "items": {
@@ -373,12 +373,12 @@
       }
     },
     "schemas": {
-      "Collection": {
+      "Pack": {
         "type": "object",
         "required": [
           "id",
-          "collection",
-          "alias",
+          "pack",
+          "version",
           "name",
           "title",
           "language",
@@ -386,7 +386,6 @@
           "article_count",
           "media_count",
           "size_bytes",
-          "latest",
           "title_index"
         ],
         "properties": {
@@ -394,17 +393,17 @@
             "type": "string",
             "description": "UUID"
           },
-          "collection": {
+          "pack": {
             "type": "string",
-            "description": "Dated name, e.g. wikipedia_en_all_maxi_2026-08"
+            "description": "Undated name, e.g. wikipedia_en_all_maxi"
           },
-          "alias": {
+          "version": {
             "type": "string",
-            "description": "Undated name, empty unless this is the newest version"
+            "description": "The primary edition, e.g. wikipedia_en_all_maxi_2026-08"
           },
           "name": {
             "type": "string",
-            "description": "ZIM Name metadata, shared by every version"
+            "description": "ZIM Name metadata, without the flavour"
           },
           "title": {
             "type": "string"
@@ -443,9 +442,6 @@
           "size_bytes": {
             "type": "integer"
           },
-          "latest": {
-            "type": "boolean"
-          },
           "title_index": {
             "type": "boolean",
             "description": "Typo-tolerant suggestions are ready"
@@ -454,9 +450,9 @@
       },
       "Suggestion": {
         "type": "object",
-        "required": ["collection", "title", "path", "url"],
+        "required": ["pack", "title", "path", "url"],
         "properties": {
-          "collection": {
+          "pack": {
             "type": "string"
           },
           "title": {
@@ -495,9 +491,9 @@
             "type": "array",
             "items": {
               "type": "object",
-              "required": ["collection", "title", "path", "snippet", "word_count", "url"],
+              "required": ["pack", "title", "path", "snippet", "word_count", "url"],
               "properties": {
-                "collection": {
+                "pack": {
                   "type": "string"
                 },
                 "title": {
@@ -523,15 +519,15 @@
       },
       "Article": {
         "type": "object",
-        "required": ["collection", "version", "path", "url", "title", "lead", "toc", "html"],
+        "required": ["pack", "version", "path", "url", "title", "lead", "toc", "html"],
         "properties": {
-          "collection": {
+          "pack": {
             "type": "string",
-            "description": "As requested"
+            "description": "Undated name"
           },
           "version": {
             "type": "string",
-            "description": "The dated collection it resolved to"
+            "description": "The version it was read in"
           },
           "path": {
             "type": "string"
@@ -596,9 +592,9 @@
       },
       "ArticleRef": {
         "type": "object",
-        "required": ["collection", "title", "path", "url"],
+        "required": ["pack", "title", "path", "url"],
         "properties": {
-          "collection": {
+          "pack": {
             "type": "string"
           },
           "title": {

@@ -21,10 +21,10 @@ var openAPI []byte
 // origins without credentials.
 func (s *Service) Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /api/v1/collections", s.handleCollections)
+	mux.HandleFunc("GET /api/v1/packs", s.handlePacks)
 	mux.HandleFunc("GET /api/v1/suggest", s.handleSuggest)
 	mux.HandleFunc("GET /api/v1/search", s.handleSearch)
-	mux.HandleFunc("GET /api/v1/article/{collection}/{path...}", s.handleArticle)
+	mux.HandleFunc("GET /api/v1/article/{pack}/{path...}", s.handleArticle)
 	mux.HandleFunc("GET /api/v1/random", s.handleRandom)
 	mux.HandleFunc("GET /api/v1/openapi.json", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -53,13 +53,9 @@ func (s *Service) Handler() http.Handler {
 	})
 }
 
-func (s *Service) handleCollections(w http.ResponseWriter, _ *http.Request) {
-	collections := s.Collections()
-	if collections == nil {
-		collections = []CollectionInfo{}
-	}
+func (s *Service) handlePacks(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Cache-Control", "no-cache")
-	httpjson.Write(w, http.StatusOK, map[string]any{"collections": collections})
+	httpjson.Write(w, http.StatusOK, map[string]any{"packs": s.Packs()})
 }
 
 func (s *Service) handleSuggest(w http.ResponseWriter, r *http.Request) {
@@ -69,7 +65,7 @@ func (s *Service) handleSuggest(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	res, err := s.Suggest(r.Context(), q.Get("q"), q["collection"], limit)
+	res, err := s.Suggest(r.Context(), q.Get("q"), q["pack"], limit)
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -101,7 +97,7 @@ func (s *Service) handleSearch(w http.ResponseWriter, r *http.Request) {
 		var count int
 		if count, err = intParam(q.Get("count"), 20); err == nil {
 			var res SearchResults
-			if res, err = s.Search(r.Context(), q.Get("q"), q["collection"], q.Get("lang"), start, count); err == nil {
+			if res, err = s.Search(r.Context(), q.Get("q"), q["pack"], q.Get("lang"), start, count); err == nil {
 				w.Header().Set("Cache-Control", "public, max-age=60")
 				httpjson.Write(w, http.StatusOK, res)
 				return
@@ -121,27 +117,27 @@ func (s *Service) handleArticle(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, httpjson.Errorf(http.StatusBadRequest, "format must be json, markdown or html"))
 		return
 	}
-	collection, path := r.PathValue("collection"), r.PathValue("path")
+	pack, path := r.PathValue("pack"), r.PathValue("path")
 	// Everything the ETag depends on is known before fetching, so a
 	// revalidation never touches kiwix-serve.
-	target, err := s.articleTarget(collection, path)
+	target, err := s.articleTarget(pack, path)
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	tag := etag(target.name, target.dated, path, format, sec)
+	tag := etag(target.Primary.URLName(), path, format, sec)
 	h := w.Header()
 	h.Set("ETag", tag)
-	if target.name == target.dated {
-		h.Set("Cache-Control", "public, max-age=31536000, immutable")
-	} else {
+	if pack == target.Name {
 		h.Set("Cache-Control", "public, max-age=60")
+	} else { // a dated name: always the same version
+		h.Set("Cache-Control", "public, max-age=31536000, immutable")
 	}
 	if etagMatches(r.Header.Get("If-None-Match"), tag) {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
-	a, err := s.Article(r.Context(), collection, path)
+	a, err := s.Article(r.Context(), pack, path)
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -185,7 +181,7 @@ func (s *Service) handleArticle(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) handleRandom(w http.ResponseWriter, r *http.Request) {
-	res, err := s.Random(r.Context(), r.URL.Query().Get("collection"))
+	res, err := s.Random(r.Context(), r.URL.Query().Get("pack"))
 	if err != nil {
 		s.fail(w, r, err)
 		return

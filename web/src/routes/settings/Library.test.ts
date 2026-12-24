@@ -1,30 +1,32 @@
 import { beforeEach, expect, test, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
 import { session } from '../../lib/session.svelte';
-import { json, mockFetch, pending } from '../../test/fetch';
+import { library } from '../../lib/packs.svelte';
+import { json, mockFetch, pending, type Call } from '../../test/fetch';
 import { resetAdmin } from '../../test/admin';
-import { adminCollectionFixture, meFixture, settingsFixture, statusFixture } from '../../test/fixtures';
+import { meFixture, packFixture, settingsFixture, statusFixture, versionFixture } from '../../test/fixtures';
 import Library from './Library.svelte';
-import { admin, type AdminCollection } from './state.svelte';
+import { admin, type InstalledVersion, type Settings } from './state.svelte';
 
 beforeEach(() => {
   resetAdmin();
   session.set(meFixture({ is_admin: true }));
 });
 
-const latest = adminCollectionFixture();
-const old = adminCollectionFixture({
-  collection: 'knots_en_all_2026-08',
+const latest = versionFixture();
+const old = versionFixture({
+  version: 'knots_en_all_2026-08',
   file: 'knots en_all_2026-08.zim',
   date: '2026-08-01',
   latest: false,
-  pinned: true,
+  primary: false,
   index: 'missing',
   size_bytes: 2_500_000,
   article_count: 12_345,
 });
-const ropes = adminCollectionFixture({
-  collection: 'ropes_fr_maxi_2026-10',
+const ropes = versionFixture({
+  pack: 'ropes_fr_maxi',
+  version: 'ropes_fr_maxi_2026-10',
   file: 'ropes_fr_maxi_2026-10.zim',
   name: 'ropes_fr',
   title: 'Cordes',
@@ -34,18 +36,21 @@ const ropes = adminCollectionFixture({
   index: 'building',
 });
 
-function setup(collections: AdminCollection[], routes: Record<string, unknown> = {}) {
-  admin.status.set(statusFixture({ collections }));
+function setup(versions: InstalledVersion[], routes: Record<string, unknown> = {}) {
+  admin.status.set(statusFixture({ versions }));
   admin.settings.set(settingsFixture());
-  const f = mockFetch({ 'GET /api/admin/status': statusFixture({ collections }), ...routes });
+  const f = mockFetch({
+    'GET /api/admin/status': statusFixture({ versions }),
+    'GET /api/v1/packs': { packs: [] },
+    ...routes,
+  });
   return { f, screen: render(Library) };
 }
 
 test('versions grouped by pack', async () => {
   const screen = await setup([latest, old, ropes]).screen;
-  const sections = screen.getByRole('heading', { level: 2 });
-  expect(sections.elements().map((h) => h.textContent?.replace(/\s+/g, ' ').trim())).toEqual([
-    'Retention',
+  const headings = screen.getByRole('heading', { level: 3 });
+  expect(headings.elements().map((h) => h.textContent?.replace(/\s+/g, ' ').trim())).toEqual([
     'Knots eng updated automatically',
     'Cordes fra maxi',
   ]);
@@ -56,13 +61,11 @@ test('versions grouped by pack', async () => {
   expect([...lastHeaders].map((th) => th.textContent)).toEqual(['Actions', 'Actions']);
   await expect
     .element(rows.nth(1).getByRole('cell').nth(0))
-    .toHaveTextContent('2026-10-01 newest knots_en_all_2026-10.zim');
+    .toHaveTextContent('2026-10-01 primary latest knots_en_all_2026-10.zim');
   await expect.element(rows.nth(1).getByRole('cell').nth(1)).toHaveTextContent('1.0 MB');
   await expect.element(rows.nth(1).getByRole('cell').nth(3)).toHaveTextContent('ready');
   await expect.element(rows.nth(1).getByText('ready')).toHaveClass('badge good');
-  await expect
-    .element(rows.nth(2).getByRole('cell').nth(0))
-    .toHaveTextContent('2026-08-01 pinned knots en_all_2026-08.zim');
+  await expect.element(rows.nth(2).getByRole('cell').nth(0)).toHaveTextContent('2026-08-01 knots en_all_2026-08.zim');
   await expect.element(rows.nth(2).getByRole('cell').nth(1)).toHaveTextContent('2.5 MB');
   await expect.element(rows.nth(2).getByRole('cell').nth(2)).toHaveTextContent((12_345).toLocaleString());
   await expect.element(rows.nth(2).getByText('missing')).toHaveClass('badge bad');
@@ -71,11 +74,11 @@ test('versions grouped by pack', async () => {
 
 test('the title index being built shows its progress', async () => {
   const screen = await setup([latest, ropes]).screen;
-  admin.index = { collection: ropes.collection, progress: 0.426 };
+  admin.index = { version: ropes.version, progress: 0.426 };
   await expect.element(screen.getByText('building 43%')).toBeVisible();
 });
 
-test('the newest version of a configured pack can’t be deleted', async () => {
+test('the latest version of a pack that’s kept up to date can’t be deleted', async () => {
   const screen = await setup([latest, old, ropes]).screen;
   const rows = screen.getByRole('row');
   expect(rows.nth(1).getByRole('button', { name: 'Delete' }).elements()).toHaveLength(0);
@@ -83,19 +86,31 @@ test('the newest version of a configured pack can’t be deleted', async () => {
   await expect.element(rows.nth(4).getByRole('button', { name: 'Delete' })).toBeVisible();
 });
 
-test('pinning and unpinning', async () => {
-  const pin = `POST /api/admin/versions/${latest.file}/pin`;
-  const unpin = `POST /api/admin/versions/${encodeURIComponent(old.file)}/unpin`;
-  const { f, screen } = setup([latest, old], { [pin]: json(null, 204), [unpin]: json(null, 204) });
+test('pinning changes the primary edition, here and for readers', async () => {
+  const file = encodeURIComponent(old.file);
+  let pinned = false;
+  const now = () => [
+    { ...latest, primary: !pinned },
+    { ...old, primary: pinned, pinned },
+  ];
+  const { f, screen } = setup(now(), {
+    [`POST /api/admin/versions/${file}/pin`]: () => ((pinned = true), json({ pinned })),
+    [`POST /api/admin/versions/${file}/unpin`]: () => ((pinned = false), json({ pinned })),
+    'GET /api/admin/status': () => statusFixture({ versions: now() }),
+    'GET /api/v1/packs': () => ({ packs: [packFixture({ version: pinned ? old.version : latest.version })] }),
+  });
   const s = await screen;
-  const rows = s.getByRole('row');
-  await rows.nth(1).getByRole('button', { name: 'Pin' }).click();
-  await expect.element(s.getByRole('status')).toHaveTextContent('Pinned.');
-  expect(f.to('POST', `/api/admin/versions/${latest.file}/pin`)[0].headers['x-csrf-token']).toBe('csrf-1');
-  await expect.poll(() => f.to('GET', '/api/admin/status')).toHaveLength(1);
-  await rows.nth(2).getByRole('button', { name: 'Unpin' }).click();
-  await expect.element(s.getByRole('status')).toHaveTextContent('Unpinned.');
-  expect(f.to('POST', `/api/admin/versions/${encodeURIComponent(old.file)}/unpin`)).toHaveLength(1);
+  const row = s.getByRole('row').nth(2);
+  await row.getByRole('button', { name: 'Pin' }).click();
+  await expect.element(s.getByRole('status')).toHaveTextContent('Pinned. Users now see knots_en_all_2026-08.');
+  expect(f.to('POST', `/api/admin/versions/${file}/pin`)[0].headers['x-csrf-token']).toBe('csrf-1');
+  await expect.element(row.getByRole('cell').first()).toHaveTextContent(`2026-08-01 primary pinned ${old.file}`);
+  await expect.poll(() => library.data?.[0].version).toBe('knots_en_all_2026-08');
+  await row.getByRole('button', { name: 'Unpin' }).click();
+  await expect.element(s.getByRole('status')).toHaveTextContent('Unpinned knots_en_all_2026-08.');
+  await expect
+    .element(s.getByRole('row').nth(1).getByRole('cell').first())
+    .toHaveTextContent(`2026-10-01 primary latest ${latest.file}`);
 });
 
 test('rebuilding the title index', async () => {
@@ -115,12 +130,65 @@ test('deleting a version asks first', async () => {
   const s = await screen;
   const del = s.getByRole('button', { name: 'Delete' });
   await del.click();
-  expect(confirm).toHaveBeenCalledWith(`Delete ${old.file}? Bookmarks to it open the newest version instead.`);
+  expect(confirm).toHaveBeenCalledWith(`Delete ${old.file}? Users don’t see this version.`);
   expect(f.to('DELETE', path)).toHaveLength(0);
   confirm.mockReturnValue(true);
   await del.click();
   await expect.element(s.getByRole('status')).toHaveTextContent(`Deleted ${old.file}.`);
   expect(f.to('DELETE', path)).toHaveLength(1);
+});
+
+test('deleting what users see says what they get instead', async () => {
+  const confirm = vi.fn(() => false);
+  vi.stubGlobal('confirm', confirm);
+  const s = await setup([{ ...latest, primary: false }, { ...old, primary: true, pinned: true }, ropes]).screen;
+  const del = s.getByRole('button', { name: 'Delete' });
+  await del.nth(0).click();
+  expect(confirm).toHaveBeenLastCalledWith(
+    `Delete ${old.file}? Users see this version now; they’ll get the latest of the others.`,
+  );
+  await del.nth(1).click();
+  expect(confirm).toHaveBeenLastCalledWith(`Delete ${ropes.file}? It’s the only version, so users lose Cordes.`);
+});
+
+test('stopping a pack’s updates asks first, and keeps the other packs', async () => {
+  const confirm = vi.fn(() => false);
+  vi.stubGlobal('confirm', confirm);
+  const { f, screen } = setup([latest, ropes], {
+    'PUT /api/admin/settings': (call: Call) => settingsFixture(call.body as Partial<Settings>),
+  });
+  const other = { name: 'knots_en_all', flavour: 'nopic' };
+  admin.settings.set(settingsFixture({ packs: [{ name: 'knots_en_all', flavour: '' }, other] }));
+  const s = await screen;
+  const stop = s.getByRole('button', { name: 'Stop updating' });
+  expect(stop.elements()).toHaveLength(1); // not for a pack that isn’t updated
+  await stop.click();
+  expect(confirm).toHaveBeenCalledWith('Stop updating Knots? Installed versions stay until you delete them.');
+  expect(f.to('PUT', '/api/admin/settings')).toHaveLength(0);
+  confirm.mockReturnValue(true);
+  await stop.click();
+  await expect.element(s.getByRole('status')).toHaveTextContent('Knots won’t be updated any more.');
+  expect(f.to('PUT', '/api/admin/settings')[0].body).toEqual({ packs: [other] });
+});
+
+test('updates can’t be stopped until the settings load', async () => {
+  const { screen } = setup([latest]);
+  admin.settings.reset();
+  await expect.element((await screen).getByRole('button', { name: 'Stop updating' })).toBeDisabled();
+});
+
+test('a pack waiting for its first download is listed, and can be removed', async () => {
+  vi.stubGlobal('confirm', () => true);
+  const { f, screen } = setup([ropes], {
+    'PUT /api/admin/settings': (call: Call) => settingsFixture(call.body as Partial<Settings>),
+  });
+  const s = await screen; // the settings have knots_en_all, which isn’t installed
+  await expect.element(s.getByRole('heading', { name: 'knots_en_all' })).toBeVisible();
+  await expect.element(s.getByText(/Not downloaded yet/)).toBeVisible();
+  await s.getByRole('button', { name: 'Remove' }).click();
+  await expect.element(s.getByRole('status')).toHaveTextContent('knots_en_all removed.');
+  expect(f.to('PUT', '/api/admin/settings')[0].body).toEqual({ packs: [] });
+  await expect.element(s.getByText(/Not downloaded yet/)).not.toBeInTheDocument();
 });
 
 test('deleting during an update says why it can’t, without asking', async () => {
@@ -140,7 +208,7 @@ test('deleting during an update says why it can’t, without asking', async () =
 test('a refused delete far down the list shows why in view', async () => {
   vi.stubGlobal('confirm', () => true);
   const many = Array.from({ length: 40 }, (_, i) =>
-    adminCollectionFixture({ collection: `p${i}`, file: `p${i}.zim`, name: `p${i}`, configured: false }),
+    versionFixture({ pack: `p${i}`, version: `p${i}`, file: `p${i}.zim`, name: `p${i}`, configured: false }),
   );
   const error = "an update is running; try again when it's done";
   const { screen } = setup(many, { 'DELETE /api/admin/versions/p20.zim': json({ error }, 409) });
@@ -177,21 +245,23 @@ test('a failure that isn’t an Error, cleared by the next action', async () => 
   await expect.element(s.getByRole('alert')).not.toBeInTheDocument();
 });
 
-test('no collections yet', async () => {
-  const screen = await setup([]).screen;
-  await expect.element(screen.getByText(/No collections are installed/)).toBeVisible();
-  await expect.element(screen.getByRole('link', { name: 'Add a pack' })).toHaveAttribute('href', '/settings/packs');
+test('no packs yet', async () => {
+  const { screen } = setup([]);
+  admin.settings.set(settingsFixture({ packs: [] }));
+  const s = await screen;
+  await expect.element(s.getByText(/^No packs yet/)).toBeVisible();
+  await expect.element(s.getByRole('link', { name: 'Add pack' })).toHaveAttribute('href', '/settings/library/add');
 });
 
 test('loading isn’t an empty library, and a failure says so', async () => {
   mockFetch();
   const screen = await render(Library);
   await expect.element(screen.getByText('Loading…').first()).toBeVisible();
-  await expect.element(screen.getByText(/No collections are installed/)).not.toBeInTheDocument();
+  await expect.element(screen.getByText(/^No packs yet/)).not.toBeInTheDocument();
   expect(screen.getByRole('spinbutton').elements()).toHaveLength(0);
   admin.status.fail(new Error('down'));
   await expect.element(screen.getByRole('alert')).toHaveTextContent('Couldn’t load the library: down Try again');
-  await expect.element(screen.getByText(/No collections are installed/)).not.toBeInTheDocument();
+  await expect.element(screen.getByText(/^No packs yet/)).not.toBeInTheDocument();
 });
 
 test('saving how many versions to keep', async () => {
@@ -206,10 +276,15 @@ test('saving how many versions to keep', async () => {
   expect(admin.settings.data?.keep).toBe(1);
   await expect.poll(() => f.to('GET', '/api/admin/status')).toHaveLength(1);
 
-  mockFetch({ 'PUT /api/admin/settings': settingsFixture({ keep: 5 }), 'GET /api/admin/status': admin.status });
+  const again = mockFetch({
+    'PUT /api/admin/settings': settingsFixture({ keep: 5 }),
+    'GET /api/admin/status': statusFixture({ versions: [] }),
+  });
   await keep.fill('5');
   await s.getByRole('button', { name: 'Save' }).click();
   await expect.element(s.getByRole('status')).toHaveTextContent('Keeping 5 versions per pack from the next update.');
+  await expect.poll(() => again.to('GET', '/api/admin/status')).toHaveLength(1);
+  await expect.poll(() => admin.status.data?.versions).toEqual([]);
 });
 
 test('a refused retention shows why and keeps the edit', async () => {

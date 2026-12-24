@@ -11,8 +11,8 @@ as one small container behind your reverse proxy.
 
 ## Features
 
-- **Always current.** Downloads new versions of your packs on a schedule, verifies them and keeps the newest N. An old
-  version is only removed once its replacement is installed.
+- **Always current.** Downloads new versions of your packs on a schedule, verifies them and keeps the newest N. Pin a
+  version to stay on it. An old version is only removed once its replacement is installed.
 - **Fast reading.** A clean reader with light and dark themes and a table of contents, typo-tolerant search-as-you-type,
   and full-text search.
 - **Open to everyone, personal when signed in.** Reading and searching need no account. Signing in with your OIDC

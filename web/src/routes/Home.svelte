@@ -1,18 +1,18 @@
 <script lang="ts">
   import { content } from '../lib/api';
-  import { currentCollections, library, loadCollections } from '../lib/collections.svelte';
+  import { library, loadLibrary, packs } from '../lib/packs.svelte';
   import { prefs, savePrefs } from '../lib/prefs.svelte';
   import { Remote } from '../lib/remote.svelte';
   import { navigate } from '../lib/router.svelte';
   import type { ArticleRef } from '../lib/types';
-  import CollectionPicker from '../components/CollectionPicker.svelte';
+  import PackPicker from '../components/PackPicker.svelte';
   import RemoteContent from '../components/RemoteContent.svelte';
   import SearchBox from '../components/SearchBox.svelte';
 
   const rolled = new Remote<ArticleRef>();
 
   async function random() {
-    if (await rolled.run(() => content.random(prefs.default_collection || undefined))) navigate(rolled.data!.url);
+    if (await rolled.run(() => content.random(prefs.default_pack || undefined))) navigate(rolled.data!.url);
   }
 
   // Leaving the page drops the answer, so it can't navigate away from the next one.
@@ -24,18 +24,18 @@
 <section class="hero">
   <h1>Lorehouse</h1>
   {#if library.error}
-    <RemoteContent remote={library} what="the library" retry={loadCollections} />
-  {:else if library.data && currentCollections().length === 0}
-    <p class="empty">No collections are installed yet. Admins add packs in Settings.</p>
+    <RemoteContent remote={library} what="the library" retry={loadLibrary} />
+  {:else if library.data && packs().length === 0}
+    <p class="empty">No packs are installed yet. Admins add packs in Settings.</p>
   {:else}
-    <SearchBox large autofocus collection={prefs.default_collection} />
+    <SearchBox large autofocus pack={prefs.default_pack} />
     <div class="row">
       <!-- Shows the synced preference and saves only what the user picks, so
            preferences arriving from the server are never written back over. -->
-      <CollectionPicker
-        bind:value={() => prefs.default_collection, (collection) => savePrefs({ default_collection: collection })}
+      <PackPicker
+        bind:value={() => prefs.default_pack, (pack) => savePrefs({ default_pack: pack })}
         label="Search in"
-        all="All collections"
+        all="All packs"
       />
       <button class="secondary" onclick={random} disabled={rolled.pending}>Random article</button>
     </div>

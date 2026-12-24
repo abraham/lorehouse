@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import { render } from 'vitest-browser-svelte';
-import { library } from '../lib/collections.svelte';
-import { collectionFixture } from '../test/fixtures';
+import { library } from '../lib/packs.svelte';
+import { packFixture } from '../test/fixtures';
 import Developers from './Developers.svelte';
 
 const codes = (screen: Awaited<ReturnType<typeof render>>) =>
@@ -18,7 +18,7 @@ test('describes the MCP server and the REST API at this server’s address', asy
   expect(blocks[3]).toBe(`claude mcp add --transport http lorehouse ${location.origin}/mcp`);
   expect(JSON.parse(blocks[4]).mcpServers.lorehouse.args).toEqual(['-y', 'mcp-remote', `${location.origin}/mcp`]);
   for (const tool of [
-    'list_collections',
+    'list_packs',
     'suggest_titles',
     'search',
     'get_summary',
@@ -36,14 +36,14 @@ test('describes the MCP server and the REST API at this server’s address', asy
     .toHaveAttribute('href', 'https://github.com/abraham/lorehouse/blob/main/docs/mcp.md');
 });
 
-test('examples use an installed collection, or a sample name before the library loads', async () => {
+test('examples use an installed pack, or a sample name before the library loads', async () => {
   const screen = await render(Developers);
-  expect(codes(screen).at(-1)).toContain('collection=wikipedia_en_all_maxi');
-  library.set([collectionFixture()]);
+  expect(codes(screen).at(-1)).toContain('pack=wikipedia_en_all_maxi');
+  library.set([packFixture()]);
   await expect
     .poll(() => codes(screen).at(-1))
     .toBe(
-      `curl '${location.origin}/api/v1/search?q=history&collection=knots_en_all'\n` +
+      `curl '${location.origin}/api/v1/search?q=history&pack=knots_en_all'\n` +
         `curl '${location.origin}/api/v1/article/knots_en_all/?format=markdown'`,
     );
 });

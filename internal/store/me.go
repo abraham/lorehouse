@@ -28,7 +28,7 @@ var (
 
 type Bookmark struct {
 	ID          int64
-	Collection  string // undated alias
+	Pack        string // undated, so it follows the pack across versions
 	Path        string
 	Title       string
 	VersionDate string
@@ -38,13 +38,13 @@ type Bookmark struct {
 	CreatedAt   time.Time
 }
 
-const bookmarkCols = `id, collection_name, path, title, version_date, list, note, read_at, created_at`
+const bookmarkCols = `id, pack_name, path, title, version_date, list, note, read_at, created_at`
 
 func scanBookmark(row interface{ Scan(...any) error }) (Bookmark, error) {
 	var b Bookmark
 	var read sql.NullInt64
 	var created int64
-	err := row.Scan(&b.ID, &b.Collection, &b.Path, &b.Title, &b.VersionDate, &b.List, &b.Note, &read, &created)
+	err := row.Scan(&b.ID, &b.Pack, &b.Path, &b.Title, &b.VersionDate, &b.List, &b.Note, &read, &created)
 	if errors.Is(err, sql.ErrNoRows) {
 		return b, ErrNotFound
 	}
@@ -64,7 +64,7 @@ func (s *Store) AddBookmark(ctx context.Context, userID int64, b Bookmark, now t
 	}
 	defer func() { _ = tx.Rollback() }()
 	existing, err := scanBookmark(tx.QueryRowContext(ctx, `SELECT `+bookmarkCols+` FROM bookmarks
-		WHERE user_id = ? AND collection_name = ? AND path = ? AND list = ?`, userID, b.Collection, b.Path, b.List))
+		WHERE user_id = ? AND pack_name = ? AND path = ? AND list = ?`, userID, b.Pack, b.Path, b.List))
 	if err == nil {
 		return existing, ErrExists
 	} else if !errors.Is(err, ErrNotFound) {
@@ -78,9 +78,9 @@ func (s *Store) AddBookmark(ctx context.Context, userID int64, b Bookmark, now t
 		return Bookmark{}, ErrFull
 	}
 	out, err := scanBookmark(tx.QueryRowContext(ctx, `
-		INSERT INTO bookmarks (user_id, collection_name, path, title, version_date, list, note, created_at)
+		INSERT INTO bookmarks (user_id, pack_name, path, title, version_date, list, note, created_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING `+bookmarkCols,
-		userID, b.Collection, b.Path, b.Title, b.VersionDate, b.List, b.Note, now.Unix()))
+		userID, b.Pack, b.Path, b.Title, b.VersionDate, b.List, b.Note, now.Unix()))
 	if err != nil {
 		return Bookmark{}, err
 	}
@@ -88,14 +88,14 @@ func (s *Store) AddBookmark(ctx context.Context, userID int64, b Bookmark, now t
 }
 
 type BookmarkQuery struct {
-	List       string // bookmarks or reading
-	Read       *bool  // reading list filter
-	Collection string // with Path: one article
-	Path       string
-	Search     string // in titles and notes
-	Sort       string // newest (default), oldest or title
-	Limit      int    // 0: all
-	Offset     int
+	List   string // bookmarks or reading
+	Read   *bool  // reading list filter
+	Pack   string // with Path: one article
+	Path   string
+	Search string // in titles and notes
+	Sort   string // newest (default), oldest or title
+	Limit  int    // 0: all
+	Offset int
 }
 
 var bookmarkOrder = map[string]string{
@@ -124,8 +124,8 @@ func (s *Store) Bookmarks(ctx context.Context, userID int64, q BookmarkQuery) ([
 			where = append(where, "read_at IS NULL")
 		}
 	}
-	if q.Collection != "" {
-		where, args = append(where, "collection_name = ? AND path = ?"), append(args, q.Collection, q.Path)
+	if q.Pack != "" {
+		where, args = append(where, "pack_name = ? AND path = ?"), append(args, q.Pack, q.Path)
 	}
 	if q.Search != "" {
 		like := "%" + likeEscaper.Replace(q.Search) + "%"
@@ -193,7 +193,7 @@ func (s *Store) DeleteBookmark(ctx context.Context, userID, id int64) error {
 
 type HistoryEntry struct {
 	ID          int64
-	Collection  string
+	Pack        string
 	VersionDate string
 	Path        string
 	Title       string
@@ -209,16 +209,16 @@ func (s *Store) AddHistory(ctx context.Context, userID int64, e HistoryEntry, no
 	}
 	defer func() { _ = tx.Rollback() }()
 	var lastID int64
-	var lastCollection, lastPath string
-	err = tx.QueryRowContext(ctx, `SELECT id, collection_name, path FROM history WHERE user_id = ?
-		ORDER BY viewed_at DESC, id DESC LIMIT 1`, userID).Scan(&lastID, &lastCollection, &lastPath)
+	var lastPack, lastPath string
+	err = tx.QueryRowContext(ctx, `SELECT id, pack_name, path FROM history WHERE user_id = ?
+		ORDER BY viewed_at DESC, id DESC LIMIT 1`, userID).Scan(&lastID, &lastPack, &lastPath)
 	switch {
-	case err == nil && lastCollection == e.Collection && lastPath == e.Path:
+	case err == nil && lastPack == e.Pack && lastPath == e.Path:
 		_, err = tx.ExecContext(ctx, `UPDATE history SET viewed_at = ?, version_date = ?, title = ? WHERE id = ?`,
 			now.Unix(), e.VersionDate, e.Title, lastID)
 	case err == nil || errors.Is(err, sql.ErrNoRows):
-		_, err = tx.ExecContext(ctx, `INSERT INTO history (user_id, collection_name, version_date, path, title, viewed_at)
-			VALUES (?, ?, ?, ?, ?, ?)`, userID, e.Collection, e.VersionDate, e.Path, e.Title, now.Unix())
+		_, err = tx.ExecContext(ctx, `INSERT INTO history (user_id, pack_name, version_date, path, title, viewed_at)
+			VALUES (?, ?, ?, ?, ?, ?)`, userID, e.Pack, e.VersionDate, e.Path, e.Title, now.Unix())
 		if err == nil {
 			_, err = tx.ExecContext(ctx, `DELETE FROM history WHERE user_id = ? AND id NOT IN (
 				SELECT id FROM history WHERE user_id = ? ORDER BY viewed_at DESC, id DESC LIMIT ?)`, userID, userID, s.limits.History)
@@ -240,7 +240,7 @@ type HistoryCursor struct {
 // History lists a user's views after the cursor (zero: from the newest),
 // newest first.
 func (s *Store) History(ctx context.Context, userID int64, after HistoryCursor, limit int) ([]HistoryEntry, error) {
-	q, args := `SELECT id, collection_name, version_date, path, title, viewed_at FROM history WHERE user_id = ?`, []any{userID}
+	q, args := `SELECT id, pack_name, version_date, path, title, viewed_at FROM history WHERE user_id = ?`, []any{userID}
 	if !after.ViewedAt.IsZero() {
 		t := after.ViewedAt.Unix()
 		q, args = q+` AND (viewed_at < ? OR (viewed_at = ? AND id < ?))`, append(args, t, t, after.ID)
@@ -254,7 +254,7 @@ func (s *Store) History(ctx context.Context, userID int64, after HistoryCursor, 
 	for rows.Next() {
 		var e HistoryEntry
 		var at int64
-		if err := rows.Scan(&e.ID, &e.Collection, &e.VersionDate, &e.Path, &e.Title, &at); err != nil {
+		if err := rows.Scan(&e.ID, &e.Pack, &e.VersionDate, &e.Path, &e.Title, &at); err != nil {
 			return nil, err
 		}
 		e.ViewedAt = time.Unix(at, 0)

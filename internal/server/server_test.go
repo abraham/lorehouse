@@ -112,7 +112,7 @@ func TestRouteGroups(t *testing.T) {
 		{"/api/v1/suggest?q=x", groupSuggest, nil},
 		{"/api/v1/article/b/A", groupArticle, nil},
 		{"/api/v1/article/b/A", groupPrefetch, []string{"Purpose", "prefetch"}},
-		{"/api/v1/collections", groupAPIContent, nil},
+		{"/api/v1/packs", groupAPIContent, nil},
 		{"/api/other", groupAPI, nil},
 		{"/api/me", groupAPIMe, nil},
 		{"/api/me/bookmarks", groupAPIMe, nil},
@@ -170,8 +170,8 @@ func TestRoutes(t *testing.T) {
 		{"GET", "/healthz", 200, `"ok"`, false},
 		{"GET", "/readyz", 200, `"ready"`, false},
 		{"POST", "/healthz", 405, "", false},
-		{"GET", "/api/v1/collections", 200, "content api", false},
-		{"GET", "/api/v2/collections", 404, `"not found"`, false},
+		{"GET", "/api/v1/packs", 200, "content api", false},
+		{"GET", "/api/v2/packs", 404, `"not found"`, false},
 		{"GET", "/opensearch.xml", 200, "<OpenSearchDescription", false},
 		{"POST", "/opensearch.xml", 405, "", false},
 		{"POST", "/mcp", 200, "mcp server", false},
@@ -292,7 +292,7 @@ func TestRateLimitPerClientIP(t *testing.T) {
 // checks, assets, the app, the API, and paths the mux answers itself.
 func TestEveryRequestIsRateLimited(t *testing.T) {
 	f := newFixture(t, map[string]string{"REQUEST_RATE": "6"}) // burst 5
-	for i, target := range []string{"/healthz", "/assets/app.js", "/api/v1/collections", "/collections", "/kiwix/raw/b/content/x"} {
+	for i, target := range []string{"/healthz", "/assets/app.js", "/api/v1/packs", "/packs", "/kiwix/raw/b/content/x"} {
 		if rec := f.do("GET", target); rec.Code == http.StatusTooManyRequests {
 			t.Fatalf("request %d (%s) was rate limited", i, target)
 		}

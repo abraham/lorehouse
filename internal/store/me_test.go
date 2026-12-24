@@ -31,7 +31,7 @@ func TestBookmarks(t *testing.T) {
 	t.Parallel()
 	s, a, b := twoUsers(t)
 	ctx, now := t.Context(), time.Unix(1_800_000_000, 0)
-	bm := Bookmark{Collection: "wiki", Path: "Bowline", Title: "Bowline", VersionDate: "2026-10", List: "reading"}
+	bm := Bookmark{Pack: "wiki", Path: "Bowline", Title: "Bowline", VersionDate: "2026-10", List: "reading"}
 	got, err := s.AddBookmark(ctx, a.ID, bm, now)
 	if err != nil || got.ID == 0 || !got.ReadAt.IsZero() {
 		t.Fatalf("add = %+v, %v", got, err)
@@ -78,10 +78,10 @@ func TestBookmarks(t *testing.T) {
 	}
 
 	s.limits.Bookmarks = 2
-	if _, err := s.AddBookmark(ctx, a.ID, Bookmark{Collection: "wiki", Path: "X", Title: "X", List: "bookmarks"}, now); err != nil {
+	if _, err := s.AddBookmark(ctx, a.ID, Bookmark{Pack: "wiki", Path: "X", Title: "X", List: "bookmarks"}, now); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.AddBookmark(ctx, a.ID, Bookmark{Collection: "wiki", Path: "Y", Title: "Y", List: "bookmarks"}, now); !errors.Is(err, ErrFull) {
+	if _, err := s.AddBookmark(ctx, a.ID, Bookmark{Pack: "wiki", Path: "Y", Title: "Y", List: "bookmarks"}, now); !errors.Is(err, ErrFull) {
 		t.Errorf("over the cap = %v", err)
 	}
 }
@@ -92,7 +92,7 @@ func TestHistory(t *testing.T) {
 	ctx, now := t.Context(), time.Unix(1_800_000_000, 0)
 	view := func(u User, path string, at time.Time) {
 		t.Helper()
-		if err := s.AddHistory(ctx, u.ID, HistoryEntry{Collection: "wiki", Path: path, Title: path, VersionDate: "2026-10"}, at); err != nil {
+		if err := s.AddHistory(ctx, u.ID, HistoryEntry{Pack: "wiki", Path: path, Title: path, VersionDate: "2026-10"}, at); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -140,7 +140,7 @@ func TestHistoryPagingWithinASecond(t *testing.T) {
 	ctx, now := t.Context(), time.Unix(1_800_000_000, 0)
 	for i := range 7 {
 		p := fmt.Sprint(i)
-		if err := s.AddHistory(ctx, a.ID, HistoryEntry{Collection: "w", Path: p, Title: p}, now); err != nil {
+		if err := s.AddHistory(ctx, a.ID, HistoryEntry{Pack: "w", Path: p, Title: p}, now); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -169,7 +169,7 @@ func TestBookmarkPagesSearchAndSort(t *testing.T) {
 	s, a, _ := twoUsers(t)
 	ctx, now := t.Context(), time.Unix(1_800_000_000, 0)
 	for i, title := range []string{"Bowline", "sheet bend", "Clove hitch", "100%_knot"} {
-		b := Bookmark{Collection: "w", Path: fmt.Sprint(i), Title: title, List: "bookmarks", Note: map[bool]string{true: "loop"}[i == 2]}
+		b := Bookmark{Pack: "w", Path: fmt.Sprint(i), Title: title, List: "bookmarks", Note: map[bool]string{true: "loop"}[i == 2]}
 		if _, err := s.AddBookmark(ctx, a.ID, b, now.Add(time.Duration(i)*time.Second)); err != nil {
 			t.Fatal(err)
 		}
@@ -208,12 +208,12 @@ func TestBookmarkPagesSearchAndSort(t *testing.T) {
 func TestDeleteUserRemovesEverything(t *testing.T) {
 	s, a, b := twoUsers(t)
 	ctx, now := t.Context(), time.Unix(1_800_000_000, 0)
-	_, _ = s.AddBookmark(ctx, a.ID, Bookmark{Collection: "w", Path: "p", Title: "p", List: "bookmarks"}, now)
-	_ = s.AddHistory(ctx, a.ID, HistoryEntry{Collection: "w", Path: "p", Title: "p"}, now)
+	_, _ = s.AddBookmark(ctx, a.ID, Bookmark{Pack: "w", Path: "p", Title: "p", List: "bookmarks"}, now)
+	_ = s.AddHistory(ctx, a.ID, HistoryEntry{Pack: "w", Path: "p", Title: "p"}, now)
 	_ = s.SavePreferences(ctx, a.ID, []byte(`{"theme":"dark"}`))
 	_ = s.SetHistoryPaused(ctx, a.ID, true)
 	_ = s.CreateSession(ctx, Session{ID: "s1", UserID: a.ID, CreatedAt: now, LastSeenAt: now, ExpiresAt: now.Add(time.Hour), AuthenticatedAt: now, CSRFToken: "x"})
-	_, _ = s.AddBookmark(ctx, b.ID, Bookmark{Collection: "w", Path: "p", Title: "p", List: "bookmarks"}, now)
+	_, _ = s.AddBookmark(ctx, b.ID, Bookmark{Pack: "w", Path: "p", Title: "p", List: "bookmarks"}, now)
 
 	if p, _ := s.HistoryPaused(ctx, a.ID); !p {
 		t.Error("pause not stored")
@@ -256,8 +256,8 @@ func TestConcurrentWrites(t *testing.T) {
 		wg.Go(func() {
 			for j := range each {
 				p := fmt.Sprint(j)
-				errs <- s.AddHistory(ctx, u.ID, HistoryEntry{Collection: "w", Path: p, Title: p}, now)
-				_, err := s.AddBookmark(ctx, u.ID, Bookmark{Collection: "w", Path: p, Title: p, List: "bookmarks"}, now)
+				errs <- s.AddHistory(ctx, u.ID, HistoryEntry{Pack: "w", Path: p, Title: p}, now)
+				_, err := s.AddBookmark(ctx, u.ID, Bookmark{Pack: "w", Path: p, Title: p, List: "bookmarks"}, now)
 				errs <- err
 			}
 		})

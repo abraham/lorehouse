@@ -78,7 +78,7 @@ func TestClientSearch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := SearchItem{Title: "Café au lait", Dated: "b_2026-10", Path: "Café_au_lait", Snippet: "the <b>café</b>", WordCount: 1541}
+	want := SearchItem{Title: "Café au lait", Version: "b_2026-10", Path: "Café_au_lait", Snippet: "the <b>café</b>", WordCount: 1541}
 	if res.Total != 1234 || len(res.Items) != 1 || res.Items[0] != want {
 		t.Errorf("Search = %+v, want total 1234 and %+v (a link outside /kiwix/content dropped)", res, want)
 	}
@@ -104,7 +104,7 @@ func TestClientMainPage(t *testing.T) {
 		t.Errorf("MainPage = %q %v, want the redirect's path with its namespace", p, err)
 	}
 	if _, err := c.MainPage(t.Context(), "gone_2026-10"); !errors.Is(err, ErrNotFound) {
-		t.Errorf("MainPage of a missing collection = %v, want ErrNotFound", err)
+		t.Errorf("MainPage of a missing version = %v, want ErrNotFound", err)
 	}
 	if _, err := c.MainPage(t.Context(), "odd_2026-10"); err == nil || errors.Is(err, ErrNotFound) {
 		t.Errorf("MainPage without a redirect = %v, want an error", err)

@@ -62,10 +62,10 @@ type UpstreamError struct{ Status int }
 func (e UpstreamError) Error() string { return fmt.Sprintf("kiwix-serve answered %d", e.Status) }
 
 // RawPath is the path of an entry's raw content:
-// /kiwix/raw/<dated>/content/<path>. The browser proxy serves the same path
+// /kiwix/raw/<version>/content/<path>. The browser proxy serves the same path
 // on Lorehouse's origin, so it works there too.
-func RawPath(dated, entry string) string {
-	return Root + "/raw/" + url.PathEscape(dated) + "/content/" + escapeSegments(entry)
+func RawPath(version, entry string) string {
+	return Root + "/raw/" + url.PathEscape(version) + "/content/" + escapeSegments(entry)
 }
 
 func escapeSegments(p string) string {
@@ -90,9 +90,9 @@ func (c *Client) get(ctx context.Context, p string, q url.Values) (*http.Respons
 
 // Raw fetches an HTML entry, following redirect entries, and returns its
 // body and the path it ended at.
-func (c *Client) Raw(ctx context.Context, dated, entry string) ([]byte, string, error) {
+func (c *Client) Raw(ctx context.Context, version, entry string) ([]byte, string, error) {
 	for range maxRedirects {
-		resp, err := c.get(ctx, strings.TrimPrefix(RawPath(dated, entry), Root), nil)
+		resp, err := c.get(ctx, strings.TrimPrefix(RawPath(version, entry), Root), nil)
 		if err != nil {
 			return nil, "", err
 		}
@@ -113,7 +113,7 @@ func (c *Client) Raw(ctx context.Context, dated, entry string) ([]byte, string, 
 		case resp.StatusCode == http.StatusNotFound:
 			return nil, "", ErrNotFound
 		case resp.StatusCode >= 300 && resp.StatusCode < 400:
-			next, ok := contentPath(resp.Header.Get("Location"), dated)
+			next, ok := contentPath(resp.Header.Get("Location"), version)
 			if !ok {
 				return nil, "", fmt.Errorf("kiwix: unexpected redirect to %q", resp.Header.Get("Location"))
 			}
@@ -125,13 +125,13 @@ func (c *Client) Raw(ctx context.Context, dated, entry string) ([]byte, string, 
 	return nil, "", errors.New("kiwix: too many redirects")
 }
 
-// contentPath extracts the entry path from "/kiwix/content/<dated>/<path>".
-func contentPath(location, dated string) (string, bool) {
+// contentPath extracts the entry path from "/kiwix/content/<version>/<path>".
+func contentPath(location, version string) (string, bool) {
 	u, err := url.Parse(location)
 	if err != nil {
 		return "", false
 	}
-	p, ok := strings.CutPrefix(u.Path, Root+"/content/"+dated+"/")
+	p, ok := strings.CutPrefix(u.Path, Root+"/content/"+version+"/")
 	return p, ok && p != ""
 }
 
@@ -145,7 +145,7 @@ type SearchResult struct {
 // the matches; it's ZIM text, so sanitize it before showing it.
 type SearchItem struct {
 	Title     string
-	Dated     string
+	Version   string
 	Path      string
 	Snippet   string
 	WordCount int64
@@ -163,10 +163,10 @@ type rss struct {
 	} `xml:"channel"`
 }
 
-// Search runs a full-text search over collections (dated names).
-func (c *Client) Search(ctx context.Context, q string, collections []string, start, count int) (SearchResult, error) {
+// Search runs a full-text search over versions (their URL names).
+func (c *Client) Search(ctx context.Context, q string, versions []string, start, count int) (SearchResult, error) {
 	v := url.Values{"pattern": {q}, "format": {"xml"}, "start": {strconv.Itoa(start)}, "pageLength": {strconv.Itoa(count)}}
-	v["books.name"] = collections
+	v["books.name"] = versions
 	resp, err := c.get(ctx, "/search", v)
 	if err != nil {
 		return SearchResult{}, err
@@ -189,12 +189,12 @@ func (c *Client) Search(ctx context.Context, q string, collections []string, sta
 			continue
 		}
 		rest, ok := strings.CutPrefix(u.Path, Root+"/content/")
-		dated, p, ok2 := strings.Cut(rest, "/")
+		version, p, ok2 := strings.Cut(rest, "/")
 		if !ok || !ok2 {
 			continue
 		}
 		wc, _ := strconv.ParseInt(strings.NewReplacer(",", "", ".", "", " ", "").Replace(it.WordCount), 10, 64)
-		out.Items = append(out.Items, SearchItem{Title: it.Title, Dated: dated, Path: p, Snippet: strings.TrimSpace(it.Description), WordCount: wc})
+		out.Items = append(out.Items, SearchItem{Title: it.Title, Version: version, Path: p, Snippet: strings.TrimSpace(it.Description), WordCount: wc})
 	}
 	return out, nil
 }
@@ -206,11 +206,11 @@ type Suggestion struct {
 	Path  string `json:"path"`
 }
 
-// Suggest is kiwix-serve's own title suggestion, for collections without a title
+// Suggest is kiwix-serve's own title suggestion, for versions without a title
 // index. Its "containing …" full-text shortcuts are dropped, and the
 // HTML-escaped strings it sends are unescaped.
-func (c *Client) Suggest(ctx context.Context, dated, term string, count int) ([]Suggestion, error) {
-	resp, err := c.get(ctx, "/suggest", url.Values{"content": {dated}, "term": {term}, "count": {strconv.Itoa(count)}})
+func (c *Client) Suggest(ctx context.Context, version, term string, count int) ([]Suggestion, error) {
+	resp, err := c.get(ctx, "/suggest", url.Values{"content": {version}, "term": {term}, "count": {strconv.Itoa(count)}})
 	if err != nil {
 		return nil, err
 	}
@@ -233,34 +233,34 @@ func (c *Client) Suggest(ctx context.Context, dated, term string, count int) ([]
 	return out, nil
 }
 
-// Random returns the path of a random article in a collection.
-func (c *Client) Random(ctx context.Context, dated string) (string, error) {
-	resp, err := c.get(ctx, "/random", url.Values{"content": {dated}})
+// Random returns the path of a random article in a version.
+func (c *Client) Random(ctx context.Context, version string) (string, error) {
+	resp, err := c.get(ctx, "/random", url.Values{"content": {version}})
 	if err != nil {
 		return "", err
 	}
 	_ = resp.Body.Close()
-	if p, ok := contentPath(resp.Header.Get("Location"), dated); ok && resp.StatusCode >= 300 && resp.StatusCode < 400 {
+	if p, ok := contentPath(resp.Header.Get("Location"), version); ok && resp.StatusCode >= 300 && resp.StatusCode < 400 {
 		return p, nil
 	}
 	return "", fmt.Errorf("kiwix-serve random answered %d", resp.StatusCode)
 }
 
-// MainPage returns the path of a collection's main page: kiwix-serve redirects the
-// collection's own URL to it, with the namespace old ZIMs need (A/Main_Page).
-func (c *Client) MainPage(ctx context.Context, dated string) (string, error) {
-	resp, err := c.get(ctx, "/content/"+url.PathEscape(dated), nil)
+// MainPage returns the path of a version's main page: kiwix-serve redirects the
+// version's own URL to it, with the namespace old ZIMs need (A/Main_Page).
+func (c *Client) MainPage(ctx context.Context, version string) (string, error) {
+	resp, err := c.get(ctx, "/content/"+url.PathEscape(version), nil)
 	if err != nil {
 		return "", err
 	}
 	_ = resp.Body.Close()
-	switch p, ok := contentPath(resp.Header.Get("Location"), dated); {
+	switch p, ok := contentPath(resp.Header.Get("Location"), version); {
 	case ok && resp.StatusCode >= 300 && resp.StatusCode < 400:
 		return p, nil
 	case resp.StatusCode == http.StatusNotFound:
 		return "", ErrNotFound
 	}
-	return "", fmt.Errorf("kiwix-serve answered %d for the main page of %s", resp.StatusCode, dated)
+	return "", fmt.Errorf("kiwix-serve answered %d for the main page of %s", resp.StatusCode, version)
 }
 
 // Up reports whether kiwix-serve answers its catalog root.
@@ -273,9 +273,9 @@ func (c *Client) Up(ctx context.Context) bool {
 	return resp.StatusCode == http.StatusOK
 }
 
-// HasCollection reports whether kiwix-serve's catalog lists the collection with this URL
+// HasZIM reports whether kiwix-serve's catalog lists the version with this URL
 // name, i.e. whether a reload has taken effect.
-func (c *Client) HasCollection(ctx context.Context, urlName string) (bool, error) {
+func (c *Client) HasZIM(ctx context.Context, urlName string) (bool, error) {
 	resp, err := c.get(ctx, "/catalog/v2/entries", url.Values{"count": {"-1"}})
 	if err != nil {
 		return false, err

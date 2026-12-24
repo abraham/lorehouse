@@ -198,9 +198,10 @@ func TestSettingsPinsRuns(t *testing.T) {
 		t.Errorf("settings = %s", v)
 	}
 
-	_ = s.Pin(ctx, "a.zim", now)
-	_ = s.Pin(ctx, "a.zim", now)
-	_ = s.Pin(ctx, "b.zim", now)
+	_ = s.Pin(ctx, "old.zim", nil, now)
+	_ = s.Pin(ctx, "a.zim", []string{"old.zim", "older.zim"}, now)
+	_ = s.Pin(ctx, "a.zim", nil, now)
+	_ = s.Pin(ctx, "b.zim", nil, now)
 	_ = s.Unpin(ctx, "b.zim")
 	if p, _ := s.Pins(ctx); len(p) != 1 || !p["a.zim"] {
 		t.Errorf("pins = %v", p)
@@ -272,9 +273,9 @@ func TestBackup(t *testing.T) {
 	}
 }
 
-// Migration 4 renamed book_name to collection_name and the default_book
-// preference to default_collection, keeping what users had saved.
-func TestMigrationToCollectionsKeepsData(t *testing.T) {
+// Migrations 4 and 5 renamed book_name to collection_name to pack_name, and
+// the default_book preference likewise, keeping what users had saved.
+func TestMigrationToPacksKeepsData(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "lorehouse.db")
 	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=foreign_keys(1)")
 	if err != nil {
@@ -307,10 +308,10 @@ func TestMigrationToCollectionsKeepsData(t *testing.T) {
 	}
 	defer func() { _ = s.Close() }()
 	var b, h, prefs string
-	_ = s.db.QueryRowContext(t.Context(), `SELECT collection_name FROM bookmarks`).Scan(&b)
-	_ = s.db.QueryRowContext(t.Context(), `SELECT collection_name FROM history`).Scan(&h)
+	_ = s.db.QueryRowContext(t.Context(), `SELECT pack_name FROM bookmarks`).Scan(&b)
+	_ = s.db.QueryRowContext(t.Context(), `SELECT pack_name FROM history`).Scan(&h)
 	_ = s.db.QueryRowContext(t.Context(), `SELECT json FROM preferences`).Scan(&prefs)
-	if b != "knots" || h != "knots" || prefs != `{"theme":"dark","default_collection":"knots"}` {
+	if b != "knots" || h != "knots" || prefs != `{"theme":"dark","default_pack":"knots"}` {
 		t.Errorf("bookmark %q history %q preferences %s", b, h, prefs)
 	}
 }

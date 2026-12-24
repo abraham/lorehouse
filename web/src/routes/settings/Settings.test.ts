@@ -36,7 +36,7 @@ beforeEach(() => {
   resetAdmin();
   FakeEventSource.instances = [];
   vi.stubGlobal('EventSource', FakeEventSource);
-  // The Packs page's catalog timer isn't cleared when it closes; fake timers
+  // The catalog's search timer isn't cleared when it closes; fake timers
   // keep it from firing into the next test.
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
 });
@@ -72,7 +72,6 @@ test('shows whether live updates are connected', async () => {
 test.each([
   ['/settings/', 'Dashboard', 'heading', 'Recent runs'],
   ['/settings/library', 'Library', 'heading', 'Retention'],
-  ['/settings/packs', 'Packs', 'heading', 'Kiwix catalog'],
   ['/settings/schedule', 'Schedule & limits', 'spinbutton', /^Bandwidth limit/],
   ['/settings/notifications', 'Notifications', 'textbox', /^Healthchecks.io ping URL/],
   ['/settings/users', 'Users & privacy', 'heading', 'Privacy'],
@@ -85,13 +84,21 @@ test.each([
   expect(document.title).toBe(`${label} – Settings – Lorehouse`);
 });
 
+test('adding a pack is a page of the Library tab', async () => {
+  const { screen } = await setup('/settings/library/add');
+  await expect.element(screen.getByRole('heading', { name: 'Add a pack' })).toBeVisible();
+  await expect
+    .element(screen.getByRole('link', { name: 'Library', exact: true }))
+    .toHaveAttribute('aria-current', 'page');
+  expect(document.title).toBe('Add a pack – Settings – Lorehouse');
+});
+
 test('tabs link to their pages, and following one switches the page', async () => {
   const { screen } = await setup('/settings');
   const links = screen.getByRole('navigation', { name: 'Settings' }).getByRole('link');
   expect(links.elements().map((a) => a.getAttribute('href'))).toEqual([
     '/settings',
     '/settings/library',
-    '/settings/packs',
     '/settings/schedule',
     '/settings/notifications',
     '/settings/users',

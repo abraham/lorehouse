@@ -44,7 +44,7 @@ func TestAppWiring(t *testing.T) {
 		{"GET", "/healthz", 200, `"ok"`},
 		{"GET", "/readyz", 503, "starting"}, // kiwix-serve isn't started
 		{"GET", "/", 200, ""},
-		{"GET", "/api/v1/collections", 200, `"collections"`},
+		{"GET", "/api/v1/packs", 200, `"packs"`},
 		{"GET", "/api/v1/openapi.json", 200, "openapi"},
 		{"GET", "/opensearch.xml", 200, "OpenSearchDescription"},
 		{"GET", "/api/me", 503, "sign_in_not_configured"}, // no OIDC_ISSUER_URL

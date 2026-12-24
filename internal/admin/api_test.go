@@ -46,7 +46,7 @@ func (u *stubUpdater) Pin(context.Context, string) error           { return u.er
 func (u *stubUpdater) Unpin(context.Context, string) error         { return u.err }
 func (u *stubUpdater) withErr(err error) *stubUpdater              { u.err = err; return u }
 func catalogOf(n int) *kiwix.Catalog {
-	return kiwix.NewCatalog(&kiwix.Library{Collections: collections(n)})
+	return kiwix.NewCatalog(&kiwix.Library{ZIMs: zims(n)}, nil)
 }
 func quiet() *slog.Logger                        { return slog.New(slog.DiscardHandler) }
 func (stubIndexes) Get(string) *titleindex.Index { return nil }
@@ -55,16 +55,16 @@ func (stubIndexes) Rebuild(string)               {}
 
 type stubIndexes struct{}
 
-func collections(n int) []kiwix.Collection {
-	out := make([]kiwix.Collection, n)
+func zims(n int) []kiwix.ZIM {
+	out := make([]kiwix.ZIM, n)
 	for i := range out {
-		out[i] = kiwix.Collection{ID: string(rune('a' + i)), Path: "/data/zim/b" + string(rune('a'+i)) + "_2026-01.zim", Name: "b" + string(rune('a'+i))}
+		out[i] = kiwix.ZIM{ID: string(rune('a' + i)), Path: "/data/zim/b" + string(rune('a'+i)) + "_2026-01.zim", Name: "b" + string(rune('a'+i))}
 	}
 	return out
 }
 
 // RunEvents publishes progress only when it changes, and library when the
-// number of collections does (not on its first look).
+// number of versions does (not on its first look).
 func TestRunEventsPublishesChanges(t *testing.T) {
 	hub := NewHub()
 	upd := &stubUpdater{}
@@ -107,7 +107,7 @@ func TestRunEventsPublishesChanges(t *testing.T) {
 	}
 	none("status unchanged")
 	cat.Store(catalogOf(3))
-	if ev := next(); ev.Type != "library" || string(ev.Data) != `{"collections":3}` {
+	if ev := next(); ev.Type != "library" || string(ev.Data) != `{"versions":3}` {
 		t.Errorf("after the library changed: %s %s", ev.Type, ev.Data)
 	}
 

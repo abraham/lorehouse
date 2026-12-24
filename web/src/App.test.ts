@@ -75,7 +75,7 @@ test('a page that fails to load offers a reload', async () => {
 });
 
 test('every page ends with links to the API page and the project on GitHub', async () => {
-  const { screen } = await open('/collections');
+  const { screen } = await open('/packs');
   const footer = screen.getByRole('contentinfo');
   await expect
     .element(footer.getByRole('link', { name: 'Abraham Williams' }))
@@ -105,10 +105,10 @@ test('search, with the query in the header', async () => {
   await expect.element(screen.getByRole('combobox', { name: 'Search' })).toHaveValue('knots');
 });
 
-test('the collections page', async () => {
-  const { screen } = await open('/collections');
-  await expect.element(screen.getByRole('heading', { name: 'Collections', level: 1 })).toBeVisible();
-  expect(document.title).toBe('Collections – Lorehouse');
+test('the packs page', async () => {
+  const { screen } = await open('/packs');
+  await expect.element(screen.getByRole('heading', { name: 'Library', level: 1 })).toBeVisible();
+  expect(document.title).toBe('Library – Lorehouse');
 });
 
 test('the reader', async () => {
@@ -155,8 +155,8 @@ test('routes links to the app’s public pages', async () => {
   await expect.element(screen.getByRole('combobox', { name: 'Search' })).toHaveValue('');
   expect(click(link('/'))).toBe(true);
   expect(route.path).toBe('/');
-  expect(click(link('/collections'))).toBe(true);
-  expect(route.path).toBe('/collections');
+  expect(click(link('/packs'))).toBe(true);
+  expect(route.path).toBe('/packs');
 });
 
 test('/me is routed only when signed in', async () => {
@@ -173,7 +173,7 @@ test('leaves other links to the browser', async () => {
   await open('/');
   const cases: [HTMLAnchorElement, MouseEventInit?][] = [
     [link('/settings')], // a first load checks the admin session
-    [link('/api/v1/collections')],
+    [link('/api/v1/packs')],
     [link('https://example.com/wiki/a/b')],
     [link('/search?q=a', { target: '_blank' })],
     [link('/search?q=a', { download: '' })],
@@ -242,7 +242,7 @@ test('prefetches nothing but articles on this site', async () => {
 });
 
 test('the skip link focuses the page without changing the URL', async () => {
-  const { screen } = await open('/collections');
+  const { screen } = await open('/packs');
   const skip = screen.getByRole('link', { name: 'Skip to content' });
   (skip.element() as HTMLAnchorElement).click();
   expect(document.activeElement).toBe(screen.container.querySelector('main'));
@@ -250,7 +250,7 @@ test('the skip link focuses the page without changing the URL', async () => {
 });
 
 test('following a link focuses the new page and announces its title', async () => {
-  const { screen } = await open('/collections');
+  const { screen } = await open('/packs');
   await screen.getByRole('link', { name: 'API' }).click();
   await expect.element(screen.getByRole('heading', { level: 1, name: 'API' })).toBeVisible();
   await expect.poll(() => document.activeElement).toBe(screen.container.querySelector('main'));
@@ -271,12 +271,12 @@ test('a page that throws shows an error, and recovers on Try again or another pa
   });
   const failed = screen.getByRole('alert');
   await expect.element(failed).toMatchTextContent(/Something went wrong/);
-  await expect.element(screen.getByRole('link', { name: 'Collections' })).toBeVisible(); // the header stays
+  await expect.element(screen.getByRole('link', { name: 'Lorehouse', exact: true })).toBeVisible(); // the header stays
   await screen.getByRole('button', { name: 'Try again' }).click();
   await expect.element(screen.getByRole('heading', { level: 1, name: 'Bowline' })).toBeVisible();
 
   navigate('/wiki/knots_en_all/Broken');
   await expect.element(failed).toBeVisible();
-  navigate('/collections');
-  await expect.element(screen.getByRole('heading', { level: 1, name: 'Collections' })).toBeVisible();
+  navigate('/packs');
+  await expect.element(screen.getByRole('heading', { level: 1, name: 'Library' })).toBeVisible();
 });

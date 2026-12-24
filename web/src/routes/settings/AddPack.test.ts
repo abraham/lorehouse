@@ -1,12 +1,12 @@
 import { beforeEach, expect, test, vi } from 'vitest';
 import { tick } from 'svelte';
 import { render, type RenderResult } from 'vitest-browser-svelte';
-import { languageName } from '../../lib/collections.svelte';
+import { languageName } from '../../lib/packs.svelte';
 import { session } from '../../lib/session.svelte';
 import { json, mockFetch, pending, type Call } from '../../test/fetch';
 import { resetAdmin } from '../../test/admin';
 import { meFixture, settingsFixture } from '../../test/fixtures';
-import Packs from './Packs.svelte';
+import AddPack from './AddPack.svelte';
 import { admin, type Settings } from './state.svelte';
 
 type Entry = {
@@ -57,7 +57,7 @@ const typed = () => vi.advanceTimersByTimeAsync(250);
 
 /** Types into the catalog search and lets the page react before the clock
  * moves: a real fill can resolve before the debounce timer is reset. */
-async function typeSearch(s: RenderResult<typeof Packs>, text: string) {
+async function typeSearch(s: RenderResult<typeof AddPack>, text: string) {
   const box = s.getByRole('searchbox', { name: 'Search the catalog' }).element() as HTMLInputElement;
   box.value = text;
   box.dispatchEvent(new Event('input', { bubbles: true }));
@@ -73,32 +73,10 @@ async function setup(
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   if (settings) admin.settings.set(settings);
   const f = mockFetch({ [facetsRoute]: facets, [catalog]: { total: 0, entries: [] }, ...routes });
-  const s = await render(Packs);
+  const s = await render(AddPack);
   if (wait) await typed();
   return { f, s };
 }
-
-test('the packs kept up to date', async () => {
-  const { s } = await setup(
-    {},
-    settingsFixture({
-      packs: [
-        { name: 'knots', flavour: '' },
-        { name: 'ropes', flavour: 'maxi' },
-      ],
-    }),
-  );
-  const rows = s.getByRole('row');
-  await expect.element(rows.nth(1)).toHaveTextContent('knots–Remove');
-  await expect.element(rows.nth(2)).toHaveTextContent('ropesmaxiRemove');
-  expect(s.container.querySelector('thead th:last-child')?.textContent).toBe('Actions');
-});
-
-test('no packs yet', async () => {
-  const { s } = await setup({}, settingsFixture({ packs: [] }));
-  await expect.element(s.getByText(/^No packs yet/)).toBeVisible();
-  expect(s.getByRole('table').elements()).toHaveLength(0);
-});
 
 // Adding saves the whole list, so without the current one it would drop every other pack.
 test('nothing can be added until the settings load', async () => {
@@ -108,7 +86,6 @@ test('nothing can be added until the settings load', async () => {
   );
   const add = s.getByRole('button', { name: 'Add' });
   await expect.element(add).toBeDisabled();
-  await expect.element(s.getByText(/^No packs yet/)).not.toBeInTheDocument();
   admin.settings.fail(new Error('down'));
   await expect.element(s.getByRole('alert')).toHaveTextContent('Couldn’t load the settings: down Try again');
   await expect.element(add).toBeDisabled();
@@ -116,35 +93,11 @@ test('nothing can be added until the settings load', async () => {
   await expect.element(add).toBeEnabled();
 });
 
-test('removing a pack asks first', async () => {
-  const confirm = vi.fn(() => false);
-  vi.stubGlobal('confirm', confirm);
-  const packs = [
-    { name: 'knots', flavour: '' },
-    { name: 'ropes', flavour: 'maxi' },
-  ];
-  const { f, s } = await setup(
-    { 'PUT /api/admin/settings': (call: Call) => settingsFixture(call.body as Partial<Settings>) },
-    settingsFixture({ packs }),
-  );
-  const remove = s.getByRole('row').nth(1).getByRole('button', { name: 'Remove' });
-  await remove.click();
-  expect(confirm).toHaveBeenCalledWith('Stop updating knots? Installed versions stay until you delete them.');
-  expect(f.to('PUT', '/api/admin/settings')).toHaveLength(0);
-  confirm.mockReturnValue(true);
-  await remove.click();
-  await expect.element(s.getByRole('status')).toHaveTextContent('knots removed.');
-  const [call] = f.to('PUT', '/api/admin/settings');
-  expect(call.body).toEqual({ packs: [{ name: 'ropes', flavour: 'maxi' }] });
-  expect(call.headers['x-csrf-token']).toBe('csrf-1');
-  expect(s.getByRole('row').elements()).toHaveLength(2);
-});
-
 test('browses the English catalog to start with', async () => {
   const { f, s } = await setup({
     [catalog]: { total: 2, entries: [entry(), entry({ name: 'ifixit', flavour: '' })] },
   });
-  await expect.element(s.getByText('2 collections')).toBeVisible();
+  await expect.element(s.getByText('2 packs')).toBeVisible();
   const calls = f.to('GET', '/api/admin/catalog');
   expect(calls.map(search)).toEqual([{ q: '', lang: 'eng', category: '', count: '50', start: '0' }]);
   const language = s.getByRole('combobox', { name: 'Language' });
@@ -173,9 +126,9 @@ test('an entry’s details', async () => {
   await expect.element(items.nth(1).getByText(languageName('fra'))).toBeVisible();
 });
 
-test('one collection', async () => {
+test('one result', async () => {
   const { s } = await setup({ [catalog]: { total: 1, entries: [entry()] } });
-  await expect.element(s.getByText('1 collection', { exact: true })).toBeVisible();
+  await expect.element(s.getByText('1 pack', { exact: true })).toBeVisible();
 });
 
 test('loading', async () => {
@@ -199,7 +152,7 @@ test('a facets failure stays after the catalog loads', async () => {
     .element(alert)
     .toHaveTextContent('Couldn’t load the languages and categories: catalog unreachable Try again');
   await typed();
-  await expect.element(s.getByText('0 collections')).toBeVisible();
+  await expect.element(s.getByText('0 packs')).toBeVisible();
   await expect
     .element(alert)
     .toHaveTextContent('Couldn’t load the languages and categories: catalog unreachable Try again');
@@ -208,10 +161,10 @@ test('a facets failure stays after the catalog loads', async () => {
 test('a catalog failure', async () => {
   const { s } = await setup({ [catalog]: json({ error: 'upstream timeout' }, 504) });
   await expect.element(s.getByRole('alert')).toHaveTextContent('Couldn’t load the catalog: upstream timeout Try again');
-  await expect.element(s.getByText('0 collections')).not.toBeInTheDocument();
+  await expect.element(s.getByText('0 packs')).not.toBeInTheDocument();
   mockFetch({ [catalog]: { total: 1, entries: [entry()] } });
   await s.getByRole('button', { name: 'Try again' }).click();
-  await expect.element(s.getByText('1 collection', { exact: true })).toBeVisible();
+  await expect.element(s.getByText('1 pack', { exact: true })).toBeVisible();
 });
 
 test('a catalog failure that isn’t an Error', async () => {
@@ -256,7 +209,7 @@ test('a new search drops the answer to the last one', async () => {
   await typeSearch(s, 'second');
   await typed();
   await expect.element(s.getByText('Second')).toBeVisible();
-  await expect.element(s.getByText('1 collection', { exact: true })).toBeVisible();
+  await expect.element(s.getByText('1 pack', { exact: true })).toBeVisible();
   expect(s.getByRole('alert').elements()).toHaveLength(0);
   expect(f.to('GET', '/api/admin/catalog')).toHaveLength(2);
 });
@@ -334,7 +287,6 @@ test('one save at a time, so a second add can’t drop the first', async () => {
   wikipedia.click();
   wiktionary.click();
   await expect.element(s.getByRole('button', { name: 'Add' }).last()).toBeDisabled();
-  await expect.element(s.getByRole('button', { name: 'Remove' })).toBeDisabled();
   expect(f.to('PUT', '/api/admin/settings')).toHaveLength(1);
   finish(null);
   await expect.element(s.getByRole('status')).toHaveTextContent('Wikipedia added and queued for download.');
@@ -396,7 +348,7 @@ test('leaving cancels the catalog request in flight', async () => {
       return new Promise(() => {});
     }),
   );
-  const s = await render(Packs);
+  const s = await render(AddPack);
   await typed();
   expect(signals).toHaveLength(1);
   expect(signals[0].aborted).toBe(false);

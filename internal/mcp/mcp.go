@@ -66,9 +66,8 @@ func New(cfg Config) *Handler {
 	h := &Handler{cfg: cfg, origin: origin(cfg.PublicURL), perIP: map[netip.Addr]int{}}
 	server := sdk.NewServer(&sdk.Implementation{Name: "lorehouse", Title: "Lorehouse", Version: cfg.Version}, &sdk.ServerOptions{
 		Instructions: "Lorehouse serves offline copies of Wikipedia and other Kiwix packs. Use suggest_titles to find an " +
-			"article by name, search for full text, then get_summary, get_sections or get_article to read it. Collections are " +
-			"named like wikipedia_en_all_maxi (the newest version) or with a date suffix for one version; list_collections shows " +
-			"them. Cite the url, source_url and license that every article result carries.",
+			"article by name, search for full text, then get_summary, get_sections or get_article to read it. Packs are " +
+			"named like wikipedia_en_all_maxi; list_packs shows them. Cite the url, source_url and license that every article result carries.",
 	})
 	h.register(server)
 	h.stream = sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return server }, &sdk.StreamableHTTPOptions{
@@ -165,51 +164,50 @@ const (
 	maxResource     = 200_000 // characters of Markdown in a resource read
 )
 
-type CollectionOut struct {
-	Collection   string `json:"collection" jsonschema:"the name to use in other tools: the undated alias for the newest version"`
-	Version      string `json:"version" jsonschema:"the dated name of this version"`
+type PackOut struct {
+	Pack         string `json:"pack" jsonschema:"the name to use in other tools"`
+	Version      string `json:"version" jsonschema:"the version it's at, which has the date in its name"`
 	Title        string `json:"title"`
 	Description  string `json:"description,omitempty"`
 	Language     string `json:"language" jsonschema:"ISO 639-3 code"`
 	Date         string `json:"date"`
 	ArticleCount int64  `json:"article_count"`
-	Latest       bool   `json:"latest" jsonschema:"whether this is the newest version of its pack"`
 }
 
-type ListCollectionsOut struct {
-	Collections []CollectionOut `json:"collections"`
+type ListPacksOut struct {
+	Packs []PackOut `json:"packs"`
 }
 
 type SearchIn struct {
-	Query      string `json:"query" jsonschema:"words to find in article text"`
-	Collection string `json:"collection,omitempty" jsonschema:"a collection from list_collections; default: the largest installed"`
-	Limit      int    `json:"limit,omitempty" jsonschema:"results to return, 1 to 20; default 10"`
+	Query string `json:"query" jsonschema:"words to find in article text"`
+	Pack  string `json:"pack,omitempty" jsonschema:"a pack from list_packs; default: the largest installed"`
+	Limit int    `json:"limit,omitempty" jsonschema:"results to return, 1 to 20; default 10"`
 }
 
 type SearchHit struct {
-	Title      string `json:"title"`
-	Collection string `json:"collection"`
-	Path       string `json:"path"`
-	Snippet    string `json:"snippet"`
-	WordCount  int64  `json:"word_count"`
-	URL        string `json:"url"`
+	Title     string `json:"title"`
+	Pack      string `json:"pack"`
+	Path      string `json:"path"`
+	Snippet   string `json:"snippet"`
+	WordCount int64  `json:"word_count"`
+	URL       string `json:"url"`
 }
 
 type SearchOut struct {
-	Collection string      `json:"collection"`
-	Total      int64       `json:"total"`
-	Results    []SearchHit `json:"results"`
+	Pack    string      `json:"pack"`
+	Total   int64       `json:"total"`
+	Results []SearchHit `json:"results"`
 }
 
 type SuggestIn struct {
-	Prefix     string `json:"prefix" jsonschema:"the start of a title; typos are tolerated from 4 characters"`
-	Collection string `json:"collection,omitempty" jsonschema:"a collection from list_collections; default: every newest version"`
-	Limit      int    `json:"limit,omitempty" jsonschema:"titles to return, 1 to 20; default 10"`
+	Prefix string `json:"prefix" jsonschema:"the start of a title; typos are tolerated from 4 characters"`
+	Pack   string `json:"pack,omitempty" jsonschema:"a pack from list_packs; default: every pack"`
+	Limit  int    `json:"limit,omitempty" jsonschema:"titles to return, 1 to 20; default 10"`
 }
 
 type Title struct {
 	Title        string `json:"title"`
-	Collection   string `json:"collection"`
+	Pack         string `json:"pack"`
 	Path         string `json:"path"`
 	RedirectFrom string `json:"redirect_from,omitempty" jsonschema:"the alternative title that matched"`
 	URL          string `json:"url"`
@@ -220,8 +218,8 @@ type SuggestOut struct {
 }
 
 type ArticleIn struct {
-	Collection string `json:"collection" jsonschema:"a collection from list_collections"`
-	Path       string `json:"path" jsonschema:"the article's path, as returned by search or suggest_titles"`
+	Pack string `json:"pack" jsonschema:"a pack from list_packs"`
+	Path string `json:"path" jsonschema:"the article's path, as returned by search or suggest_titles"`
 }
 
 // Source is what every article result carries for attribution.
@@ -234,10 +232,10 @@ type Source struct {
 }
 
 type SummaryOut struct {
-	Title      string `json:"title"`
-	Collection string `json:"collection"`
-	Path       string `json:"path"`
-	Summary    string `json:"summary"`
+	Title   string `json:"title"`
+	Pack    string `json:"pack"`
+	Path    string `json:"path"`
+	Summary string `json:"summary"`
 	Source
 }
 
@@ -248,24 +246,24 @@ type Section struct {
 }
 
 type SectionsOut struct {
-	Title      string    `json:"title"`
-	Collection string    `json:"collection"`
-	Path       string    `json:"path"`
-	Sections   []Section `json:"sections"`
+	Title    string    `json:"title"`
+	Pack     string    `json:"pack"`
+	Path     string    `json:"path"`
+	Sections []Section `json:"sections"`
 	Source
 }
 
 type GetArticleIn struct {
-	Collection string `json:"collection" jsonschema:"a collection from list_collections"`
-	Path       string `json:"path" jsonschema:"the article's path"`
-	Section    string `json:"section,omitempty" jsonschema:"a section id from get_sections: only that section"`
-	MaxChars   int    `json:"max_chars,omitempty" jsonschema:"characters to return, 500 to 50000; default 8000"`
-	Offset     int    `json:"offset,omitempty" jsonschema:"where to continue, from next_offset of the previous call"`
+	Pack     string `json:"pack" jsonschema:"a pack from list_packs"`
+	Path     string `json:"path" jsonschema:"the article's path"`
+	Section  string `json:"section,omitempty" jsonschema:"a section id from get_sections: only that section"`
+	MaxChars int    `json:"max_chars,omitempty" jsonschema:"characters to return, 500 to 50000; default 8000"`
+	Offset   int    `json:"offset,omitempty" jsonschema:"where to continue, from next_offset of the previous call"`
 }
 
 type GetArticleOut struct {
 	Title      string `json:"title"`
-	Collection string `json:"collection"`
+	Pack       string `json:"pack"`
 	Path       string `json:"path"`
 	Markdown   string `json:"markdown"`
 	Offset     int    `json:"offset"`
@@ -275,37 +273,33 @@ type GetArticleOut struct {
 }
 
 type RandomIn struct {
-	Collection string `json:"collection,omitempty" jsonschema:"a collection from list_collections; default: any newest version"`
+	Pack string `json:"pack,omitempty" jsonschema:"a pack from list_packs; default: any of them"`
 }
 
 func (h *Handler) register(s *sdk.Server) {
-	addTool(h, s, "list_collections", "List collections", "Lists the installed collections (Wikipedia and other Kiwix packs) and their versions.",
-		func(ctx context.Context, _ struct{}) (*sdk.CallToolResult, ListCollectionsOut, error) {
-			out := ListCollectionsOut{Collections: []CollectionOut{}}
-			for _, b := range h.cfg.Content.Collections() {
-				name := b.Collection
-				if b.Alias != "" {
-					name = b.Alias
-				}
-				out.Collections = append(out.Collections, CollectionOut{Collection: name, Version: b.Collection, Title: b.Title, Description: b.Description,
-					Language: b.Language, Date: b.Date, ArticleCount: b.ArticleCount, Latest: b.Latest})
+	addTool(h, s, "list_packs", "List packs", "Lists the installed packs: Wikipedia and others from Kiwix.",
+		func(ctx context.Context, _ struct{}) (*sdk.CallToolResult, ListPacksOut, error) {
+			out := ListPacksOut{Packs: []PackOut{}}
+			for _, p := range h.cfg.Content.Packs() {
+				out.Packs = append(out.Packs, PackOut{Pack: p.Pack, Version: p.Version, Title: p.Title, Description: p.Description,
+					Language: p.Language, Date: p.Date, ArticleCount: p.ArticleCount})
 			}
 			return nil, out, nil
 		})
 
-	addTool(h, s, "search", "Search articles", "Full-text search in one collection, with snippets. Returns paths for get_article.",
+	addTool(h, s, "search", "Search articles", "Full-text search in one pack, with snippets. Returns paths for get_article.",
 		func(ctx context.Context, in SearchIn) (*sdk.CallToolResult, SearchOut, error) {
-			collection := in.Collection
-			if collection == "" {
-				collection = h.largestCollection()
+			pack := in.Pack
+			if pack == "" {
+				pack = h.largestPack()
 			}
-			res, err := h.cfg.Content.Search(ctx, in.Query, []string{collection}, "", 0, clamp(in.Limit, 10, maxSearch))
+			res, err := h.cfg.Content.Search(ctx, in.Query, []string{pack}, "", 0, clamp(in.Limit, 10, maxSearch))
 			if err != nil {
 				return nil, SearchOut{}, toolError(err)
 			}
-			out := SearchOut{Collection: collection, Total: res.Total, Results: []SearchHit{}}
+			out := SearchOut{Pack: pack, Total: res.Total, Results: []SearchHit{}}
 			for _, r := range res.Results {
-				out.Results = append(out.Results, SearchHit{Title: r.Title, Collection: r.Collection, Path: r.Path, Snippet: plain(r.Snippet),
+				out.Results = append(out.Results, SearchHit{Title: r.Title, Pack: r.Pack, Path: r.Path, Snippet: plain(r.Snippet),
 					WordCount: r.WordCount, URL: h.abs(r.URL)})
 			}
 			return nil, out, nil
@@ -313,39 +307,39 @@ func (h *Handler) register(s *sdk.Server) {
 
 	addTool(h, s, "suggest_titles", "Find titles", "Finds articles whose title starts with a prefix, tolerating typos. Fast; try it before search when you know the name.",
 		func(ctx context.Context, in SuggestIn) (*sdk.CallToolResult, SuggestOut, error) {
-			var collections []string
-			if in.Collection != "" {
-				collections = []string{in.Collection}
+			var packs []string
+			if in.Pack != "" {
+				packs = []string{in.Pack}
 			}
-			res, err := h.cfg.Content.Suggest(ctx, in.Prefix, collections, clamp(in.Limit, 10, maxSuggest))
+			res, err := h.cfg.Content.Suggest(ctx, in.Prefix, packs, clamp(in.Limit, 10, maxSuggest))
 			if err != nil {
 				return nil, SuggestOut{}, toolError(err)
 			}
 			out := SuggestOut{Results: []Title{}}
 			for _, r := range res {
-				out.Results = append(out.Results, Title{Title: r.Title, Collection: r.Collection, Path: r.Path, RedirectFrom: r.RedirectFrom, URL: h.abs(r.URL)})
+				out.Results = append(out.Results, Title{Title: r.Title, Pack: r.Pack, Path: r.Path, RedirectFrom: r.RedirectFrom, URL: h.abs(r.URL)})
 			}
 			return nil, out, nil
 		})
 
 	addTool(h, s, "get_summary", "Get a summary", "Returns an article's introduction as plain text. Cheap; use it before get_article.",
 		func(ctx context.Context, in ArticleIn) (*sdk.CallToolResult, SummaryOut, error) {
-			a, err := h.cfg.Content.Article(ctx, in.Collection, in.Path)
+			a, err := h.cfg.Content.Article(ctx, in.Pack, in.Path)
 			if err != nil {
 				return nil, SummaryOut{}, toolError(err)
 			}
-			out := SummaryOut{Title: a.Title, Collection: a.Collection, Path: a.Path, Summary: a.Lead, Source: h.source(a)}
+			out := SummaryOut{Title: a.Title, Pack: a.Pack, Path: a.Path, Summary: a.Lead, Source: h.source(a)}
 			text := "# " + a.Title + "\n\n" + a.Lead + "\n\n" + attribution(out.Source)
 			return textResult(text), out, nil
 		})
 
 	addTool(h, s, "get_sections", "List sections", "Returns an article's table of contents; pass a section id to get_article to read just that part.",
 		func(ctx context.Context, in ArticleIn) (*sdk.CallToolResult, SectionsOut, error) {
-			a, err := h.cfg.Content.Article(ctx, in.Collection, in.Path)
+			a, err := h.cfg.Content.Article(ctx, in.Pack, in.Path)
 			if err != nil {
 				return nil, SectionsOut{}, toolError(err)
 			}
-			out := SectionsOut{Title: a.Title, Collection: a.Collection, Path: a.Path, Sections: []Section{}, Source: h.source(a)}
+			out := SectionsOut{Title: a.Title, Pack: a.Pack, Path: a.Path, Sections: []Section{}, Source: h.source(a)}
 			for _, t := range a.TOC {
 				out.Sections = append(out.Sections, Section{ID: t.ID, Title: t.Title, Level: t.Level})
 			}
@@ -354,7 +348,7 @@ func (h *Handler) register(s *sdk.Server) {
 
 	addTool(h, s, "get_article", "Read an article", "Returns an article (or one section) as Markdown, max_chars at a time; continue with next_offset.",
 		func(ctx context.Context, in GetArticleIn) (*sdk.CallToolResult, GetArticleOut, error) {
-			a, err := h.cfg.Content.Article(ctx, in.Collection, in.Path)
+			a, err := h.cfg.Content.Article(ctx, in.Pack, in.Path)
 			if err != nil {
 				return nil, GetArticleOut{}, toolError(err)
 			}
@@ -363,7 +357,7 @@ func (h *Handler) register(s *sdk.Server) {
 				return nil, GetArticleOut{}, toolError(err)
 			}
 			chunk, next, total := page(md, max(in.Offset, 0), clamp(in.MaxChars, defaultMaxChars, maxMaxChars, 500))
-			out := GetArticleOut{Title: a.Title, Collection: a.Collection, Path: a.Path, Markdown: chunk, Offset: max(in.Offset, 0),
+			out := GetArticleOut{Title: a.Title, Pack: a.Pack, Path: a.Path, Markdown: chunk, Offset: max(in.Offset, 0),
 				NextOffset: next, TotalChars: total, Source: h.source(a)}
 			text := chunk
 			if next > 0 {
@@ -375,15 +369,15 @@ func (h *Handler) register(s *sdk.Server) {
 
 	addTool(h, s, "random_article", "Random article", "Picks a random article.",
 		func(ctx context.Context, in RandomIn) (*sdk.CallToolResult, Title, error) {
-			r, err := h.cfg.Content.Random(ctx, in.Collection)
+			r, err := h.cfg.Content.Random(ctx, in.Pack)
 			if err != nil {
 				return nil, Title{}, toolError(err)
 			}
-			return nil, Title{Title: r.Title, Collection: r.Collection, Path: r.Path, URL: h.abs(r.URL)}, nil
+			return nil, Title{Title: r.Title, Pack: r.Pack, Path: r.Path, URL: h.abs(r.URL)}, nil
 		})
 
 	s.AddResourceTemplate(&sdk.ResourceTemplate{
-		URITemplate: "lorehouse://{collection}/{+path}",
+		URITemplate: "lorehouse://{pack}/{+path}",
 		Name:        "article",
 		Title:       "Article",
 		Description: "An article as Markdown, e.g. lorehouse://wikipedia_en_all_maxi/Bowline",
@@ -414,12 +408,12 @@ func (h *Handler) readResource(ctx context.Context, req *sdk.ReadResourceRequest
 	if m == nil {
 		return nil, sdk.ResourceNotFoundError(uri)
 	}
-	collection, err1 := url.PathUnescape(m[1])
+	pack, err1 := url.PathUnescape(m[1])
 	path, err2 := url.PathUnescape(m[2])
 	if err1 != nil || err2 != nil {
 		return nil, sdk.ResourceNotFoundError(uri)
 	}
-	a, err := h.cfg.Content.Article(ctx, collection, path)
+	a, err := h.cfg.Content.Article(ctx, pack, path)
 	if ce := (*content.Error)(nil); errors.As(err, &ce) && ce.Status == http.StatusNotFound {
 		return nil, sdk.ResourceNotFoundError(uri)
 	}
@@ -449,17 +443,14 @@ func toolError(err error) error {
 	return errors.New("the content server failed; try again")
 }
 
-func (h *Handler) largestCollection() string {
-	var best content.CollectionInfo
-	for _, b := range h.cfg.Content.Collections() {
-		if b.Latest && b.ArticleCount >= best.ArticleCount {
-			best = b
+func (h *Handler) largestPack() string {
+	var best content.PackInfo
+	for _, p := range h.cfg.Content.Packs() {
+		if p.ArticleCount >= best.ArticleCount {
+			best = p
 		}
 	}
-	if best.Alias != "" {
-		return best.Alias
-	}
-	return best.Collection
+	return best.Pack
 }
 
 func (h *Handler) abs(path string) string {
