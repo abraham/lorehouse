@@ -20,7 +20,7 @@
     "test:e2e": "playwright test"
   },
   "dependencies": {
-    "svelte": "^5.62.0"
+    "svelte": "^5.63.0"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
