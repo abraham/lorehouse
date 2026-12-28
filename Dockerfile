@@ -54,10 +54,10 @@ RUN { \
     && mkdir -p /out/data/zim /out/data/index /out/data/incoming
 
 # 3. kiwix-tools for the target platform: supplies files only, never runs.
-FROM ghcr.io/kiwix/kiwix-tools:3.8.2@sha256:2914a200ff64e0861c82733010eb7583d17334dde4d7248b9d9aa7b2f7b5a36d AS kiwix
+FROM ghcr.io/kiwix/kiwix-tools:4.0.0@sha256:96585af44d68af5b845b72556703827500f1badd438bec2ccf4981df97ca59c3 AS kiwix
 
 # The same tag and digest on the build platform, so --version runs natively.
-FROM --platform=$BUILDPLATFORM ghcr.io/kiwix/kiwix-tools:3.8.2@sha256:2914a200ff64e0861c82733010eb7583d17334dde4d7248b9d9aa7b2f7b5a36d AS kiwix-meta
+FROM --platform=$BUILDPLATFORM ghcr.io/kiwix/kiwix-tools:4.0.0@sha256:96585af44d68af5b845b72556703827500f1badd438bec2ccf4981df97ca59c3 AS kiwix-meta
 # The kiwix-build tag that built these binaries: the one whose versions.py first
 # releases this kiwix-tools version (release_versions "kiwix-tools": 0). Update
 # it with the kiwix-tools image; scripts/check-versions.sh checks they match.
