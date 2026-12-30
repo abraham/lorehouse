@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/netip"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -44,6 +45,7 @@ type Updater interface {
 	DeleteVersion(ctx context.Context, file string) error
 	Pin(ctx context.Context, file string) error
 	Unpin(ctx context.Context, file string) error
+	Scan(ctx context.Context) (kiwix.Changes, error)
 }
 
 type Indexes interface {
@@ -115,6 +117,7 @@ func New(cfg Config) *API {
 	m.HandleFunc("GET /api/admin/catalog/facets", a.catalogFacets)
 	m.HandleFunc("POST /api/admin/update", a.update)
 	m.HandleFunc("POST /api/admin/downloads/{file}/{action}", a.download)
+	m.HandleFunc("POST /api/admin/library/scan", a.scan)
 	m.HandleFunc("POST /api/admin/versions/{file}/pin", a.pin)
 	m.HandleFunc("POST /api/admin/versions/{file}/unpin", a.pin)
 	m.HandleFunc("DELETE /api/admin/versions/{file}", a.deleteVersion)
@@ -190,6 +193,8 @@ type versionJSON struct {
 	Configured    bool    `json:"configured"` // its pack is in the settings
 	Index         string  `json:"index"`      // ready, building or missing
 	IndexProgress float64 `json:"index_progress,omitempty"`
+
+	Modified time.Time `json:"modified,omitzero"` // when the file last changed on disk
 }
 
 // status is the dashboard: updater, recent runs, disk, installed versions, users.
@@ -246,6 +251,9 @@ func (a *API) versions(pins map[string]bool) []versionJSON {
 			Flavour: z.Flavour, Date: z.Date, SizeBytes: z.SizeBytes, ArticleCount: z.ArticleCount,
 			Latest: cat.IsLatest(z), Primary: cat.IsPrimary(z), Pinned: pins[z.File()],
 			Configured: configured[[2]string{z.Name, z.Flavour}], Index: "missing"}
+		if fi, err := os.Stat(z.Path); err == nil {
+			j.Modified = fi.ModTime()
+		}
 		switch {
 		case building == n:
 			j.Index, j.IndexProgress = "building", progress
@@ -455,6 +463,45 @@ func (a *API) pin(w http.ResponseWriter, r *http.Request) {
 	}
 	a.record(r, action, map[string]string{"file": file})
 	httpjson.Write(w, http.StatusOK, map[string]bool{"pinned": pin})
+}
+
+// scan looks for ZIM files added, replaced or deleted by hand.
+func (a *API) scan(w http.ResponseWriter, r *http.Request) {
+	if a.cfg.Updater == nil {
+		httpjson.WriteError(w, http.StatusServiceUnavailable, "updater_unavailable")
+		return
+	}
+	// Many files on a slow disk can take longer than the usual deadline.
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(5 * time.Minute))
+	c, err := a.cfg.Updater.Scan(r.Context())
+	names := func(paths []string) []string {
+		out := []string{}
+		for _, p := range paths {
+			out = append(out, filepath.Base(p))
+		}
+		return out
+	}
+	added, replaced, removed := names(c.Added), names(c.Replaced), names(c.Removed)
+	if c.Any() {
+		a.record(r, "library.scan", map[string][]string{"added": added, "replaced": replaced, "removed": removed})
+	}
+	if errors.Is(err, updater.ErrLibraryBusy) {
+		httpjson.WriteError(w, http.StatusConflict, "a pack is being installed or deleted; try again when it's done")
+		return
+	}
+	if err != nil {
+		httpjson.Fail(w, r, a.cfg.Log, err)
+		return
+	}
+	type skipped struct {
+		File   string `json:"file"`
+		Reason string `json:"reason"`
+	}
+	skips := []skipped{}
+	for _, s := range c.Skipped {
+		skips = append(skips, skipped{filepath.Base(s.Path), s.Reason})
+	}
+	httpjson.Write(w, http.StatusOK, map[string]any{"added": added, "replaced": replaced, "removed": removed, "skipped": skips})
 }
 
 func (a *API) deleteVersion(w http.ResponseWriter, r *http.Request) {

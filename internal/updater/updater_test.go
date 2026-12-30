@@ -67,6 +67,30 @@ func (l *fakeLib) Read() (*kiwix.Library, error) {
 	return &kiwix.Library{ZIMs: slices.Clone(l.versions)}, nil
 }
 
+// Reconcile goes by file names alone; package kiwix tests the real one.
+func (l *fakeLib) Reconcile(ctx context.Context, dir string) (kiwix.Changes, error) {
+	var c kiwix.Changes
+	lib, _ := l.Read()
+	for _, z := range lib.ZIMs {
+		if !exists(z.Path) {
+			_ = l.Remove(ctx, z.ID)
+			c.Removed = append(c.Removed, z.Path)
+		}
+	}
+	files, _ := filepath.Glob(filepath.Join(dir, "*.zim"))
+	for _, f := range files {
+		if libraryHas(lib, filepath.Base(f)) {
+			continue
+		}
+		if err := l.Add(ctx, f); err != nil {
+			c.Skipped = append(c.Skipped, kiwix.Skipped{Path: f, Reason: "bad", Err: err})
+			continue
+		}
+		c.Added = append(c.Added, f)
+	}
+	return c, nil
+}
+
 func (l *fakeLib) files() []string {
 	lib, _ := l.Read()
 	var out []string
@@ -117,6 +141,7 @@ type uenv struct {
 	events    []notify.Event
 	indexed   []string // Indexes.Build calls, by file name
 	unindexed []string // Indexes.Remove calls, by file name
+	rebuilt   []string // Indexes.Rebuild calls, by file name
 	changes   int
 	resolved  *kiwix.Catalog // as of the last library change
 	// srv.reloads at each library change: an add must reload before the pack moves to it.
@@ -146,6 +171,8 @@ func (f *fakeIndexes) Remove(p string) error {
 	f.unindexed = append(f.unindexed, filepath.Base(p))
 	return nil
 }
+
+func (f *fakeIndexes) Rebuild(p string) { f.rebuilt = append(f.rebuilt, filepath.Base(p)) }
 
 func newUEnv(t *testing.T, s settings.Settings) *uenv {
 	t.Helper()
@@ -752,6 +779,43 @@ func TestDeleteVersion(t *testing.T) {
 	if pins, _ := e.db.Pins(t.Context()); len(pins) != 0 {
 		t.Errorf("pins = %v", pins)
 	}
+}
+
+func TestScan(t *testing.T) {
+	e := newUEnv(t, withPacks(1))
+	e.installed("gone_maxi_2026-01.zim")
+	e.installed("kept_maxi_2026-01.zim")
+	if err := os.Remove(filepath.Join(e.zimDir, "gone_maxi_2026-01.zim")); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"mine_maxi_2026-02.zim", "bad.zim"} {
+		if err := os.WriteFile(filepath.Join(e.zimDir, f), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.u.running.Store(true) // a run that's downloading doesn't stop it
+	c, err := e.u.Scan(t.Context())
+	if err != nil || len(c.Added) != 1 || len(c.Removed) != 1 || len(c.Skipped) != 1 {
+		t.Fatalf("scan = %+v, %v", c, err)
+	}
+	if got := e.lib.files(); !slices.Equal(got, []string{"kept_maxi_2026-01.zim", "mine_maxi_2026-02.zim"}) {
+		t.Errorf("library = %v", got)
+	}
+	if _, ok := e.resolved.Resolve("mine_maxi"); !ok || !slices.Equal(e.reloadsAtChange, []int{1}) {
+		t.Errorf("the new pack resolves: %v, after %v reloads", ok, e.reloadsAtChange)
+	}
+	if !slices.Equal(e.rebuilt, []string{"mine_maxi_2026-02.zim"}) || !slices.Equal(e.unindexed, []string{"gone_maxi_2026-01.zim"}) {
+		t.Errorf("indexes queued %v, removed %v", e.rebuilt, e.unindexed)
+	}
+
+	if c, err := e.u.Scan(t.Context()); err != nil || c.Any() || e.srv.reloads != 1 {
+		t.Errorf("nothing new = %+v, %v after %d reloads", c, err, e.srv.reloads)
+	}
+	e.u.libraryMu.Lock()
+	if _, err := e.u.Scan(t.Context()); !errors.Is(err, ErrLibraryBusy) {
+		t.Errorf("while a pack is installed = %v", err)
+	}
+	e.u.libraryMu.Unlock()
 }
 
 // Listeners hear of every run, even one too quick for a poller to notice,

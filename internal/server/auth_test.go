@@ -75,6 +75,13 @@ func (f *fakeUpdater) DeleteVersion(_ context.Context, file string) error {
 	return f.act("delete", file)
 }
 
+func (f *fakeUpdater) Scan(context.Context) (kiwix.Changes, error) {
+	if err := f.act("scan", "zim"); err != nil {
+		return kiwix.Changes{}, err
+	}
+	return kiwix.Changes{Added: []string{"/data/zim/mine.zim"}, Skipped: []kiwix.Skipped{{Path: "/data/zim/junk.zim", Reason: "It’s junk."}}}, nil
+}
+
 func (f *fakeUpdater) Pin(ctx context.Context, file string) error {
 	if err := f.act("pin", file); err != nil {
 		return err

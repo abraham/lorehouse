@@ -164,6 +164,7 @@ recorded in the audit trail.
 | `GET /api/admin/catalog/facets`                           | Its languages and categories.                                               |
 | `POST /api/admin/update`                                  | Start an update now (409 if one is running).                                |
 | `POST /api/admin/downloads/{file}/pause\|resume\|cancel`  | Control an active download by filename.                                     |
+| `POST /api/admin/library/scan`                            | Find files added to or deleted from `zim/`; lists changed and skipped ones. |
 | `POST /api/admin/versions/{file}/pin\|unpin`              | Make a version its pack's primary edition and never prune it, or undo that. |
 | `DELETE /api/admin/versions/{file}`                       | Delete a version and its index.                                             |
 | `POST /api/admin/index/{file}/rebuild`                    | Rebuild a version's title index in the background.                          |

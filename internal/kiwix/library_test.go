@@ -57,6 +57,12 @@ func TestURLName(t *testing.T) {
 	for path, want := range map[string]string{
 		"/data/zim/wikipedia_en_all_maxi_2026-08.zim": "wikipedia_en_all_maxi_2026-08",
 		"zim/my pack+extra.zimaa":                     "my_packplusextra",
+		// As kiwix-serve 4.0.0 names them.
+		"zim/My Wiki.zim":    "my_wiki",
+		"zim/Café_Über.zim":  "cafe_uber",
+		"zim/Cafe\u0301.zim": "cafe",
+		"zim/Йога.zim":       "иога",
+		"zim/Straße 50%.zim": "straße_50%",
 	} {
 		if got := (ZIM{Path: path}).URLName(); got != want {
 			t.Errorf("URLName(%q) = %q, want %q", path, got, want)

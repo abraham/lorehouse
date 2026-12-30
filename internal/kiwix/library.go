@@ -15,6 +15,11 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
+
+	"golang.org/x/text/runes"
+	"golang.org/x/text/transform"
+	"golang.org/x/text/unicode/norm"
 )
 
 // ZIM is one installed version of a pack: an entry of library.opds.
@@ -37,12 +42,15 @@ type ZIM struct {
 }
 
 // URLName is the name kiwix-serve uses for the ZIM in URLs: the file name without
-// its .zim extension, with spaces as "_" and "+" as "plus" (libkiwix's
-// getHumanReadableIdFromPath; its accent stripping is not reproduced, as
-// downloaded ZIM file names are ASCII).
+// its .zim extension, in lower case without accents, with spaces as "_" and "+"
+// as "plus". Under any other name, kiwix-serve answers 404.
 func (z ZIM) URLName() string {
 	n := z.File()
-	n = zimExt.ReplaceAllString(n, "")
+	n = strings.ToLower(zimExt.ReplaceAllString(n, ""))
+	unaccent := transform.Chain(norm.NFD, runes.Remove(runes.In(unicode.M)), norm.NFC)
+	if s, _, err := transform.String(unaccent, n); err == nil {
+		n = s
+	}
 	n = strings.ReplaceAll(n, " ", "_")
 	return strings.ReplaceAll(n, "+", "plus")
 }

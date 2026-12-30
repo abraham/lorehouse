@@ -6,7 +6,7 @@ Everything lives in `/data` (the `lorehouse-data` volume):
 
 | Path           | What                                                                 |
 | -------------- | -------------------------------------------------------------------- |
-| `zim/`         | Installed ZIM files. You can also drop files here by hand.           |
+| `zim/`         | Installed ZIM files, including [your own](#your-own-zim-files).      |
 | `incoming/`    | Downloads in progress (`.part` plus a `.part.state` checkpoint).     |
 | `index/`       | Title indexes for search-as-you-type, one `.titles` file per ZIM.    |
 | `library.opds` | The kiwix-serve library. Rebuilt from `zim/` at every start.         |
@@ -76,6 +76,26 @@ installed, but users only see the pack's **primary edition**. That's the latest 
   `/kiwix/catalog/` still lists every version.
 - Bookmarks and history open the primary edition. Ones for articles it doesn't have are kept, and work again when they
   come back.
+
+## Your own ZIM files
+
+You can add ZIM files that the Kiwix catalog doesn't have, or that you downloaded or made yourself:
+
+1. Copy the file into `/data/zim/`, not a subfolder. The container's user (uid 65532 unless you set `user:`) must be able
+   to read it, and to delete it if you want to use **Delete**.
+2. Choose **Scan for new files** in **Settings → Library**, or restart Lorehouse. The page says why if a file can't be added.
+
+The file name becomes the pack's name in links, in lower case, without accents and with `_` for spaces: `My Wiki.zim` is
+`my_wiki`. Rename the file first if you want another one. Lorehouse doesn't look for new versions of these packs. To update one yourself:
+
+- End the names with a date, such as `my_wiki_2026-12.zim`, and add the new version next to the old one. Both belong to the
+  pack `my_wiki`, and users see the latest.
+- Or keep the same name: delete the old file, copy the new one in its place, and scan. Don't write over a file while it's
+  in use.
+
+A scan also drops files you've deleted. It works during downloads, but not at the moment a pack is being installed or
+deleted. A second copy of a ZIM under another name is skipped. A file that belongs to a pack that's updated automatically
+(same name, flavour and language) is pruned like any other version; pin it to keep it.
 
 ## Title indexes
 

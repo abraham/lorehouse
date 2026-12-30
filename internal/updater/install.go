@@ -276,14 +276,20 @@ func (u *Updater) libraryChanged(ctx context.Context) error {
 }
 
 // reload tells kiwix-serve to reread library.opds and waits until the version is
-// (or isn't) listed. When kiwix-serve isn't running, its next start reads the file anyway.
+// (or isn't) listed.
 func (u *Updater) reload(ctx context.Context, name string, want bool) error {
-	ctx, cancel := context.WithTimeout(ctx, u.cfg.ReloadTimeout)
-	defer cancel()
-	err := u.cfg.Server.Reload(ctx, func(ctx context.Context) bool {
+	return u.reloadUntil(ctx, func(ctx context.Context) bool {
 		has, err := u.cfg.Server.HasZIM(ctx, name)
 		return err == nil && has == want
 	})
+}
+
+// reloadUntil tells kiwix-serve to reread library.opds and waits for done. When
+// kiwix-serve isn't running, its next start reads the file anyway.
+func (u *Updater) reloadUntil(ctx context.Context, done func(context.Context) bool) error {
+	ctx, cancel := context.WithTimeout(ctx, u.cfg.ReloadTimeout)
+	defer cancel()
+	err := u.cfg.Server.Reload(ctx, done)
 	if errors.Is(err, kiwix.ErrNotRunning) {
 		u.cfg.Log.Warn("kiwix-serve isn't running; it will load the library when it starts")
 		return nil

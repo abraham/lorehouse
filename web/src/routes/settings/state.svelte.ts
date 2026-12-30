@@ -62,6 +62,16 @@ export type InstalledVersion = {
   configured: boolean;
   index: 'ready' | 'building' | 'missing';
   index_progress?: number;
+  /** When the file last changed on disk. */
+  modified?: string;
+};
+
+/** What a scan of the zim folder changed in the library, by file name. */
+export type Scan = {
+  added: string[];
+  replaced: string[];
+  removed: string[];
+  skipped: { file: string; reason: string }[];
 };
 
 export type Status = {

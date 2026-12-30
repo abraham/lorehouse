@@ -297,7 +297,7 @@ func (c *Client) HasZIM(ctx context.Context, urlName string) (bool, error) {
 	}
 	for _, e := range feed.Entries {
 		for _, l := range e.Links {
-			if l.Type == "text/html" && path.Base(l.Href) == urlName {
+			if name, err := url.PathUnescape(path.Base(l.Href)); err == nil && l.Type == "text/html" && name == urlName {
 				return true, nil
 			}
 		}

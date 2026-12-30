@@ -172,3 +172,27 @@ func TestRealZIM(t *testing.T) {
 		t.Error("expected articles and redirects")
 	}
 }
+
+func TestInspect(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "x.zim")
+	id := [16]byte{0xb3, 0x72, 0x70, 0xfd, 0xf2, 0x67, 0x39, 0xba, 0xfc, 0x4f, 0x9f, 0x3c, 0x72, 0x0e, 0x5d, 0x8f}
+	zimtest.Write(t, p, []zimtest.Entry{{Path: "A"}}, zimtest.Options{UUID: id})
+	if got, err := zim.Inspect(p); err != nil || got != "b37270fd-f267-39ba-fc4f-9f3c720e5d8f" {
+		t.Errorf("Inspect = %q, %v", got, err)
+	}
+	fi, err := os.Stat(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		size int64
+		want error
+	}{{fi.Size() - 1, zim.ErrIncomplete}, {40, zim.ErrFormat}, {0, zim.ErrFormat}} {
+		if err := os.Truncate(p, tc.size); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := zim.Inspect(p); !errors.Is(err, tc.want) {
+			t.Errorf("%d bytes: %v, want %v", tc.size, err, tc.want)
+		}
+	}
+}

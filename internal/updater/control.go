@@ -4,6 +4,7 @@ package updater
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -98,6 +99,52 @@ func (u *Updater) installed(file string) (*kiwix.Library, kiwix.ZIM, error) {
 	return lib, lib.ZIMs[i], nil
 }
 
+// Scan brings the library in line with the ZIM directory, for files added,
+// replaced or deleted by hand, and queues title indexes for the new ones. It
+// can run during downloads, but not while a pack is installed or deleted: then
+// it fails with ErrLibraryBusy, as building an index first can take minutes.
+func (u *Updater) Scan(ctx context.Context) (kiwix.Changes, error) {
+	if !u.libraryMu.TryLock() {
+		return kiwix.Changes{}, ErrLibraryBusy
+	}
+	defer u.libraryMu.Unlock()
+	ctx = context.WithoutCancel(ctx) // finish once started: the library and kiwix-serve go together
+	c, err := u.cfg.Library.Reconcile(ctx, u.cfg.ZimDir)
+	c.Log(u.cfg.Log)
+	if !c.Any() {
+		return c, err
+	}
+	added := slices.Concat(c.Added, c.Replaced)
+	if u.cfg.Indexes != nil {
+		for _, p := range slices.Concat(c.Removed, c.Replaced) {
+			if err := u.cfg.Indexes.Remove(p); err != nil {
+				u.cfg.Log.Warn("deleting the title index of a removed version", "file", p, "err", err)
+			}
+		}
+	}
+	// As in register, packs move to new versions once kiwix-serve has them.
+	rerr := u.reloadUntil(ctx, func(ctx context.Context) bool {
+		return u.serves(ctx, added, true) && u.serves(ctx, c.Removed, false)
+	})
+	lerr := u.libraryChanged(ctx)
+	if u.cfg.Indexes != nil {
+		for _, p := range added {
+			u.cfg.Indexes.Rebuild(p)
+		}
+	}
+	return c, errors.Join(err, rerr, lerr)
+}
+
+// serves reports whether kiwix-serve lists all of the ZIMs, or none of them.
+func (u *Updater) serves(ctx context.Context, paths []string, want bool) bool {
+	for _, p := range paths {
+		if has, err := u.cfg.Server.HasZIM(ctx, urlName(p)); err != nil || has != want {
+			return false
+		}
+	}
+	return true
+}
+
 // DeleteVersion removes an installed version and its index. It refuses the
 // newest installed version of a configured pack (the next update would only
 // download it again) and waits for no run: it fails with ErrBusy during one.
@@ -111,6 +158,9 @@ func (u *Updater) DeleteVersion(ctx context.Context, file string) error {
 		return err
 	}
 	defer unlock()
+	// Or a scan could add the file again before it's deleted.
+	u.libraryMu.Lock()
+	defer u.libraryMu.Unlock()
 	lib, b, err := u.installed(file)
 	if err != nil {
 		return err
