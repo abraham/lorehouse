@@ -170,6 +170,7 @@ func (u *Updater) cleanIncoming(results []PackResult) {
 	}
 }
 
+// errorSummary has a line for each pack that failed or was skipped.
 func errorSummary(rs []PackResult) string {
 	var errs []string
 	for _, r := range rs {
@@ -177,7 +178,7 @@ func errorSummary(rs []PackResult) string {
 			errs = append(errs, r.Pack+": "+r.Error)
 		}
 	}
-	return strings.Join(errs, "; ")
+	return strings.Join(errs, "\n")
 }
 
 func (p *packUpdate) updatePack(ctx context.Context, s settings.Settings, pack settings.Pack) (res PackResult) {

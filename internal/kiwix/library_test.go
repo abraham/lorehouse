@@ -92,6 +92,22 @@ func TestCatalogUndatedFileIsLatest(t *testing.T) {
 	}
 }
 
+// A second release in a month has a letter after its date.
+func TestCatalogLetteredDates(t *testing.T) {
+	var lib Library
+	for _, v := range []string{"2026-09b", "2026-09", "2026-09a"} {
+		lib.ZIMs = append(lib.ZIMs, ZIM{Path: "/z/foo_" + v + ".zim"})
+	}
+	if p, _ := NewCatalog(&lib, nil).Resolve("foo"); p.Primary.URLName() != "foo_2026-09b" {
+		t.Errorf("Resolve(foo) = %+v, want 2026-09b", p)
+	}
+	lib.ZIMs = append(lib.ZIMs, ZIM{Path: "/z/foo_2026-10.zim"})
+	c := NewCatalog(&lib, nil)
+	if p, _ := c.Resolve("foo"); p.Primary.URLName() != "foo_2026-10" || len(c.Packs()) != 1 {
+		t.Errorf("Resolve(foo) = %+v of %d packs, want 2026-10 of 1", p, len(c.Packs()))
+	}
+}
+
 func TestEnsureLibrary(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "library.xml")
 	if err := EnsureLibrary(p); err != nil {

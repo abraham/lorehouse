@@ -31,7 +31,7 @@ import (
 	"github.com/abraham/lorehouse/internal/store"
 )
 
-var fileParts = regexp.MustCompile(`^(.+)_([a-z]+)_(\d{4}-\d{2})\.zim$`)
+var fileParts = regexp.MustCompile(`^(.+)_([a-z]+)_(\d{4}-\d{2})[a-z]?\.zim$`)
 
 // fakeLib is an in-memory library.xml; metadata comes from the file name.
 type fakeLib struct {
@@ -502,6 +502,29 @@ func TestDownloadFailureKeepsEverything(t *testing.T) {
 	}
 	if k := e.kinds(); !slices.Equal(k, []notify.Kind{notify.Failure}) {
 		t.Errorf("notifications = %v", k)
+	}
+}
+
+// Kiwix adds a letter to the date when it releases a pack again in the same month.
+func TestRunReplacesVersionWithLetteredOneOfSameMonth(t *testing.T) {
+	e := newUEnv(t, withPacks(1, pack("p", "maxi")))
+	e.installed("p_maxi_2026-03.zim")
+	e.publish("p_maxi_2026-03a.zim")
+	res := e.run()
+	if res[0].Outcome != "installed" || !slices.Equal(res[0].Pruned, []string{"p_maxi_2026-03.zim"}) {
+		t.Fatalf("results = %+v", res)
+	}
+	if got := e.lib.files(); !slices.Equal(got, []string{"p_maxi_2026-03a.zim"}) {
+		t.Errorf("library = %v", got)
+	}
+}
+
+func TestRunErrorHasALinePerPack(t *testing.T) {
+	e := newUEnv(t, withPacks(1, pack("gone", "maxi"), pack("lost", "mini")))
+	e.run()
+	runs, _ := e.db.Runs(t.Context(), 1)
+	if want := "gone (maxi): not in the catalog\nlost (mini): not in the catalog"; runs[0].Error != want {
+		t.Errorf("run error = %q, want %q", runs[0].Error, want)
 	}
 }
 

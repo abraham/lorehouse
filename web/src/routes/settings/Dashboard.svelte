@@ -92,7 +92,7 @@
             <strong>{lastRun.status}</strong>.{/if}
           {#if u?.next_run}Next run {when(u.next_run)}.{/if}
         </p>
-        {#if lastRun?.error}<p class="error">{lastRun.error}</p>{/if}
+        {#if lastRun?.error}<p class="error lines">{lastRun.error}</p>{/if}
       </div>
     </section>
 
@@ -163,5 +163,9 @@
 
   .head h2 {
     margin: 0;
+  }
+
+  .lines {
+    white-space: pre-line;
   }
 </style>
