@@ -190,7 +190,7 @@ func (p *packUpdate) register(ctx context.Context, rel opds.Release, final strin
 	}
 	// Make the new version primary only once kiwix-serve has it, so the pack never
 	// resolves to a version kiwix-serve doesn't serve yet. If the reload fails, do it
-	// anyway: library.xml has the version, and the next kiwix-serve start loads it.
+	// anyway: library.opds has the version, and the next kiwix-serve start loads it.
 	rerr := u.reload(ctx, urlName(rel.File), true)
 	if err := u.libraryChanged(ctx); err != nil {
 		return err
@@ -275,7 +275,7 @@ func (u *Updater) libraryChanged(ctx context.Context) error {
 	return nil
 }
 
-// reload tells kiwix-serve to reread library.xml and waits until the version is
+// reload tells kiwix-serve to reread library.opds and waits until the version is
 // (or isn't) listed. When kiwix-serve isn't running, its next start reads the file anyway.
 func (u *Updater) reload(ctx context.Context, name string, want bool) error {
 	ctx, cancel := context.WithTimeout(ctx, u.cfg.ReloadTimeout)

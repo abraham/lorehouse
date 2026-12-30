@@ -26,7 +26,7 @@ import (
 type Release struct {
 	Name    string // wikipedia_en_all
 	Flavour string // maxi
-	Lang    string // ISO 639-3, as in the catalog and library.xml
+	Lang    string // ISO 639-3, as in the catalog and library.opds
 	File    string // wikipedia_en_all_maxi_2026-08.zim
 	Date    string // 2026-08, from the file name
 	Meta4   string // URL of the metalink

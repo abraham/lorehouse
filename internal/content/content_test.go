@@ -110,9 +110,9 @@ func newEnv(t *testing.T) *env {
 	e.indexes[knotsNew] = x
 
 	lib := &kiwix.Library{ZIMs: []kiwix.ZIM{
-		{ID: "1", Path: "/data/zim/" + knotsOld + ".zim", Name: "knots_en", Title: "Knots", Language: "eng", Flavour: "maxi", Date: "2026-07-01", ArticleCount: 10, SizeKB: 2},
+		{ID: "1", Path: "/data/zim/" + knotsOld + ".zim", Name: "knots_en", Title: "Knots", Language: "eng", Flavour: "maxi", Date: "2026-07-01", ArticleCount: 10, SizeBytes: 2048},
 		{ID: "2", Path: "/data/zim/" + knotsNew + ".zim", Name: "knots_en", Title: "Knots", Language: "eng", Flavour: "maxi", Date: "2026-10-01",
-			ArticleCount: 12, SizeKB: 3, Tags: "wikipedia;_category:wikipedia;_pictures:yes"},
+			ArticleCount: 12, SizeBytes: 3072, Tags: "wikipedia;_category:wikipedia;_pictures:yes"},
 		{ID: "3", Path: "/data/zim/" + noeuds + ".zim", Name: "noeuds_fr", Title: "Nœuds", Language: "fra", Flavour: "maxi", Date: "2026-10-02", ArticleCount: 5},
 	}}
 	cat := kiwix.NewCatalog(lib, nil)

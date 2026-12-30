@@ -40,7 +40,7 @@ func newTestProxy(t *testing.T, ready bool) (*Proxy, *seen) {
 		_, _ = io.WriteString(w, "<html>ok</html>")
 	}))
 	t.Cleanup(up.Close)
-	lib, err := ReadLibrary("testdata/library.xml")
+	lib, err := ReadLibrary("testdata/library.opds")
 	if err != nil {
 		t.Fatal(err)
 	}

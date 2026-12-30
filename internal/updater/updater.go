@@ -24,7 +24,7 @@ import (
 	"github.com/abraham/lorehouse/internal/store"
 )
 
-// Library is library.xml through kiwix-manage.
+// Library is library.opds through kiwix-manage.
 type Library interface {
 	Add(ctx context.Context, zimPath string) error
 	Remove(ctx context.Context, id string) error

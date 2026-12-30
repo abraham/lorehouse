@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-// Package kiwix supervises kiwix-serve, manages library.xml through
+// Package kiwix supervises kiwix-serve, manages library.opds through
 // kiwix-manage, and proxies the allowlisted part of kiwix-serve's URL space.
 package kiwix
 
@@ -17,24 +17,23 @@ import (
 	"strings"
 )
 
-// ZIM is one installed version of a pack: a <book> entry of library.xml, as
-// written by kiwix-manage.
+// ZIM is one installed version of a pack: an entry of library.opds.
 type ZIM struct {
-	ID       string `xml:"id,attr"`
-	Path     string `xml:"path,attr"` // relative to the library file's directory, or absolute
-	Name     string `xml:"name,attr"` // ZIM "Name" metadata, e.g. wikipedia_en_knots (not the URL name)
-	Title    string `xml:"title,attr"`
-	Flavour  string `xml:"flavour,attr"`
-	Language string `xml:"language,attr"`
-	Date     string `xml:"date,attr"`
+	ID       string // UUID, as kiwix-manage takes it
+	Path     string // absolute
+	Name     string // ZIM "Name" metadata, e.g. wikipedia_en_knots (not the URL name)
+	Title    string
+	Flavour  string
+	Language string
+	Date     string // YYYY-MM-DD
 
-	Description  string `xml:"description,attr"`
-	Creator      string `xml:"creator,attr"`
-	Publisher    string `xml:"publisher,attr"`
-	Tags         string `xml:"tags,attr"`
-	ArticleCount int64  `xml:"articleCount,attr"`
-	MediaCount   int64  `xml:"mediaCount,attr"`
-	SizeKB       int64  `xml:"size,attr"` // kiwix-manage writes the file size in KiB
+	Description  string
+	Creator      string
+	Publisher    string
+	Tags         string
+	ArticleCount int64
+	MediaCount   int64
+	SizeBytes    int64
 }
 
 // URLName is the name kiwix-serve uses for the ZIM in URLs: the file name without
@@ -80,40 +79,87 @@ func PackName(urlName string) string {
 }
 
 type Library struct {
-	Version string `xml:"version,attr"`
-	ZIMs    []ZIM  `xml:"book"`
+	ZIMs []ZIM
 }
 
-// ReadLibrary parses library.xml and makes every ZIM path absolute.
+// libraryFeed is library.opds, the OPDS feed kiwix-manage writes. Naming the
+// root element makes any other format, such as the library.xml of kiwix-tools
+// before 4.0, an error instead of an empty library.
+type libraryFeed struct {
+	XMLName xml.Name `xml:"http://www.w3.org/2005/Atom feed"`
+	Entries []struct {
+		ID           string `xml:"id"` // urn:uuid:…
+		Title        string `xml:"title"`
+		Updated      string `xml:"updated"`
+		Summary      string `xml:"summary"`
+		Language     string `xml:"language"`
+		Name         string `xml:"name"`
+		Flavour      string `xml:"flavour"`
+		Tags         string `xml:"tags"`
+		ArticleCount int64  `xml:"articleCount"`
+		MediaCount   int64  `xml:"mediaCount"`
+		Creator      string `xml:"author>name"`
+		Publisher    string `xml:"publisher>name"`
+		Links        []struct {
+			Type   string `xml:"type,attr"`
+			Href   string `xml:"href,attr"` // a file path, not a URL: relative to the library file's directory, or absolute
+			Length int64  `xml:"length,attr"`
+		} `xml:"link"`
+	} `xml:"entry"`
+}
+
+// ReadLibrary parses library.opds and makes every ZIM path absolute.
 func ReadLibrary(path string) (*Library, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
-	var lib Library
-	if err := xml.Unmarshal(b, &lib); err != nil {
+	var feed libraryFeed
+	if err := xml.Unmarshal(b, &feed); err != nil {
 		return nil, fmt.Errorf("kiwix: parse %s: %w", path, err)
 	}
 	dir, err := filepath.Abs(filepath.Dir(path))
 	if err != nil {
 		return nil, err
 	}
-	for i, z := range lib.ZIMs {
-		if !filepath.IsAbs(z.Path) {
-			lib.ZIMs[i].Path = filepath.Join(dir, z.Path)
+	lib := &Library{}
+	for _, e := range feed.Entries {
+		date, _, _ := strings.Cut(e.Updated, "T")
+		z := ZIM{
+			ID: strings.TrimPrefix(e.ID, "urn:uuid:"), Name: e.Name, Title: e.Title, Flavour: e.Flavour,
+			Language: e.Language, Date: date, Description: e.Summary, Creator: e.Creator, Publisher: e.Publisher,
+			Tags: e.Tags, ArticleCount: e.ArticleCount, MediaCount: e.MediaCount,
 		}
+		for _, l := range e.Links {
+			if l.Type == "application/x-zim" {
+				z.Path, z.SizeBytes = l.Href, l.Length
+				break
+			}
+		}
+		if z.Path == "" {
+			return nil, fmt.Errorf("kiwix: parse %s: %s has no ZIM file", path, e.ID)
+		}
+		if !filepath.IsAbs(z.Path) {
+			z.Path = filepath.Join(dir, z.Path)
+		}
+		lib.ZIMs = append(lib.ZIMs, z)
 	}
-	return &lib, nil
+	return lib, nil
 }
 
-// EnsureLibrary creates an empty library.xml if none exists; kiwix-serve
+const emptyLibrary = `<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+</feed>
+`
+
+// EnsureLibrary creates an empty library.opds if none exists; kiwix-serve
 // refuses to start without one.
 func EnsureLibrary(path string) error {
 	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, []byte("<library version=\"20110515\">\n</library>\n"), 0o644); err != nil {
+	if err := os.WriteFile(tmp, []byte(emptyLibrary), 0o644); err != nil {
 		return err
 	}
 	return os.Rename(tmp, path)

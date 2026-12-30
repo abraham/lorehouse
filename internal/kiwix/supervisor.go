@@ -208,7 +208,7 @@ func (s *Supervisor) HasZIM(ctx context.Context, urlName string) (bool, error) {
 // ErrNotRunning is returned by Reload when kiwix-serve isn't running.
 var ErrNotRunning = errors.New("kiwix: kiwix-serve is not running")
 
-// Reload sends SIGHUP so kiwix-serve rereads library.xml, then polls done
+// Reload sends SIGHUP so kiwix-serve rereads library.opds, then polls done
 // until it reports the expected change is visible, or ctx expires. While
 // kiwix-serve starts, it waits: a SIGHUP before its handler is set kills it.
 func (s *Supervisor) Reload(ctx context.Context, done func(context.Context) bool) error {

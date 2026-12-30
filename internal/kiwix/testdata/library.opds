@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom"
+      xmlns:dc="http://purl.org/dc/terms/"
+      xmlns:kiwix="https://kiwix.org/namespace/opds"
+      xmlns:opds="https://specs.opds.io/opds-1.2">
+  <entry>
+    <id>urn:uuid:3a4fe0d0-0bd0-7583-ada8-c52d173ae44d</id>
+    <title>Knots by Wikipedia</title>
+    <updated>2026-07-20T00:00:00Z</updated>
+    <summary>A subset of Wikipedia encyclopedia dedicated to knots</summary>
+    <language>eng</language>
+    <name>wikipedia_en_knots</name>
+    <flavour>maxi</flavour>
+    <category>wikipedia</category>
+    <tags>wikipedia;_category:wikipedia;_pictures:yes;_videos:no;_details:yes;_ftindex:yes</tags>
+    <articleCount>1730</articleCount>
+    <mediaCount>3501</mediaCount>
+    <link rel="http://opds-spec.org/image/thumbnail"
+          href="data:image/png;base64,iVBORw0KGgo="
+          type="image/png;width=48;height=48;scale=1"/>
+    <author>
+      <name>Wikipedia</name>
+    </author>
+    <publisher>
+      <name>openZIM</name>
+    </publisher>
+    <dc:issued>2026-07-20T00:00:00Z</dc:issued>
+    <link rel="http://opds-spec.org/acquisition/open-access" href="zim/wikipedia_en_knots_maxi_2026-07.zim" type="application/x-zim" length="18462720"/>
+  </entry>
+  <entry>
+    <id>urn:uuid:b37270fd-f267-39ba-fc4f-9f3c720e5d8f</id>
+    <title>Knots by Wikipedia</title>
+    <updated>2026-10-18T00:00:00Z</updated>
+    <summary>A subset of Wikipedia encyclopedia dedicated to knots</summary>
+    <language>eng</language>
+    <name>wikipedia_en_knots</name>
+    <flavour>maxi</flavour>
+    <category>wikipedia</category>
+    <tags>wikipedia;_category:wikipedia;_pictures:yes;_videos:no;_details:yes;_ftindex:yes</tags>
+    <articleCount>1735</articleCount>
+    <mediaCount>3586</mediaCount>
+    <link rel="http://opds-spec.org/image/thumbnail"
+          href="data:image/png;base64,iVBORw0KGgo="
+          type="image/png;width=48;height=48;scale=1"/>
+    <author>
+      <name>Wikipedia</name>
+    </author>
+    <publisher>
+      <name>openZIM</name>
+    </publisher>
+    <dc:issued>2026-10-18T00:00:00Z</dc:issued>
+    <link rel="http://opds-spec.org/acquisition/open-access" href="zim/wikipedia_en_knots_maxi_2026-10.zim" type="application/x-zim" length="14093352"/>
+  </entry>
+  <entry>
+    <id>urn:uuid:0b8e9f9e-1111-2222-3333-444455556666</id>
+    <title>Cooking</title>
+    <updated>2026-05-01T00:00:00Z</updated>
+    <summary></summary>
+    <language>eng</language>
+    <name>stackexchange_en_cooking</name>
+    <flavour></flavour>
+    <category></category>
+    <tags></tags>
+    <articleCount>10</articleCount>
+    <mediaCount>0</mediaCount>
+    <link rel="http://opds-spec.org/image/thumbnail"
+          href="data:image/png;base64,iVBORw0KGgo="
+          type="image/png;width=48;height=48;scale=1"/>
+    <author>
+      <name></name>
+    </author>
+    <publisher>
+      <name></name>
+    </publisher>
+    <dc:issued>2026-05-01T00:00:00Z</dc:issued>
+    <link rel="http://opds-spec.org/acquisition/open-access" href="/srv/other/stackexchange_en_cooking.zim" type="application/x-zim" length="102400"/>
+  </entry>
+</feed>

@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-// Manager runs kiwix-manage against one library.xml. Calls are serialized so
+// Manager runs kiwix-manage against one library.opds. Calls are serialized so
 // two writers never interleave; kiwix-serve only rereads the file on SIGHUP.
 type Manager struct {
 	Bin     string
@@ -25,7 +25,7 @@ type Manager struct {
 }
 
 // manageTimeout bounds one kiwix-manage call. It isn't tied to the caller's
-// context: killing kiwix-manage mid-write could leave a truncated library.xml,
+// context: killing kiwix-manage mid-write could leave a truncated library.opds,
 // and an add or remove takes milliseconds.
 const manageTimeout = 2 * time.Minute
 

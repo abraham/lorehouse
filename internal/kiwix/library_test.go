@@ -10,7 +10,7 @@ import (
 )
 
 func TestReadLibrary(t *testing.T) {
-	lib, err := ReadLibrary("testdata/library.xml")
+	lib, err := ReadLibrary("testdata/library.opds")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -18,8 +18,38 @@ func TestReadLibrary(t *testing.T) {
 	if len(lib.ZIMs) != 3 || lib.ZIMs[0].Path != abs || lib.ZIMs[2].Path != "/srv/other/stackexchange_en_cooking.zim" {
 		t.Fatalf("paths not resolved against the library directory: %+v", lib.ZIMs)
 	}
-	if lib.ZIMs[0].Name != "wikipedia_en_knots" || lib.ZIMs[0].Date != "2026-07-20" || lib.ZIMs[0].Flavour != "maxi" {
-		t.Errorf("attributes: %+v", lib.ZIMs[0])
+	want := ZIM{
+		ID: "3a4fe0d0-0bd0-7583-ada8-c52d173ae44d", Path: abs, Name: "wikipedia_en_knots", Title: "Knots by Wikipedia",
+		Flavour: "maxi", Language: "eng", Date: "2026-07-20", Description: "A subset of Wikipedia encyclopedia dedicated to knots",
+		Creator: "Wikipedia", Publisher: "openZIM", Tags: "wikipedia;_category:wikipedia;_pictures:yes;_videos:no;_details:yes;_ftindex:yes",
+		ArticleCount: 1730, MediaCount: 3501, SizeBytes: 18462720,
+	}
+	if lib.ZIMs[0] != want {
+		t.Errorf("ZIM = %+v, want %+v", lib.ZIMs[0], want)
+	}
+}
+
+func TestReadLibraryFormats(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "library.opds")
+	read := func(doc string) (*Library, error) {
+		if err := os.WriteFile(p, []byte(doc), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return ReadLibrary(p)
+	}
+	// kiwix-manage writes file names as they are, so a % in one isn't an escape.
+	lib, err := read(`<feed xmlns="http://www.w3.org/2005/Atom"><entry><link type="application/x-zim" href="zim/a&amp;b 50%25.zim"/></entry></feed>`)
+	if err != nil || len(lib.ZIMs) != 1 || lib.ZIMs[0].Path != filepath.Join(dir, "zim/a&b 50%25.zim") {
+		t.Errorf("library = %+v, %v", lib, err)
+	}
+	for name, doc := range map[string]string{
+		"library.xml of kiwix-tools 3": `<library version="20110515"><book id="x" path="zim/x.zim"/></library>`,
+		"entry without a file":         `<feed xmlns="http://www.w3.org/2005/Atom"><entry><id>urn:uuid:x</id></entry></feed>`,
+	} {
+		if lib, err := read(doc); err == nil {
+			t.Errorf("%s: read as %+v, want an error", name, lib)
+		}
 	}
 }
 
@@ -37,7 +67,7 @@ func TestURLName(t *testing.T) {
 // Users reach a pack by its name or its primary edition's: the latest version
 // unless another is pinned.
 func TestCatalogPrimaryEdition(t *testing.T) {
-	lib, err := ReadLibrary("testdata/library.xml")
+	lib, err := ReadLibrary("testdata/library.opds")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +139,7 @@ func TestCatalogLetteredDates(t *testing.T) {
 }
 
 func TestEnsureLibrary(t *testing.T) {
-	p := filepath.Join(t.TempDir(), "library.xml")
+	p := filepath.Join(t.TempDir(), "library.opds")
 	if err := EnsureLibrary(p); err != nil {
 		t.Fatal(err)
 	}

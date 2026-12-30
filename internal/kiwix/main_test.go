@@ -3,10 +3,11 @@
 package kiwix
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha1"
-	"encoding/xml"
 	"fmt"
+	"html"
 	"net"
 	"net/http"
 	"os"
@@ -115,11 +116,13 @@ func fakeManage(args []string) {
 	default:
 		os.Exit(2)
 	}
-	b, _ := xml.Marshal(struct {
-		XMLName xml.Name `xml:"library"`
-		*Library
-	}{Library: lib})
-	if err := os.WriteFile(libPath, b, 0o644); err != nil {
+	var b bytes.Buffer
+	b.WriteString(`<feed xmlns="http://www.w3.org/2005/Atom">`)
+	for _, z := range lib.ZIMs {
+		_, _ = fmt.Fprintf(&b, `<entry><id>urn:uuid:%s</id><link type="application/x-zim" href="%s"/></entry>`, z.ID, html.EscapeString(z.Path))
+	}
+	b.WriteString(`</feed>`)
+	if err := os.WriteFile(libPath, b.Bytes(), 0o644); err != nil {
 		os.Exit(1)
 	}
 }

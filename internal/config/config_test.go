@@ -26,7 +26,7 @@ func TestLoadDefaults(t *testing.T) {
 	if len(c.TrustedProxies) != 2 || c.TrustedProxies[1].String() != "10.0.0.5/32" {
 		t.Errorf("TrustedProxies = %v", c.TrustedProxies)
 	}
-	if c.ListenAddr != ":8080" || c.MetricsAddr != ":9090" || c.LibraryPath() != "/data/library.xml" || c.SearchRate != 30 {
+	if c.ListenAddr != ":8080" || c.MetricsAddr != ":9090" || c.LibraryPath() != "/data/library.opds" || c.SearchRate != 30 {
 		t.Errorf("defaults: %+v", c)
 	}
 }
