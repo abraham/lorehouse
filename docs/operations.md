@@ -67,8 +67,8 @@ page can reload.
 ## Packs and versions
 
 A pack is a line of ZIMs, such as `wikipedia_en_knots_maxi`, and each release of it is a version, such as
-`wikipedia_en_knots_maxi_2026-10`. Up to `keep` versions stay installed, but users only see the pack's **primary
-edition**. That's the latest version, unless you pin another under **Settings → Library**:
+`wikipedia_en_knots_maxi_2026-10` (or `…_2026-10a`, if Kiwix releases it again that month). Up to `keep` versions stay
+installed, but users only see the pack's **primary edition**. That's the latest version, unless you pin another under **Settings → Library**:
 
 - Pinning takes effect at once. Updates still download new versions, but users stay on the pinned one until you unpin it.
 - A pack has one pinned version; pinning another replaces it. The pinned version is never pruned.

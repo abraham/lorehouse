@@ -10,9 +10,9 @@ export const loadLibrary = () => library.run((signal) => content.packs(signal));
 
 export const packs = () => library.data ?? [];
 
-/** The date of a version: 2026-08 for wikipedia_en_all_maxi_2026-08. */
+/** The date of a version: 2026-08 for wikipedia_en_all_maxi_2026-08, or 2026-08a if released again that month. */
 export function versionDate(version: string): string {
-  return /_(\d{4}-\d{2})$/.exec(version)?.[1] ?? '';
+  return /_(\d{4}-\d{2}[a-z]?)$/.exec(version)?.[1] ?? '';
 }
 
 export function findPack(name: string): Pack | undefined {

@@ -56,11 +56,12 @@ func (z ZIM) Pack() string { return PackName(z.URLName()) }
 
 var (
 	zimExt    = regexp.MustCompile(`\.zim[a-z]*$`)
-	datedName = regexp.MustCompile(`^(.+)_(\d{4}-\d{2})$`)
+	datedName = regexp.MustCompile(`^(.+)_(\d{4}-\d{2}[a-z]?)$`)
 )
 
 // SplitDated splits a version's name, "wikipedia_en_all_maxi_2026-08", into its
-// pack, "wikipedia_en_all_maxi", and date, "2026-08".
+// pack, "wikipedia_en_all_maxi", and date, "2026-08". Kiwix adds a letter to the
+// date, "2026-08a", when it releases a pack again in the same month.
 func SplitDated(urlName string) (pack, date string, ok bool) {
 	m := datedName.FindStringSubmatch(urlName)
 	if m == nil {

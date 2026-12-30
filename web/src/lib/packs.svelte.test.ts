@@ -40,6 +40,7 @@ test('finding packs, by name or primary edition', () => {
   expect(findPack('knots_en_all_2026-10')).toEqual(knots);
   expect(findPack('knots_en_all_2026-08')).toBeUndefined();
   expect(versionDate('knots_en_all_2026-10')).toBe('2026-10');
+  expect(versionDate('knots_en_all_2026-10b')).toBe('2026-10b');
   expect(versionDate('knots_en_all')).toBe('');
 });
 

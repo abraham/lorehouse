@@ -203,6 +203,14 @@ test('the last finished run, its error and the next run', async () => {
   await expect.element(screen.getByText('disk full')).toBeVisible();
 });
 
+test('each pack’s error is on its own line', async () => {
+  const runs = [run({ status: 'failed', error: 'knots: timeout\nropes: disk full' })];
+  const screen = await setup(statusFixture({ runs })).screen;
+  const error = screen.getByText(/^knots: timeout/);
+  await expect.element(error).toBeVisible();
+  expect((error.element() as HTMLElement).innerText).toBe('knots: timeout\nropes: disk full');
+});
+
 test('a run without a finish time shows when it started', async () => {
   const r = run({ status: 'cancelled', finished_at: undefined });
   const screen = await setup(statusFixture({ runs: [r] })).screen;
