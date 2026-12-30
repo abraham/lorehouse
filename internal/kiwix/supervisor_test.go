@@ -144,7 +144,7 @@ func TestSupervisorRestartsAfterExit(t *testing.T) {
 }
 
 func TestSupervisorArgs(t *testing.T) {
-	s := &Supervisor{Library: "/data/library.xml", Port: 8081, Threads: 8, SearchLimit: 4}
+	s := &Supervisor{Library: "/data/library.opds", Port: 8081, Threads: 8, SearchLimit: 4}
 	args := s.args()
 	for _, forbidden := range []string{"-z", "-M", "--nodatealiases", "--monitorLibrary"} {
 		for _, a := range args {
@@ -153,7 +153,7 @@ func TestSupervisorArgs(t *testing.T) {
 			}
 		}
 	}
-	want := map[string]string{"--library": "/data/library.xml", "-r": Root, "-i": "127.0.0.1", "-p": "8081", "-t": "8", "-s": "4", "-a": itoa(os.Getpid())}
+	want := map[string]string{"--library": "/data/library.opds", "-r": Root, "-i": "127.0.0.1", "-p": "8081", "-t": "8", "-s": "4", "-a": itoa(os.Getpid())}
 	for i := 0; i+1 < len(args); i++ {
 		if v, ok := want[args[i]]; ok {
 			if args[i+1] != v {

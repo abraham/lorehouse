@@ -125,7 +125,7 @@ func (u *Updater) DeleteVersion(ctx context.Context, file string) error {
 			return ErrNewest
 		}
 	}
-	ctx = context.WithoutCancel(ctx) // finish once started: library.xml, reload and files go together
+	ctx = context.WithoutCancel(ctx) // finish once started: library.opds, reload and files go together
 	if err := u.removeVersion(ctx, b); err != nil {
 		return err
 	}

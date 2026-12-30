@@ -135,7 +135,7 @@ func (s *Service) Packs() []PackInfo {
 		info := PackInfo{
 			Pack: p.Name, Version: z.URLName(), ID: z.ID, Name: z.Name, Title: z.Title, Description: z.Description,
 			Language: z.Language, Flavour: z.Flavour, Date: z.Date, Creator: z.Creator, Publisher: z.Publisher,
-			ArticleCount: z.ArticleCount, MediaCount: z.MediaCount, SizeBytes: z.SizeKB * 1024,
+			ArticleCount: z.ArticleCount, MediaCount: z.MediaCount, SizeBytes: z.SizeBytes,
 			TitleIndex: s.index(z.URLName()) != nil,
 		}
 		for _, t := range strings.Split(z.Tags, ";") {

@@ -9,7 +9,7 @@ Everything lives in `/data` (the `lorehouse-data` volume):
 | `zim/`         | Installed ZIM files. You can also drop files here by hand.           |
 | `incoming/`    | Downloads in progress (`.part` plus a `.part.state` checkpoint).     |
 | `index/`       | Title indexes for search-as-you-type, one `.titles` file per ZIM.    |
-| `library.xml`  | The kiwix-serve library. Rebuilt from `zim/` at every start.         |
+| `library.opds` | The kiwix-serve library. Rebuilt from `zim/` at every start.         |
 | `lorehouse.db` | Settings, accounts, sessions, bookmarks, history and the update log. |
 | `config.yaml`  | Optional. Seeds the settings on the first start only.                |
 
@@ -181,3 +181,7 @@ Signed-in sessions are in the database too, so a restore signs everyone out of s
 
 Change `LOREHOUSE_TAG` (or pull `latest`) and run `docker compose up -d`. Database migrations run at startup. An update
 interrupted by the restart resumes from its last checkpoint once Lorehouse is back up.
+
+Lorehouse 0.2.3 and older kept the library in `library.xml`, which kiwix-tools 4 can't read. Newer versions rebuild it
+as `library.opds` from the files in `zim/` on their first start and ignore `library.xml`. Keep that file if you might go
+back to an older version; otherwise you can delete it.

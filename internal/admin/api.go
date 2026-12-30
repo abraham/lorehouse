@@ -243,7 +243,7 @@ func (a *API) versions(pins map[string]bool) []versionJSON {
 	for _, z := range cat.ZIMs() {
 		n := z.URLName()
 		j := versionJSON{Pack: z.Pack(), Version: n, File: z.File(), Name: z.Name, Title: z.Title, Language: z.Language,
-			Flavour: z.Flavour, Date: z.Date, SizeBytes: z.SizeKB * 1024, ArticleCount: z.ArticleCount,
+			Flavour: z.Flavour, Date: z.Date, SizeBytes: z.SizeBytes, ArticleCount: z.ArticleCount,
 			Latest: cat.IsLatest(z), Primary: cat.IsPrimary(z), Pinned: pins[z.File()],
 			Configured: configured[[2]string{z.Name, z.Flavour}], Index: "missing"}
 		switch {

@@ -21,7 +21,7 @@ func TestReconcile(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	m := &Manager{Bin: fakeBin(t, "kiwix-manage"), Library: filepath.Join(dir, "library.xml")}
+	m := &Manager{Bin: fakeBin(t, "kiwix-manage"), Library: filepath.Join(dir, "library.opds")}
 	if err := EnsureLibrary(m.Library); err != nil {
 		t.Fatal(err)
 	}

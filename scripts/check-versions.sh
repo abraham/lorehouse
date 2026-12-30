@@ -37,12 +37,14 @@ else
 fi
 kiwix_tools=$(sed -nE 's/^FROM .*kiwix-tools:([0-9.]+)@.* AS kiwix$/\1/p' Dockerfile)
 kiwix_build=$(sed -nE 's/^ARG KIWIX_BUILD_REF=(.+)$/\1/p' Dockerfile)
-versions=$(curl -fsSL --retry 3 "https://raw.githubusercontent.com/kiwix/kiwix-build/$kiwix_build/kiwixbuild/versions.py")
-if grep -qE "^ +\"kiwix-tools\": \"$kiwix_tools\"," <<<"$versions" && grep -qE '^ +"kiwix-tools": 0,' <<<"$versions"; then
+kiwix_build_url=https://raw.githubusercontent.com/kiwix/kiwix-build/$kiwix_build
+built=$(curl -fsSL --retry 3 "$kiwix_build_url/.github/workflows/cd.yml" | sed -nE 's/^ +REF_kiwix_tools: ([^ ]+)$/\1/p')
+versions=$(curl -fsSL --retry 3 "$kiwix_build_url/kiwixbuild/versions.py")
+if [ "$built" = "$kiwix_tools" ] && grep -qE '^ +"kiwix-tools": 0,' <<<"$versions"; then
   echo "ok: kiwix-build $kiwix_build first released kiwix-tools $kiwix_tools"
 else
   echo "FAIL: kiwix-build $kiwix_build didn't release kiwix-tools $kiwix_tools; set KIWIX_BUILD_REF in the Dockerfile to the"
-  echo "      tag whose kiwixbuild/versions.py has \"kiwix-tools\": \"$kiwix_tools\" and release_versions \"kiwix-tools\": 0"
+  echo "      tag whose cd.yml has REF_kiwix_tools: $kiwix_tools and whose versions.py has \"kiwix-tools\": 0 in release_versions"
   fail=1
 fi
 exit $fail

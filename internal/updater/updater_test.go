@@ -33,7 +33,7 @@ import (
 
 var fileParts = regexp.MustCompile(`^(.+)_([a-z]+)_(\d{4}-\d{2})[a-z]?\.zim$`)
 
-// fakeLib is an in-memory library.xml; metadata comes from the file name.
+// fakeLib is an in-memory library.opds; metadata comes from the file name.
 type fakeLib struct {
 	mu       sync.Mutex
 	versions []kiwix.ZIM

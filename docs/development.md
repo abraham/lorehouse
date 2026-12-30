@@ -17,7 +17,7 @@ This builds the image from this checkout and starts:
 - **Traefik** at <https://lorehouse.localhost:8443>, forwarding `X-Forwarded-For` the way a homelab proxy does.
   HTTP on <http://localhost:8000> redirects to HTTPS. Containers reach every dev hostname through Traefik too.
 - **Lorehouse** with `TRUSTED_PROXIES` set to Traefik's fixed address. A one-shot `zim` service first downloads
-  `wikipedia_en_knots_maxi` (13 MB) into the data volume, and Lorehouse adds it to `library.xml` on startup.
+  `wikipedia_en_knots_maxi` (13 MB) into the data volume, and Lorehouse adds it to `library.opds` on startup.
   `dev/config.yaml` seeds the settings with that pack, so the updater runs against the real Kiwix catalog at every
   start; signing in as `ada` and calling `POST /api/admin/update` runs it again.
 - **Authelia** at <https://auth.lorehouse.localhost:8443> for sign-in. Sign in as `ada` (in `admins`) or `bob`
@@ -59,7 +59,7 @@ command starts everything, and Ctrl-C stops it all:
   file, an embedded file or `go.mod` changes (edited, added or deleted) and restarted only if the build succeeds; a
   failed build leaves the last server running.
 - **The fake OIDC provider** (`internal/auth/authtest/fakeoidc`) on `127.0.0.1:8082`.
-- **kiwix-serve and kiwix-manage**: the native ones if both are on `PATH`, else the `ghcr.io/kiwix/kiwix-tools`
+- **kiwix-serve and kiwix-manage** (4.0 or newer): the native ones if both are on `PATH`, else the `ghcr.io/kiwix/kiwix-tools`
   image the `Dockerfile` pins, through the wrappers in `dev/kiwix/` (so Docker is needed then, but no Rosetta on
   Apple Silicon). The wrappers mount `DATA_DIR` at the same path and adapt kiwix-serve to a container: its port is
   published on `127.0.0.1` only, SIGHUP (reload the library) and SIGTERM reach it, and it's removed if the Go server
@@ -166,7 +166,8 @@ and its tag couldn't be used again, even after deleting it. The workflow fails b
 push the next version's tag instead.
 
 When the kiwix-tools image is updated, also set `KIWIX_BUILD_REF` in the Dockerfile to the kiwix-build tag that
-first released that version (its `kiwixbuild/versions.py` has `"kiwix-tools": 0` in `release_versions`).
+first released that version (its `.github/workflows/cd.yml` has the version in `REF_kiwix_tools`, and its
+`kiwixbuild/versions.py` has `"kiwix-tools": 0` in `release_versions`).
 `scripts/check-versions.sh` fails until they match.
 
 ## Dependency updates
@@ -196,7 +197,7 @@ security), and a ruleset on `main` that requires `ci-required`.
   `ServeMux` JSON 404 and 405 answers.
 - `internal/kiwix`:
   - `Supervisor` runs `kiwix-serve` on `127.0.0.1:8081` under `/kiwix`, restarts it with backoff, and reloads it with SIGHUP.
-  - `Manager` wraps `kiwix-manage` and reconciles `/data/zim` with `library.xml` at startup.
+  - `Manager` wraps `kiwix-manage` and reconciles `/data/zim` with `library.opds` at startup.
   - `Proxy` forwards only allowlisted `/kiwix/` routes to primary editions, strips credentials and sandboxes every response.
   - `Client` speaks kiwix-serve's HTTP API (raw entries, full-text search, suggestions, random articles, the catalog).
     Everything else that talks to kiwix-serve goes through it, so its routes and formats are known in this package

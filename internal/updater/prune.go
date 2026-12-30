@@ -11,7 +11,7 @@ import (
 	"github.com/abraham/lorehouse/internal/opds"
 )
 
-// versionKey orders versions of one pack: the date in the file name, falling back to library.xml's date.
+// versionKey orders versions of one pack: the date in the file name, falling back to library.opds's date.
 func versionKey(b kiwix.ZIM) string {
 	if _, date, ok := kiwix.SplitDated(b.URLName()); ok {
 		return date

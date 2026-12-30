@@ -8,8 +8,8 @@ SOURCE.md is /licenses/kiwix-tools/SOURCE.md from the image. It names the
 kiwix-tools, libkiwix and libzim versions the binaries report, and the
 kiwix-build tag that built them (KIWIX_BUILD_REF in the Dockerfile).
 
-The script checks that tag against the binaries: its versions.py must list the
-same three versions and mark kiwix-tools as first built there. It then follows
+The script checks that tag against the binaries: its cd.yml must build the same
+three versions, and its versions.py mark kiwix-tools as first built there. It then follows
 the build recipes from kiwix-tools through every dependency and downloads each
 pinned archive (sources and meson patches), verifying its SHA-256. libzim,
 libkiwix and kiwix-tools themselves are git clones in kiwix-build; the release
@@ -119,14 +119,15 @@ def main() -> None:
         tarfile.open(fileobj=io.BytesIO(fetch(f"https://github.com/kiwix/kiwix-build/archive/refs/tags/{ref}.tar.gz"))).extractall(
             tmp, filter="data"
         )
-        root = next(Path(tmp).iterdir()) / "kiwixbuild"
+        repo = next(Path(tmp).iterdir())
+        root = repo / "kiwixbuild"
 
-        versions = ast.parse((root / "versions.py").read_text())
-        main_versions = dict_literal(versions, "main_project_versions")
-        release = dict_literal(versions, "release_versions")
+        built = dict(re.findall(r"^ +REF_(\w+): (\S+)$", (repo / ".github/workflows/cd.yml").read_text(), re.M))
         for project in ("kiwix-tools", "libkiwix", "libzim"):
-            if main_versions.get(project) != want[project]:
-                sys.exit(f"kiwix-build {ref} has {project} {main_versions.get(project)}, the image has {want[project]}")
+            version = built.get(project.replace("-", "_"))
+            if version != want[project]:
+                sys.exit(f"kiwix-build {ref} builds {project} {version}, the image has {want[project]}")
+        release = dict_literal(ast.parse((root / "versions.py").read_text()), "release_versions")
         if release.get("kiwix-tools") != 0:
             sys.exit(f"kiwix-build {ref} didn't build kiwix-tools {want['kiwix-tools']} (release_versions is {release.get('kiwix-tools')})")
 

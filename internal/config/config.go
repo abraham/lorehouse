@@ -26,7 +26,7 @@ func (b Basic) DatabasePath() string { return filepath.Join(b.DataDir, "lorehous
 func (b Basic) ZimDir() string       { return filepath.Join(b.DataDir, "zim") }
 func (b Basic) IndexDir() string     { return filepath.Join(b.DataDir, "index") }
 func (b Basic) IncomingDir() string  { return filepath.Join(b.DataDir, "incoming") }
-func (b Basic) LibraryPath() string  { return filepath.Join(b.DataDir, "library.xml") }
+func (b Basic) LibraryPath() string  { return filepath.Join(b.DataDir, "library.opds") }
 
 type Config struct {
 	Basic

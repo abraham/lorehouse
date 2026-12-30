@@ -224,7 +224,7 @@ func (a *app) buildHTTP(catalog func() *kiwix.Catalog, notifier *notify.Notifier
 }
 
 // openLibrary registers ZIMs found in the ZIM directory, drops entries whose
-// file is gone, and reads library.xml.
+// file is gone, and reads library.opds.
 func openLibrary(ctx context.Context, mgr *kiwix.Manager, cfg config.Config, log *slog.Logger) (*kiwix.Library, error) {
 	added, removed, err := mgr.Reconcile(ctx, cfg.ZimDir())
 	if err != nil {
