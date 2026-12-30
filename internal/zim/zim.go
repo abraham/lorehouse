@@ -9,6 +9,7 @@ package zim
 
 import (
 	"bytes"
+	"crypto/md5"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -30,6 +31,9 @@ const (
 const defaultWindowSize = 1 << 20
 
 var ErrFormat = errors.New("zim: not a valid ZIM file")
+
+// ErrIncomplete means a ZIM file isn't the size its header says, as when it's still being copied.
+var ErrIncomplete = errors.New("zim: incomplete ZIM file")
 
 type Header struct {
 	Major, Minor uint16
@@ -74,6 +78,32 @@ func Open(path string) (*Archive, error) {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	return a, nil
+}
+
+// Inspect reads only a ZIM's header. It returns the ZIM's UUID, the ID it has
+// in a Kiwix library, if the file is as long as it should be.
+func Inspect(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = f.Close() }()
+	fi, err := f.Stat()
+	if err != nil {
+		return "", err
+	}
+	b := make([]byte, headerSize)
+	if _, err := f.ReadAt(b, 0); err != nil || binary.LittleEndian.Uint32(b) != magic {
+		return "", ErrFormat
+	}
+	// An MD5 of everything before it ends the file, except in the oldest ZIMs,
+	// whose shorter header has no position for one.
+	mimeList, end := binary.LittleEndian.Uint64(b[56:]), binary.LittleEndian.Uint64(b[72:])
+	if mimeList >= headerSize && uint64(fi.Size()) != end+md5.Size {
+		return "", ErrIncomplete
+	}
+	u := b[8:24]
+	return fmt.Sprintf("%x-%x-%x-%x-%x", u[:4], u[4:6], u[6:8], u[8:10], u[10:]), nil
 }
 
 func newArchive(f *os.File) (*Archive, error) {

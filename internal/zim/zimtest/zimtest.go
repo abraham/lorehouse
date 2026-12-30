@@ -131,6 +131,7 @@ func Write(t testing.TB, path string, entries []Entry, o Options) {
 	h = le.AppendUint32(h, ^uint32(0)) // main page
 	h = le.AppendUint32(h, ^uint32(0)) // layout page
 	h = le.AppendUint64(h, end)        // checksum position
+	body.Write(make([]byte, 16))       // the checksum, which nothing checks
 	if err := os.WriteFile(path, append(h, body.Bytes()...), 0o644); err != nil {
 		t.Fatal(err)
 	}

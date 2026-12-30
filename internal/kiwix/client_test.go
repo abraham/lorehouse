@@ -116,3 +116,16 @@ func TestRawPath(t *testing.T) {
 		t.Errorf("RawPath = %q", got)
 	}
 }
+
+func TestClientHasZIMDecodesNames(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`<feed><entry><link type="text/html" href="/kiwix/content/r%26b_%D0%B9"/></entry></feed>`))
+	}))
+	defer srv.Close()
+	c := NewClient(strings.TrimPrefix(srv.URL, "http://"), nil)
+	for name, want := range map[string]bool{"r&b_й": true, "r%26b_%D0%B9": false} {
+		if got, err := c.HasZIM(t.Context(), name); err != nil || got != want {
+			t.Errorf("HasZIM(%q) = %v, %v, want %v", name, got, err, want)
+		}
+	}
+}

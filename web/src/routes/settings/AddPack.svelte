@@ -74,7 +74,10 @@
 <section>
   <a href="/settings/library">← Library</a>
   <h2>Add a pack</h2>
-  <p class="muted">Packs from the Kiwix catalog are downloaded, then kept up to date.</p>
+  <p class="muted">
+    Packs from the Kiwix catalog are downloaded, then kept up to date. If you already have a ZIM file, add it from the
+    Library page instead.
+  </p>
   {#if admin.settings.error}
     <RemoteContent remote={admin.settings} what="the settings" retry={loadSettings} />
   {/if}

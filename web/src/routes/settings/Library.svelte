@@ -14,6 +14,8 @@
     saveSettings,
     type InstalledVersion,
     type PackSetting,
+    type Scan,
+    when,
   } from './state.svelte';
 
   const action = new Action();
@@ -32,7 +34,7 @@
   );
 
   // Readers' pages in this tab show the library too, so it's refetched as well.
-  async function act(fn: () => Promise<unknown>, done: string) {
+  async function act<R>(fn: () => Promise<R>, done: string | ((result: R) => string)) {
     if (await action.perform(fn, done)) await Promise.all([loadStatus(), loadLibrary()]);
   }
 
@@ -51,6 +53,23 @@
     else if (v.primary) effect = 'Users see this version now; they’ll get the latest of the others.';
     if (!confirm(`Delete ${v.file}? ${effect}`)) return;
     await act(() => send('DELETE', `/api/admin/versions/${path(v)}`), `Deleted ${v.file}.`);
+  }
+
+  let found = $state<Scan>();
+  // Updates prune these as they do the versions they download.
+  const prunable = $derived(
+    [...(found?.added ?? []), ...(found?.replaced ?? [])].filter((file) =>
+      admin.status.data?.versions.some((v) => v.file === file && v.configured && !v.pinned),
+    ),
+  );
+
+  const scan = () => act(async () => (found = await send<Scan>('POST', '/api/admin/library/scan')), scanned);
+
+  function scanned({ added, replaced, removed, skipped }: Scan): string {
+    const parts = Object.entries({ added, replaced, removed, skipped })
+      .filter(([, files]) => files.length)
+      .map(([what, files]) => `${files.length} ${what}`);
+    return parts.length ? `Files: ${parts.join(', ')}.` : 'No new files found.';
   }
 
   const path = (v: InstalledVersion) => encodeURIComponent(v.file);
@@ -77,9 +96,31 @@
 
 <div class="row top">
   <h2>Packs</h2>
-  <a class="button" href="/settings/library/add">Add pack</a>
+  <div class="row">
+    <button class="secondary" disabled={action.pending} onclick={scan}>Scan for new files</button>
+    <a class="button" href="/settings/library/add">Add pack</a>
+  </div>
 </div>
 <p class="muted">Users see each pack’s primary edition: its latest version, unless you pin another.</p>
+<p class="muted">
+  To add your own ZIM files, copy them into the <code>zim</code> folder of Lorehouse’s data directory, then scan for new files.
+</p>
+
+{#if found?.skipped.length}
+  <section class="card" aria-label="Files skipped">
+    <h3>Files skipped</h3>
+    <ul>
+      {#each found.skipped as { file, reason }, i (i)}
+        <li><strong>{file}</strong>: {reason}</li>
+      {/each}
+    </ul>
+  </section>
+{/if}
+{#each prunable as file (file)}
+  <p class="card">
+    <strong>{file}</strong> belongs to a pack that’s updated automatically, so an update can delete it. Pin it to keep it.
+  </p>
+{/each}
 
 <RemoteContent remote={admin.status} what="the library" retry={loadStatus}>
   {#each packs as { pack, versions } (pack.pack)}
@@ -89,7 +130,11 @@
           {pack.title}
           <span class="badge">{pack.language}</span>
           {#if pack.flavour}<span class="badge">{pack.flavour}</span>{/if}
-          {#if pack.configured}<span class="badge good">updated automatically</span>{/if}
+          {#if pack.configured}
+            <span class="badge good">updated automatically</span>
+          {:else}
+            <span class="badge">not updated automatically</span>
+          {/if}
         </h3>
         {#if pack.configured}
           <button
@@ -121,6 +166,7 @@
                 {#if v.latest}<span class="badge">latest</span>{/if}
                 {#if v.pinned}<span class="badge">pinned</span>{/if}
                 <div class="muted file">{v.file}</div>
+                {#if v.modified}<div class="muted file">File modified {when(v.modified)}</div>{/if}
               </td>
               <td>{bytes(v.size_bytes)}</td>
               <td>{v.article_count.toLocaleString()}</td>
@@ -170,7 +216,7 @@
     </section>
   {/each}
   {#if packs.length + waiting.length === 0}
-    <p class="muted">No packs yet. Add one from the Kiwix catalog to download it.</p>
+    <p class="muted">No packs yet. Add one from the Kiwix catalog to download it, or scan for your own files.</p>
   {/if}
 </RemoteContent>
 

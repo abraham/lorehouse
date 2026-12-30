@@ -29,6 +29,7 @@ type Library interface {
 	Add(ctx context.Context, zimPath string) error
 	Remove(ctx context.Context, id string) error
 	Read() (*kiwix.Library, error)
+	Reconcile(ctx context.Context, zimDir string) (kiwix.Changes, error)
 }
 
 // Server is the running kiwix-serve.
@@ -52,6 +53,7 @@ type Store interface {
 type Indexes interface {
 	Build(ctx context.Context, zimPath string) error
 	Remove(zimPath string) error
+	Rebuild(zimPath string) // in the background
 }
 
 // Metrics receives updater measurements; nil disables them.
@@ -102,6 +104,9 @@ var (
 
 // ErrBusy means a run is already in progress.
 var ErrBusy = errors.New("an update is already running")
+
+// ErrLibraryBusy means a pack is being installed, pruned or deleted.
+var ErrLibraryBusy = errors.New("the library is being changed")
 
 // Status is the live state shown in Settings.
 type Status struct {
@@ -155,7 +160,7 @@ type Updater struct {
 	added   atomic.Bool // a pack was added that no run has seen yet
 	wake    chan struct{}
 
-	libraryMu sync.Mutex // serialize installation and pruning
+	libraryMu sync.Mutex // serialize installation, pruning, deletion and scans
 	notifyMu  sync.Mutex // so OnLibraryChange never gets an older state after a newer one
 
 	mu      sync.Mutex // also guards active pack state and the shared limiter

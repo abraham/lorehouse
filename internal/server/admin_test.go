@@ -60,6 +60,22 @@ func TestAdminStatusVersions(t *testing.T) {
 	}
 }
 
+func TestAdminLibraryScan(t *testing.T) {
+	e, adm := adminEnv(t)
+	r := adm.write("POST", "/api/admin/library/scan")
+	want := `{"added":["mine.zim"],"removed":[],"replaced":[],"skipped":[{"file":"junk.zim","reason":"It’s junk."}]}`
+	if r.Code != 200 || strings.TrimSpace(r.Body.String()) != want {
+		t.Errorf("scan = %d %s, want %s", r.Code, r.Body, want)
+	}
+	if got := lastAudit(t, e); got != `library.scan {"added":["mine.zim"],"removed":[],"replaced":[]} by Ada` {
+		t.Errorf("audit = %s", got)
+	}
+	e.upd.errs = map[string]error{"scan zim": updater.ErrLibraryBusy}
+	if r := adm.write("POST", "/api/admin/library/scan"); r.Code != http.StatusConflict {
+		t.Errorf("busy = %d %s", r.Code, r.Body)
+	}
+}
+
 func TestAdminVersionsAndDownloads(t *testing.T) {
 	e, adm := adminEnv(t)
 	file := older + ".zim"

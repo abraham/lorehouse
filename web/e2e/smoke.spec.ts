@@ -95,6 +95,8 @@ test('an admin manages the library in Settings', async ({ page }) => {
   await expect(row.getByText('ready')).toBeVisible(); // title index
   await row.getByRole('button', { name: 'Pin', exact: true }).click();
   await expect(row.getByText('pinned', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Scan for new files' }).click();
+  await expect(page.getByText('No new files found.')).toBeVisible();
   await page.getByRole('link', { name: 'Logs & audit' }).click();
   await expect(page.getByRole('cell', { name: 'version.pin' }).first()).toBeVisible();
   await expect(page.getByRole('region', { name: 'Log lines' })).toContainText('library'); // startup log lines

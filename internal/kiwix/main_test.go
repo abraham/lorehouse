@@ -5,7 +5,6 @@ package kiwix
 import (
 	"bytes"
 	"context"
-	"crypto/sha1"
 	"fmt"
 	"html"
 	"net"
@@ -19,6 +18,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/abraham/lorehouse/internal/zim"
 )
 
 // TestMain lets the test binary stand in for kiwix-serve and kiwix-manage.
@@ -105,12 +106,14 @@ func fakeManage(args []string) {
 	}
 	switch cmd {
 	case "add":
-		if filepath.Ext(arg) != ".zim" || filepath.Base(arg) == "corrupt.zim" {
+		id, err := zim.Inspect(arg)
+		if err != nil {
 			fmt.Println("Cannot add ZIM", arg, "to the library.")
 			os.Exit(1)
 		}
 		rel, _ := filepath.Rel(dir, arg)
-		lib.ZIMs = append(lib.ZIMs, ZIM{ID: fmt.Sprintf("%x", sha1.Sum([]byte(arg))), Path: rel})
+		lib.ZIMs = slices.DeleteFunc(lib.ZIMs, func(b ZIM) bool { return b.ID == id })
+		lib.ZIMs = append(lib.ZIMs, ZIM{ID: id, Path: rel})
 	case "remove":
 		lib.ZIMs = slices.DeleteFunc(lib.ZIMs, func(b ZIM) bool { return b.ID == arg })
 	default:

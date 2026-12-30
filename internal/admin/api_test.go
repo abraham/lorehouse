@@ -45,6 +45,9 @@ func (u *stubUpdater) DeleteVersion(context.Context, string) error { return u.er
 func (u *stubUpdater) Pin(context.Context, string) error           { return u.err }
 func (u *stubUpdater) Unpin(context.Context, string) error         { return u.err }
 func (u *stubUpdater) withErr(err error) *stubUpdater              { u.err = err; return u }
+func (u *stubUpdater) Scan(context.Context) (kiwix.Changes, error) {
+	return kiwix.Changes{}, u.err
+}
 func catalogOf(n int) *kiwix.Catalog {
 	return kiwix.NewCatalog(&kiwix.Library{ZIMs: zims(n)}, nil)
 }
@@ -123,7 +126,7 @@ func TestControlsWithoutAnUpdaterOrIndexes(t *testing.T) {
 	a := New(Config{Catalog: func() *kiwix.Catalog { return catalogOf(1) }, Log: quiet()})
 	for _, req := range []string{
 		"POST /api/admin/update", "POST /api/admin/downloads/x.zim/pause", "POST /api/admin/versions/x.zim/pin",
-		"DELETE /api/admin/versions/x.zim", "POST /api/admin/index/x.zim/rebuild",
+		"DELETE /api/admin/versions/x.zim", "POST /api/admin/index/x.zim/rebuild", "POST /api/admin/library/scan",
 	} {
 		method, target, _ := strings.Cut(req, " ")
 		w := httptest.NewRecorder()

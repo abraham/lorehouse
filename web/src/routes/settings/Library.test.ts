@@ -6,7 +6,7 @@ import { json, mockFetch, pending, type Call } from '../../test/fetch';
 import { resetAdmin } from '../../test/admin';
 import { meFixture, packFixture, settingsFixture, statusFixture, versionFixture } from '../../test/fixtures';
 import Library from './Library.svelte';
-import { admin, type InstalledVersion, type Settings } from './state.svelte';
+import { admin, when, type InstalledVersion, type Scan, type Settings } from './state.svelte';
 
 beforeEach(() => {
   resetAdmin();
@@ -52,7 +52,7 @@ test('versions grouped by pack', async () => {
   const headings = screen.getByRole('heading', { level: 3 });
   expect(headings.elements().map((h) => h.textContent?.replace(/\s+/g, ' ').trim())).toEqual([
     'Knots eng updated automatically',
-    'Cordes fra maxi',
+    'Cordes fra maxi not updated automatically',
   ]);
   const rows = screen.getByRole('row');
   // A header row per pack.
@@ -111,6 +111,61 @@ test('pinning changes the primary edition, here and for readers', async () => {
   await expect
     .element(s.getByRole('row').nth(1).getByRole('cell').first())
     .toHaveTextContent(`2026-10-01 primary latest ${latest.file}`);
+});
+
+const scanRoute = 'POST /api/admin/library/scan';
+const scanResult = (over: Partial<Scan> = {}): Scan => ({ added: [], replaced: [], removed: [], skipped: [], ...over });
+
+test('scanning lists new files, and says why others weren’t added', async () => {
+  const mine = versionFixture({ ...ropes, title: 'Mine', file: 'mine.zim', modified: '2026-12-29T10:00:00Z' });
+  const { screen } = setup([latest], {
+    [scanRoute]: scanResult({
+      added: ['mine.zim'],
+      removed: ['gone.zim'],
+      skipped: [{ file: 'half.zim', reason: 'It’s incomplete.' }],
+    }),
+    'GET /api/admin/status': statusFixture({ versions: [latest, mine] }),
+    'GET /api/v1/packs': { packs: [packFixture({ title: 'Mine' })] },
+  });
+  const s = await screen;
+  await s.getByRole('button', { name: 'Scan for new files' }).click();
+  await expect.element(s.getByRole('status')).toHaveTextContent('Files: 1 added, 1 removed, 1 skipped.');
+  await expect
+    .element(s.getByRole('region', { name: 'Files skipped' }).getByRole('listitem'))
+    .toHaveTextContent('half.zim: It’s incomplete.');
+  await expect.element(s.getByText(`File modified ${when(mine.modified)}`)).toBeVisible();
+  await expect.poll(() => library.data?.[0].title).toBe('Mine');
+  expect(s.getByText(/belongs to a pack/).elements()).toHaveLength(0);
+
+  mockFetch({
+    [scanRoute]: scanResult(),
+    'GET /api/admin/status': statusFixture({ versions: [latest, mine] }),
+    'GET /api/v1/packs': { packs: [] },
+  });
+  await s.getByRole('button', { name: 'Scan for new files' }).click();
+  await expect.element(s.getByRole('status')).toHaveTextContent('No new files found.');
+  await expect.element(s.getByRole('region', { name: 'Files skipped' })).not.toBeInTheDocument();
+});
+
+test('a scanned file that updates can prune comes with a warning, until it’s pinned', async () => {
+  const { screen } = setup([latest, old], { [scanRoute]: scanResult({ replaced: [old.file] }) });
+  const s = await screen;
+  await s.getByRole('button', { name: 'Scan for new files' }).click();
+  const warning = s.getByText(/belongs to a pack/);
+  await expect
+    .element(warning)
+    .toHaveTextContent(
+      `${old.file} belongs to a pack that’s updated automatically, so an update can delete it. Pin it to keep it.`,
+    );
+  admin.status.set(statusFixture({ versions: [latest, { ...old, pinned: true }] }));
+  await expect.element(warning).not.toBeInTheDocument();
+});
+
+test('a scan refused while a pack is installed says so', async () => {
+  const { screen } = setup([latest], { [scanRoute]: json({ error: 'a pack is being installed' }, 409) });
+  const s = await screen;
+  await s.getByRole('button', { name: 'Scan for new files' }).click();
+  await expect.element(s.getByRole('alert')).toHaveTextContent('a pack is being installed');
 });
 
 test('rebuilding the title index', async () => {
